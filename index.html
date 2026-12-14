@@ -244,7 +244,7 @@ function renderAuth(){
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment"><option>Barbearia/Salão</option><option>Estética</option><option>Restaurante</option><option>Pet shop</option><option>Oficina/Lava-jato</option><option>Loja</option><option>Serviços</option></select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
-    <div class="card"><h3>Clientes de uma vez, sem cadastrar um por um</h3><p class="muted">Cole uma lista, importe CSV do AppBarber, Trinks ou Google Contatos, envie arquivo .vcf da agenda ou escolha contatos do celular quando o navegador libera. Você confere a prévia, duplicados saem e telefone inválido fica marcado antes de salvar.</p></div>
+    <div class="card"><h3>Clientes de uma vez, sem cadastrar um por um</h3><p class="muted">Importe do sistema profissional, do grupo/etiqueta de clientes do Google Contatos/agenda ou cole a lista de clientes. Na prévia você busca, filtra por etiqueta, desmarca contato pessoal e salva só os selecionados.</p></div>
     <div class="card"><h3>Chamada de volta pelo seu WhatsApp</h3><p class="muted">Campanhas geram a fila de envios com mensagem pronta. Você abre a conversa, envia e registra a resposta — QUERO, preço, dúvida, não agora ou SAIR.</p></div>
     <div class="card"><h3>Resultado sem relatório manual</h3><p class="muted">Envios, respostas, agendamentos/pedidos e receita ficam salvos na sua conta. O administrador do Retenly monitora o piloto pelo painel dele, e cada comerciante enxerga apenas os próprios dados.</p></div>
   </div>`;
@@ -304,6 +304,7 @@ function defaultMessage(c){
 }
 // ---------- Importação em lote de clientes ----------
 let importPreview = null; // {rows:[], sourceLabel:''} — prévia antes de salvar
+let importPreviewFilter = {query:'', tag:''}; // busca/etiqueta só filtram a prévia; salvar continua só nos selecionados
 let importSettings = {consent:'pendente', source:'Importação do comerciante', tags:'', paste:''};
 function captureImportSettings(){
   const c=document.getElementById('importConsent'), src=document.getElementById('importSource'), t=document.getElementById('importTags'), paste=document.getElementById('importPaste');
@@ -339,7 +340,7 @@ const HEADER_ALIASES = {
   phone:['telefone','celular','whatsapp','phone','mobile','fone','telefonecelular','numero','numerowhatsapp','whats','tel','phone1value','telefone1valor','phone1','telefone1','mobilephone','primaryphone'],
   lastVisit:['ultimavisita','ultimoatendimento','ultimacompra','datavisita','dataultimavisita','lastvisit','ultimopedido'],
   service:['ultimoservico','servico','lastservice','produto','ultimoproduto'],
-  tags:['etiquetas','etiqueta','tags','tag','grupo','segmento','categoria'],
+  tags:['etiquetas','etiqueta','tags','tag','grupo','segmento','categoria','labels','label','marcadores','marcador','groupmembership','grupos'],
   value:['valorprovavel','ticketmedio','valor','ticket','expectedvalue']
 };
 function headerField(cell){
@@ -407,6 +408,12 @@ function cleanImportedName(name, phoneRaw){
   if(!n || /^\+?[\d\s().\-]+$/.test(n)) n='';
   return n;
 }
+function cleanImportedTags(value){
+  return [...new Set(String(value||'').split(/[,;|]/).map(t=>t.replace(/^\*\s*myContacts\s*:::\s*/i,'').replace(/^\*\s*/,'').trim()).filter(t=>t && !/^myContacts$/i.test(t)))].join(',');
+}
+function importRowTags(row){
+  return cleanImportedTags(row?.tags||'').split(',').map(t=>t.trim()).filter(Boolean);
+}
 function rowsFromDelimited(text){
   const table = parseDelimited(text);
   if(!table.length) return [];
@@ -421,7 +428,7 @@ function rowsFromDelimited(text){
       const phoneRaw=get('phone');
       const name=(get('name') || [get('firstName'),get('lastName')].filter(Boolean).join(' ')).trim();
       const valueRaw=get('value').replace(/[^\d,.-]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
-      out.push({name, phoneRaw, last_visit_date:parseDateBR(get('lastVisit')), last_service:get('service')||'', tags:get('tags')||'', expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
+      out.push({name, phoneRaw, last_visit_date:parseDateBR(get('lastVisit')), last_service:get('service')||'', tags:cleanImportedTags(get('tags')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
     } else {
       // Sem cabeçalho: acha a célula que é telefone; o nome é o texto mais longo restante.
       let phoneRaw='', phoneIdx=-1;
@@ -473,6 +480,7 @@ function rowsFromVCard(text){
   for(const card of cards){
     let name='';
     const phones=[];
+    const categories=[];
     for(const rawLine of card.split(/\r?\n/)){
       const line=rawLine.trim();
       const colon=line.indexOf(':');
@@ -485,9 +493,11 @@ function rowsFromVCard(text){
         name=[parts[1],parts[0]].filter(Boolean).join(' ')||parts.join(' ');
       }
       else if(key==='TEL') phones.push(value);
+      else if(key==='CATEGORIES' || key==='X-ABGROUP' || key==='GROUP') categories.push(value);
     }
-    if(!phones.length) out.push({name, phoneRaw:'', last_visit_date:null, last_service:'', tags:'', expected_value_cents:0});
-    phones.forEach(p=>out.push({name, phoneRaw:p, last_visit_date:null, last_service:'', tags:'', expected_value_cents:0}));
+    const tags=cleanImportedTags(categories.join(','));
+    if(!phones.length) out.push({name, phoneRaw:'', last_visit_date:null, last_service:'', tags, expected_value_cents:0});
+    phones.forEach(p=>out.push({name, phoneRaw:p, last_visit_date:null, last_service:'', tags, expected_value_cents:0}));
   }
   return out;
 }
@@ -511,34 +521,87 @@ function buildImportPreview(rawRows, sourceLabel){
     return {...r, name, phone:n.phone, valid:n.valid, issue, duplicate, blocked, selected:!blocked && !duplicate};
   });
   importPreview={rows, sourceLabel};
+  importPreviewFilter={query:'', tag:''};
   render();
   setTimeout(()=>document.getElementById('importPreview')?.scrollIntoView({behavior:'smooth',block:'start'}),50);
+}
+function importRowMatchesFilter(row){
+  const q=normKey(importPreviewFilter.query);
+  const qDigits=digits(importPreviewFilter.query);
+  const tags=importRowTags(row);
+  if(importPreviewFilter.tag && !tags.some(t=>normKey(t)===normKey(importPreviewFilter.tag))) return false;
+  if(!q && !qDigits) return true;
+  const haystack=normKey([row.name,row.last_service,tags.join(' '),row.duplicate,row.issue].join(' '));
+  const phoneDigits=digits(row.valid?row.phone:row.phoneRaw);
+  return (!!q && haystack.includes(q)) || (!!qDigits && phoneDigits.includes(qDigits));
+}
+function setImportPreviewQuery(value){
+  importPreviewFilter.query=value;
+  render();
+  const input=document.getElementById('importPreviewSearch');
+  if(input){ input.focus(); const end=input.value.length; try{input.setSelectionRange(end,end);}catch(e){} }
+}
+function setImportPreviewTag(tag){
+  importPreviewFilter.tag=tag||'';
+  render();
 }
 function importPreviewHtml(){
   if(!importPreview) return '';
   const rows=importPreview.rows;
   const valid=rows.filter(r=>r.valid).length;
-  const selected=rows.filter(r=>r.selected).length;
+  const selected=rows.filter(r=>r.selected&&r.valid&&!r.blocked).length;
   const dup=rows.filter(r=>r.duplicate).length;
   const invalid=rows.filter(r=>!r.valid).length;
+  const visible=rows.map((r,i)=>({r,i})).filter(({r})=>importRowMatchesFilter(r));
+  const visibleSelected=visible.filter(({r})=>r.selected&&r.valid&&!r.blocked).length;
+  const allTags=[...new Set(rows.flatMap(r=>importRowTags(r)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const filtering=!!(importPreviewFilter.query.trim()||importPreviewFilter.tag);
   return `<div id="importPreview" class="card import-preview">
     <h3>Prévia da importação — ${esc(importPreview.sourceLabel)}</h3>
-    <p class="muted">${rows.length} contato(s) lidos · ${valid} telefone(s) válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). Nada foi salvo ainda. Desmarque quem não quiser importar. Duplicado já cadastrado só entra se você marcar, e aí atualiza sem apagar dados bons. Quem pediu SAIR nunca é reativado pela importação.</p>
-    <div class="row"><button type="button" class="secondary" onclick="toggleImportSelection(true)">Marcar válidos</button><button type="button" class="secondary" onclick="toggleImportSelection(false)">Desmarcar todos</button><button type="button" class="secondary" onclick="cancelImportPreview()">Cancelar prévia</button></div>
-    <div class="table"><table><tr><th>Importar?</th><th>Nome</th><th>WhatsApp</th><th>Situação</th><th></th></tr>
-    ${rows.map((r,i)=>`<tr class="${r.blocked?'import-blocked':''}"><td><button type="button" class="${r.selected?'':'secondary'}" aria-pressed="${r.selected?'true':'false'}" ${r.blocked?'disabled':''} onclick="toggleImportRow(${i},${r.selected?'false':'true'})">${r.selected?'Vai importar':'Não importar'}</button></td>
+    <p class="muted">${rows.length} contato(s) lidos · ${valid} telefone(s) válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). <strong>Nada foi salvo ainda e só entram os selecionados.</strong> Se veio agenda inteira, desmarque contatos pessoais e deixe só clientes; use a etiqueta do lote para identificar essa importação depois. Duplicado já cadastrado só entra se você marcar, e aí atualiza sem apagar dados bons. Quem pediu SAIR nunca é reativado pela importação.</p>
+    <div class="notice"><strong>${selected} selecionado(s) para salvar</strong>${filtering?` · mostrando ${visible.length} de ${rows.length} (${visibleSelected} selecionado(s) neste filtro)`:''}. Buscar/filtrar não salva nem apaga ninguém: só ajuda a escolher os clientes certos.</div>
+    <div class="split" style="margin-top:14px">
+      <label>Buscar na prévia por nome ou telefone<input id="importPreviewSearch" value="${esc(importPreviewFilter.query)}" placeholder="Ex.: Maria, cliente, 99999" oninput="setImportPreviewQuery(this.value)"></label>
+      <label>Filtrar por etiqueta/grupo
+        <select onchange="setImportPreviewTag(this.value)">
+          <option value="" ${!importPreviewFilter.tag?'selected':''}>Todas as etiquetas/grupos</option>
+          ${allTags.map(t=>`<option value="${esc(t)}" ${normKey(importPreviewFilter.tag)===normKey(t)?'selected':''}>${esc(t)}</option>`).join('')}
+        </select>
+      </label>
+    </div>
+    ${allTags.length?`<div class="row" aria-label="Etiquetas rápidas"><span class="muted">Etiquetas rápidas:</span><button type="button" class="${!importPreviewFilter.tag?'':'secondary'}" onclick="setImportPreviewTag('')">Todas</button>${allTags.slice(0,12).map(t=>`<button type="button" class="${normKey(importPreviewFilter.tag)===normKey(t)?'':'secondary'}" onclick="setImportPreviewTag(${esc(JSON.stringify(t))})">${esc(t)}</button>`).join('')}</div>`:'<p class="muted">Sem etiqueta/grupo nesta lista. Se for agenda misturada, busque pelo nome dos clientes e desmarque os pessoais antes de salvar.</p>'}
+    <div class="row">
+      <button type="button" class="secondary" onclick="toggleImportSelection('visible-valid')">Selecionar visíveis válidos</button>
+      <button type="button" class="secondary" onclick="toggleImportSelection('visible-none')">Desmarcar visíveis</button>
+      <button type="button" class="secondary" onclick="toggleImportSelection('all-valid')">Selecionar todos válidos</button>
+      <button type="button" class="secondary" onclick="toggleImportSelection('none')">Desmarcar todos</button>
+      ${filtering?'<button type="button" class="secondary" onclick="importPreviewFilter={query:\'\',tag:\'\'};render()">Limpar filtro</button>':''}
+      <button type="button" class="secondary" onclick="cancelImportPreview()">Cancelar prévia</button>
+    </div>
+    <div class="table"><table><tr><th>Importar?</th><th>Nome</th><th>WhatsApp</th><th>Etiqueta/grupo</th><th>Situação</th><th></th></tr>
+    ${visible.length?visible.map(({r,i})=>`<tr class="${r.blocked?'import-blocked':''}"><td><button type="button" class="${r.selected?'':'secondary'}" aria-pressed="${r.selected?'true':'false'}" ${r.blocked?'disabled':''} onclick="toggleImportRow(${i},${r.selected?'false':'true'})">${r.selected?'Vai importar':'Não importar'}</button></td>
       <td><input value="${esc(r.name)}" onchange="editImportRow(${i},'name',this.value)" aria-label="Nome"></td>
       <td><input value="${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'')}" onchange="editImportRow(${i},'phoneRaw',this.value)" aria-label="Telefone"></td>
+      <td>${importRowTags(r).length?importRowTags(r).map(t=>`<span class="badge">${esc(t)}</span>`).join(' '):'<span class="muted">sem etiqueta</span>'}</td>
       <td>${r.duplicate?`<span class="badge warn-badge">${esc(r.duplicate)}</span>`:''} ${r.issue?`<span class="muted">${esc(r.issue)}</span>`:''} ${r.valid&&!r.duplicate&&!r.issue?'<span class="badge ok">pronto</span>':''}</td>
-      <td><button type="button" class="secondary" onclick="removeImportRow(${i})">Remover</button></td></tr>`).join('')}
+      <td><button type="button" class="secondary" onclick="removeImportRow(${i})">Remover</button></td></tr>`).join(''):'<tr><td colspan="6" class="muted">Nenhum contato bate com essa busca/etiqueta. Limpe o filtro para ver a lista inteira.</td></tr>'}
     </table></div>
-    <button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Salvar ${selected} cliente(s) selecionado(s)</button>
+    <button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Salvar só os ${selected} cliente(s) selecionado(s)</button>
   </div>`;
 }
 function toggleImportRow(i,checked){ if(importPreview) importPreview.rows[i].selected=Boolean(checked); render(); }
-function toggleImportSelection(all){
+function toggleImportSelection(mode){
   if(!importPreview) return;
-  importPreview.rows.forEach(r=>{ r.selected = all ? !r.blocked : false; });
+  // Compatibilidade com chamadas antigas: true = todos válidos; false = nenhum.
+  if(mode===true) mode='all-valid';
+  if(mode===false) mode='none';
+  importPreview.rows.forEach(r=>{
+    const visible=importRowMatchesFilter(r);
+    if(mode==='all-valid') r.selected=!r.blocked;
+    else if(mode==='none') r.selected=false;
+    else if(mode==='visible-valid' && visible) r.selected=!r.blocked;
+    else if(mode==='visible-none' && visible) r.selected=false;
+  });
   render();
 }
 function removeImportRow(i){ if(importPreview){importPreview.rows.splice(i,1); render();} }
@@ -548,7 +611,9 @@ function editImportRow(i,field,value){
   const raw=importPreview.rows.map(r=>({name:r.name,phoneRaw:r.valid?r.phone:r.phoneRaw,last_visit_date:r.last_visit_date,last_service:r.last_service,tags:r.tags,expected_value_cents:r.expected_value_cents}));
   raw[i][field]=value;
   const selectedBefore=importPreview.rows.map(r=>r.selected);
+  const filterBefore={...importPreviewFilter};
   buildImportPreview(raw, importPreview.sourceLabel);
+  importPreviewFilter=filterBefore;
   importPreview.rows.forEach((r,idx)=>{ if(!r.blocked && selectedBefore[idx]!==undefined) r.selected=selectedBefore[idx]; });
   render();
 }
@@ -573,7 +638,7 @@ async function previewImportFile(input){
 async function pickPhoneContacts(){
   const supported = 'contacts' in navigator && 'ContactsManager' in window;
   if(!supported){
-    notify('Este navegador não libera escolher contatos do celular. Alternativa rápida: na agenda do celular, compartilhe/exporte os contatos como arquivo .vcf e envie aqui em “Arquivo CSV ou contatos (.vcf)”, ou cole a lista de nomes e telefones.');
+    notify('Este navegador não libera escolher contatos do celular. Para não misturar contato pessoal, prefira exportar do seu sistema profissional ou só do grupo/etiqueta de clientes do Google Contatos/agenda em .vcf/CSV e enviar aqui; ou cole a lista de clientes.');
     return;
   }
   try{
@@ -591,10 +656,10 @@ async function pickPhoneContacts(){
       const tels=Array.isArray(c.tel)?c.tel:[c.tel];
       tels.filter(Boolean).forEach(t=>rows.push({name:name||'',phoneRaw:t,last_visit_date:null,last_service:'',tags:'',expected_value_cents:0}));
     });
-    buildImportPreview(rows,'contatos do celular');
+    buildImportPreview(rows,'contatos escolhidos do celular — confira se são só clientes');
   }catch(e){
     if(e?.name==='AbortError') return;
-    notify('Não consegui abrir os contatos do celular aqui. Use exportar .vcf da agenda, CSV ou colar a lista.');
+    notify('Não consegui abrir os contatos do celular aqui. Use o CSV do sistema profissional, exporte só o grupo/etiqueta de clientes em .vcf/CSV ou cole a lista de clientes.');
   }
 }
 async function confirmImport(){
@@ -635,13 +700,14 @@ function contactsView(){
   const pickerSupported = 'contacts' in navigator && 'ContactsManager' in window;
   return `<div class="card import-card">
     <h2>Trazer seus clientes de uma vez</h2>
-    <p>Não precisa cadastrar um por um. Escolha o caminho mais fácil para você:</p>
+    <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
     <div class="import-methods">
-      <div><strong>1. Colar lista</strong><p class="muted">Copie nomes e telefones de onde estiverem e cole abaixo. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
-      <div><strong>2. Arquivo do sistema</strong><p class="muted">CSV exportado do AppBarber, Trinks ou Google Contacts. O Retenly reconhece colunas de nome, telefone, celular e WhatsApp mesmo com nomes diferentes.</p></div>
-      <div><strong>3. Contatos do celular</strong><p class="muted">${pickerSupported?'Toque no botão e escolha vários contatos da agenda.':'Este navegador não libera escolher da agenda. Exporte/compartilhe os contatos como arquivo .vcf e envie no campo de arquivo.'}</p></div>
+      <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em CSV. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
+      <div><strong>2. Google Contatos/agenda só de clientes</strong><p class="muted">Se seus clientes estão num grupo/etiqueta tipo “Clientes”, exporte só esse grupo/etiqueta em CSV ou .vcf. Evite exportar a agenda inteira, porque mistura família, amigos e fornecedores.</p></div>
+      <div><strong>3. Colar lista de clientes</strong><p class="muted">Cole nomes e telefones só de clientes. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
+      <div><strong>4. Escolher do celular</strong><p class="muted">${pickerSupported?'Use só se for selecionar manualmente clientes na agenda. Depois confira a prévia e desmarque qualquer contato pessoal.':'Este navegador não libera escolher da agenda. Exporte só o grupo/etiqueta de clientes como .vcf/CSV e envie no campo de arquivo.'}</p></div>
     </div>
-    <div class="notice"><strong>Sobre o WhatsApp:</strong> por segurança e privacidade, o WhatsApp não libera exportar todos os seus contatos de uma vez para outro sistema. O caminho que funciona é usar a <strong>agenda do celular</strong> (botão de contatos ou arquivo .vcf), o <strong>CSV</strong> do seu sistema ou <strong>colar a lista</strong>. Antes de salvar, você confere a prévia, duplicados saem e telefone inválido fica marcado.</div>
+    <div class="notice"><strong>Sobre o WhatsApp:</strong> o WhatsApp não exporta direto sua lista de clientes nem as etiquetas/listas de transmissão para outro sistema. Use o sistema profissional, o grupo/etiqueta de clientes do Google Contatos/agenda, ou cole a lista. Se mesmo assim importar agenda inteira, na prévia busque/filtre, desmarque os pessoais e salve só os selecionados; coloque uma etiqueta do lote, tipo “clientes-importados”, para reconhecer essa leva depois.</div>
     <div class="split" style="margin-top:14px">
       <div>
         <label>Consentimento desses clientes
@@ -651,14 +717,14 @@ function contactsView(){
           </select>
         </label>
         <label>Fonte da lista<input id="importSource" value="${esc(importSettings.source)}" onchange="captureImportSettings()"></label>
-        <label>Etiqueta para todos (opcional)<input id="importTags" value="${esc(importSettings.tags)}" placeholder="sem-retorno-45" onchange="captureImportSettings()"></label>
+        <label>Etiqueta do lote para os selecionados<input id="importTags" value="${esc(importSettings.tags)}" placeholder="clientes-importados" onchange="captureImportSettings()"></label><p class="muted">Ajuda a saber de onde veio essa leva e separar cliente de contato pessoal depois.</p>
       </div>
       <div>
         <label>Arquivo CSV ou contatos (.vcf)
           <input type="file" accept=".csv,.txt,.tsv,.vcf,text/csv,text/vcard,text/plain" onchange="previewImportFile(this)">
         </label>
         <button type="button" onclick="pickPhoneContacts()">Escolher contatos do celular</button>
-        <p class="muted">No Android/Chrome esse botão costuma funcionar. No iPhone e em alguns navegadores, use o arquivo .vcf exportado da agenda.</p>
+        <p class="muted">Escolha só clientes. No iPhone e em alguns navegadores, exporte o grupo/etiqueta de clientes em .vcf/CSV.</p>
       </div>
     </div>
     <label>Ou cole a lista aqui
@@ -674,9 +740,9 @@ function contactsView(){
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form>
   <div class="card"><h2>Como exportar rápido</h2>
-    <p><strong>Google Contacts:</strong> Exportar → Google CSV ou vCard.</p>
-    <p><strong>Celular Android:</strong> Contatos → Gerenciar/Compartilhar → exportar .vcf.</p>
-    <p><strong>AppBarber/Trinks:</strong> relatórios/clientes → exportar CSV/planilha; se vier Excel, salve como CSV.</p>
+    <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar CSV/planilha; se vier Excel, salve como CSV. É a fonte mais limpa.</p>
+    <p><strong>Google Contatos:</strong> abra a etiqueta/grupo de clientes → exportar só ela em Google CSV ou vCard. Não exporte “todos” se tiver contato pessoal misturado.</p>
+    <p><strong>Celular Android:</strong> Contatos → grupo/etiqueta de clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
   </div></div>
   <div class="card" style="margin-top:16px"><h2>Clientes (${state.contacts.length})</h2><div class="table"><table><tr><th>Nome</th><th>Telefone</th><th>Última visita</th><th>Consentimento</th><th>Ações</th></tr>

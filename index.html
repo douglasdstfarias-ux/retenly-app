@@ -169,13 +169,45 @@ function classify(text){
   if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser)/.test(t)) return 'quer_agendar';
   return 'duvida';
 }
+const BUSINESS_SEGMENTS=['Barbearia/Salão','Estética','Pet shop','Oficina/Lava-jato','Loja','Restaurante','Serviços'];
+function segmentOptionsHtml(selected){
+  const current=String(selected||'Serviços');
+  const options=BUSINESS_SEGMENTS.includes(current)?BUSINESS_SEGMENTS:[current,...BUSINESS_SEGMENTS];
+  return options.map(o=>`<option ${o===current?'selected':''}>${esc(o)}</option>`).join('');
+}
+function merchantSegmentKind(){
+  const seg=String(state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  if(/barbearia|salao|cabelo|beleza/.test(seg))return 'beleza';
+  if(/estetica/.test(seg))return 'estetica';
+  if(/pet|veterin|banho|tosa/.test(seg))return 'pet';
+  if(/oficina|lava|mecanica|automot|borracharia/.test(seg))return 'oficina';
+  if(/restaurante|lanchonete|pizzaria|comida|delivery|marmita/.test(seg))return 'restaurante';
+  if(/loja|varejo|roupa|calcado|moda/.test(seg))return 'loja';
+  return 'servicos';
+}
+function segmentCopy(){
+  return {
+    beleza:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    estetica:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    pet:{cta:'Quer que eu reserve um horário de banho/tosa pro seu pet essa semana?',hot:'Quer que eu reserve um horário pro seu pet? Me diz o melhor dia e horário.',price:'já vejo um horário bom pro seu pet. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    oficina:{cta:'Quer que eu agende uma avaliação pra você essa semana?',hot:'Quer que eu agende uma avaliação? Me diz o melhor dia e horário.',price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Agenda aqui'},
+    loja:{cta:'Quer que eu te mostre as novidades e separe algo pra você?',hot:'Quer que eu separe seu pedido? Me diz o que você procura.',price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
+    restaurante:{cta:'Quer fazer um pedido ou reservar uma mesa essa semana?',hot:'Quer fazer seu pedido agora? Me diz o que vai querer.',price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
+    servicos:{cta:'Quer que eu reserve um atendimento pra você essa semana?',hot:'Quer que eu reserve um atendimento pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
+  }[merchantSegmentKind()];
+}
+function defaultCampaignTemplate(){
+  const copy=segmentCopy();
+  return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. Se não quiser receber, responde SAIR.`;
+}
 function suggestedReply(intent, contact){
   const m = state.merchant || {}; const name = (contact?.name||'').split(' ')[0] || 'tudo bem';
-  const link = m.booking_url ? ` Agenda aqui: ${m.booking_url}` : '';
+  const copy = segmentCopy();
+  const link = m.booking_url ? ` ${copy.linkLabel}: ${m.booking_url}` : '';
   const pix = m.pix_enabled && m.pix_key ? ` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.` : '';
   return {
-    quer_agendar:`Boa, ${name}! Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.${link}${pix}`,
-    preco:`${name}, te passo os valores certinhos e já vejo um horário bom pra você. Quer que eu reserve?${link}`,
+    quer_agendar:`Boa, ${name}! ${copy.hot}${link}${pix}`,
+    preco:`${name}, te passo os valores certinhos e ${copy.price}${link}`,
     duvida:`${name}, te ajudo sim. Me diz o que você precisa que eu já te passo a melhor opção.${link}`,
     nao_agora:`Sem problema, ${name}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
     sair:`Entendido, ${name}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
@@ -371,7 +403,7 @@ async function resetPassword(form){const email=new FormData(form).get('email');i
 async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
-  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required></label><label>Segmento<input name="segment" value="Serviços"></label><label>WhatsApp<input name="whatsapp"></label><button>Criar negócio</button></form>`;
+  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment">${segmentOptionsHtml('Serviços')}</select></label><label>WhatsApp<input name="whatsapp"></label><button>Criar negócio</button></form>`;
 }
 async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const {data:merchantId,error}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(error)return notify(error.message);state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify('Negócio criado e aberto no Painel.');}
 function tabs(){
@@ -402,7 +434,7 @@ function existingMerchantsList(){
 function noMerchantView(){
   return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. A aba Admin Douglas continua disponível para monitorar todos.</p>
   <h3>Negócios existentes</h3>${existingMerchantsList()}
-  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<input name="segment" value="Barbearia"></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
+  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia/Salão')}</select></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
 }
 function renderApp(){
   if(!state.merchant){
@@ -513,8 +545,8 @@ function dashboardView(m){
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
-  const m=state.merchant; const first=(c.name||'').split(' ')[0];
-  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. Quer que eu reserve um horário pra você essa semana? Responde ${m.booking_keyword||'QUERO'} que eu te passo os horários${m.booking_url?`, ou agenda aqui: ${m.booking_url}`:''}. Se não quiser receber, responde ${m.optout_keyword||'SAIR'}.`;
+  const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy();
+  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. Se não quiser receber, responde ${m.optout_keyword||'SAIR'}.`;
 }
 // ---------- Importação em lote de clientes ----------
 let importPreview = null; // {rows:[], sourceLabel:''} — prévia antes de salvar
@@ -1283,7 +1315,7 @@ function campaignsView(){
   const statuses=['todas',...new Set(state.campaigns.map(c=>String(c.status||'ativa').toLowerCase()))];
   const form=showCampaignForm?`<form class="card" style="margin-top:16px" onsubmit="addCampaign(event)"><h2>Nova campanha</h2><label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
   ${segmentBox}
-  <textarea name="message_template">Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. Quer que eu reserve um horário pra você essa semana? Responde QUERO que eu te passo os horários, ou agenda aqui: {link_agendamento}. Se não quiser receber, responde SAIR.</textarea>
+  <textarea name="message_template">${esc(defaultCampaignTemplate())}</textarea>
   <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button type="submit" id="saveCampaignBtn">Salvar campanha</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
   ${pendingAuthorizationHtml()}<div class="campaign-tools"><label>Buscar campanha<input value="${esc(campaignListState.query)}" placeholder="Nome ou etiqueta" oninput="setCampaignQuery(this.value)"></label>
@@ -1323,7 +1355,15 @@ async function addCampaign(e){
     if(btn){btn.disabled=false;btn.textContent=oldText||'Salvar campanha';}
   }finally{savingCampaign=false;}
 }
-function renderTemplate(tpl,c){return tpl.replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',state.merchant.booking_url||'');}
+function renderTemplate(tpl,c){
+  const url=state.merchant.booking_url||'';
+  let out=String(tpl||'').replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',url);
+  if(!url){
+    out=out.replace(/,?\s*(?:ou\s+)?(?:agenda aqui|veja aqui|card[aá]pio\/pedido aqui|pedido aqui|cat[aá]logo aqui|agenda|link)\s*:\s*(?=[.!?]|$)/gi,'');
+    out=out.replace(/\s*:\s*(?=[.!?]|$)/g,'');
+  }
+  return out.replace(/\s+([.!?,;:])/g,'$1').replace(/\s{2,}/g,' ').trim();
+}
 async function buildQueue(campaignId){
   const campaign=state.campaigns.find(c=>c.id===campaignId);
   if(!campaign)return notify('Campanha não encontrada.');
@@ -1453,7 +1493,7 @@ async function supportTicket(e){e.preventDefault();const f=new FormData(e.target
 function settingsView(){
   const m=state.merchant;
   return `<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
-  <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<input name="segment" value="${esc(m.segment||'')}"></label>
+  <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>

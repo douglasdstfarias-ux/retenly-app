@@ -100,6 +100,8 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .import-empty{padding:14px;color:var(--muted)}
 @media(max-width:760px){.import-preview{padding:12px}.import-sticky{top:104px;align-items:stretch;flex-direction:column}.import-sticky button{width:100%}.import-row{grid-template-columns:30px minmax(0,1fr) 30px;padding:8px}.import-name{font-size:.98rem}.import-meta{font-size:.82rem}}
 .import-blocked{opacity:.62}
+.return-tools{display:grid;gap:10px;margin:12px 0}.return-tools label{margin:0}.return-filters{display:flex;flex-wrap:wrap;gap:6px}.return-filters button{min-height:40px;padding:8px 13px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink)}.return-filters button.active{background:var(--brand);border-color:var(--brand);color:#fff}.return-count{font-weight:800;color:var(--brand);margin:0}.return-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}.return-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.return-row:last-child{border-bottom:0}.return-row:nth-child(even){background:var(--surface2)}.return-main{min-width:0}.return-name{font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.return-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.3;margin-top:3px}.return-meta .badge{font-size:.72rem;padding:1px 7px}.return-actions{display:flex;gap:6px;align-items:center}.return-actions .btn,.return-actions button{min-height:40px;padding:8px 12px;margin:0;white-space:nowrap}.return-more{width:100%;margin:12px 0 0}.return-empty{padding:16px;color:var(--muted)}
+@media(max-width:760px){.return-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}.return-actions{display:grid;grid-template-columns:1fr auto}.return-actions .btn,.return-actions button{width:100%}.return-meta{font-size:.82rem}}
 .capture-link{display:flex;gap:8px;align-items:stretch}.capture-link input{margin:0}.capture-link button{margin:0;white-space:nowrap}
 .capture-qr{display:grid;place-items:center;gap:10px;text-align:center}.capture-qr img{width:min(280px,78vw);height:auto;background:#fff;padding:12px;border:1px solid var(--line);border-radius:18px}
 .consent-check{display:flex;gap:10px;align-items:flex-start;background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px;font-weight:600}
@@ -410,14 +412,88 @@ function renderApp(){
     : 'Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.';
   app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1><p>${esc(heroText)}</p>${merchantSwitcher()}</section>${tabs()}${body}`;
 }
+
+// ---------- Lista priorizada de sem retorno (20 por vez) ----------
+let returnListState = {query:'', minDays:0, limit:20};
+function daysWithoutReturn(c){
+  if(c.last_visit_date){
+    const visit=new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00');
+    if(!isNaN(visit)){
+      const today=new Date(); today.setHours(0,0,0,0);
+      return Math.max(0,Math.floor((today-visit)/86400000));
+    }
+  }
+  const tag=contactTags(c).map(t=>t.match(/^sem-retorno-(\d+)$/i)).find(Boolean);
+  return tag ? Number(tag[1]) : null;
+}
+function prioritizedReturnContacts(){
+  const q=normKey(returnListState.query);
+  const qDigits=/[a-zA-ZÀ-ÿ]/.test(returnListState.query) ? '' : digits(returnListState.query);
+  return state.contacts
+    .filter(c=>c.consent_status!=='optout')
+    .map(c=>({...c,_days:daysWithoutReturn(c)}))
+    .filter(c=>!returnListState.minDays || (c._days!==null && c._days>=returnListState.minDays))
+    .filter(c=>{
+      if(!q && !qDigits) return true;
+      const haystack=normKey([c.name,c.last_service,c.tags,c.consent_status].join(' '));
+      return (!!q && haystack.includes(q)) || (!!qDigits && digits(c.phone).includes(qDigits));
+    })
+    .sort((a,b)=>{
+      const consentRank=c=>c.consent_status==='autorizado'?0:1;
+      return consentRank(a)-consentRank(b)
+        || (b._days??-1)-(a._days??-1)
+        || Number(b.expected_value_cents||0)-Number(a.expected_value_cents||0)
+        || String(a.name||'').localeCompare(String(b.name||''),'pt-BR');
+    });
+}
+function returnListResultsHtml(){
+  const filtered=prioritizedReturnContacts();
+  const visible=filtered.slice(0,returnListState.limit);
+  const total=state.contacts.filter(c=>c.consent_status!=='optout').length;
+  const rows=visible.map(c=>`<div class="return-row">
+    <div class="return-main">
+      <div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="return-meta">
+        <span>${esc(formatPhoneBR(c.phone))}</span>
+        <span class="badge ${c._days!==null&&c._days>=45?'hot':''}">${c._days===null?'sem data de retorno':c._days+' dia(s) sem retorno'}</span>
+        ${c.last_visit_date?`<span>última visita ${esc(c.last_visit_date)}</span>`:''}
+        ${c.last_service?`<span>${esc(c.last_service)}</span>`:''}
+        ${Number(c.expected_value_cents||0)?`<span>${money(c.expected_value_cents)}</span>`:''}
+        <span class="badge ${c.consent_status==='autorizado'?'ok':''}">${esc(c.consent_status)}</span>
+      </div>
+    </div>
+    <div class="return-actions">
+      <a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a>
+      <button type="button" class="secondary" onclick="setConsent('${c.id}','optout')">SAIR</button>
+    </div>
+  </div>`).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} cliente(s) no filtro · ${total} no total sem retorno</p>
+  <div class="return-list">${rows||'<div class="return-empty">Nenhum cliente bate com essa busca/faixa. Limpe a busca ou escolha outra faixa de dias.</div>'}</div>
+  ${visible.length<filtered.length?`<button type="button" class="secondary return-more" onclick="showMoreReturnContacts()">Mostrar mais 20 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+}
+function returnListHtml(){
+  const filters=[[0,'Todos'],[30,'30+ dias'],[45,'45+ dias'],[60,'60+ dias'],[90,'90+ dias']];
+  return `<div class="return-tools">
+    <label>Buscar cliente<input id="returnSearch" value="${esc(returnListState.query)}" placeholder="Nome, telefone ou serviço" oninput="setReturnQuery(this.value)"></label>
+    <div class="return-filters" aria-label="Filtrar por dias sem retorno">${filters.map(([days,label])=>`<button type="button" class="${returnListState.minDays===days?'active':''}" onclick="setReturnMinDays(${days})">${label}</button>`).join('')}</div>
+  </div>
+  <div id="returnListResults">${returnListResultsHtml()}</div>`;
+}
+function refreshReturnResults(){
+  const el=document.getElementById('returnListResults');
+  if(el) el.innerHTML=returnListResultsHtml(); else render();
+}
+function setReturnQuery(value){ returnListState.query=value; returnListState.limit=20; refreshReturnResults(); }
+function setReturnMinDays(days){ returnListState.minDays=Number(days)||0; returnListState.limit=20; render(); }
+function showMoreReturnContacts(){ returnListState.limit+=20; refreshReturnResults(); }
 function dashboardView(m){
   const hot=state.replies.filter(r=>r.intent==='quer_agendar'&&r.status==='novo');
-  const due=state.contacts.filter(c=>c.consent_status==='autorizado').slice(0,10);
+
   return `<div class="grid">
     ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita registrada',money(m.revenue))}
   </div>
   ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
-  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2>${due.length?`<div class="table"><table><tr><th>Cliente</th><th>Última visita</th><th>Serviço</th><th>Valor provável</th><th>Ação</th></tr>${due.map(c=>`<tr><td>${esc(c.name)}<br><span class="muted">${esc(c.phone)}</span></td><td>${esc(c.last_visit_date||'-')}</td><td>${esc(c.last_service||'-')}</td><td>${money(c.expected_value_cents)}</td><td><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a></td></tr>`).join('')}</table></div>`:'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
+  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Use busca/faixa de dias ou mostre mais 20.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
@@ -964,8 +1040,7 @@ function contactsView(){
     <p><strong>Celular Android:</strong> salve cliente novo já com etiqueta/grupo <strong>Clientes</strong>; depois Contatos → grupo/etiqueta Clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
   </div></div>
-  <div class="card" style="margin-top:16px"><h2>Clientes (${state.contacts.length})</h2><div class="table"><table><tr><th>Nome</th><th>Telefone</th><th>Última visita</th><th>Consentimento</th><th>Ações</th></tr>
-  ${state.contacts.map(c=>`<tr><td>${esc(c.name)}</td><td>${esc(formatPhoneBR(c.phone))}</td><td>${esc(c.last_visit_date||'-')}</td><td><span class="badge ${c.consent_status==='autorizado'?'ok':''}">${esc(c.consent_status)}</span></td><td><a class="btn secondary" target="_blank" rel="noopener" href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a><button class="secondary" onclick="setConsent('${c.id}','optout')">Marcar SAIR</button></td></tr>`).join('')}</table></div></div>`;
+  <div class="card" style="margin-top:16px"><h2>Clientes sem retorno (${state.contacts.length})</h2><p class="muted">Lista priorizada, 20 por vez, para não virar uma página infinita no celular. Quem pediu SAIR fica fora desta lista.</p>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
 }
 async function addContact(e){e.preventDefault();const f=new FormData(e.target);const n=normalizePhoneBR(f.get('phone'));if(!n.valid)return notify('Telefone inválido. Use DDD + número, ex.: (81) 99999-9999.');const row={merchant_id:state.merchant.id,name:f.get('name'),phone:n.phone,last_visit_date:f.get('last_visit_date')||null,last_service:f.get('last_service'),tags:f.get('tags'),consent_status:f.get('consent_status'),consent_source:f.get('consent_source'),consent_at:f.get('consent_status')==='autorizado'?new Date().toISOString():null,expected_value_cents:Math.round(Number(f.get('expected_value')||0)*100)};
   const {error}=await sb.from('contacts').upsert(row,{onConflict:'merchant_id,phone'});if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();}

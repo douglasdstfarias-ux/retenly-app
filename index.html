@@ -151,7 +151,31 @@ const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'cur
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const digits = s => String(s||'').replace(/\D/g,'');
 const normWhats = s => { const d=digits(s); return (d.length===10||d.length===11) ? '55'+d : d; };
-const waLink = (phone,text) => `https://wa.me/${digits(phone)}?text=${encodeURIComponent(text)}`;
+const waFallback = (phone,text) => `https://wa.me/${digits(phone)}?text=${encodeURIComponent(text||'')}`;
+const waLink = (phone,text) => {
+  const number = digits(phone);
+  const encodedText = encodeURIComponent(text||'');
+  const fallback = waFallback(phone,text);
+  const ua = navigator.userAgent || '';
+  if(/Android/i.test(ua)){
+    const query = number ? `send?phone=${number}&text=${encodedText}` : `send?text=${encodedText}`;
+    return `intent://${query}#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
+  }
+  if(/iPhone|iPad|iPod/i.test(ua)){
+    return number ? `whatsapp://send?phone=${number}&text=${encodedText}` : `whatsapp://send?text=${encodedText}`;
+  }
+  return fallback;
+};
+const waAttrs = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'') ? '' : 'target="_blank" rel="noopener"';
+document.addEventListener('click', event => {
+  const link = event.target.closest?.('a[href^="whatsapp://"]');
+  if(!link) return;
+  const direct = link.getAttribute('href') || '';
+  const params = new URLSearchParams(direct.split('?')[1] || '');
+  const fallback = waFallback(params.get('phone') || '', params.get('text') || '');
+  const timer = setTimeout(() => { if(!document.hidden) window.location.href = fallback; }, 1200);
+  document.addEventListener('visibilitychange', () => { if(document.hidden) clearTimeout(timer); }, {once:true});
+});
 const today = () => new Date().toISOString().slice(0,10);
 function classify(text){
   const t = String(text||'').toLowerCase();
@@ -335,7 +359,7 @@ function renderPublicCapture(){
   sessionBox.textContent='Cadastro de cliente';
   const info=state.captureInfo;
   if(state.captureDone==='ok'){
-    const wa=info?.whatsapp_number ? `<p><a class="btn" target="_blank" rel="noopener" href="${waLink(info.whatsapp_number,`Olá! Acabei de me cadastrar pelo link do Retenly.`)}">Chamar ${esc(info.business_name)} no WhatsApp</a></p>` : '';
+    const wa=info?.whatsapp_number ? `<p><a class="btn" ${waAttrs()} href="${waLink(info.whatsapp_number,`Olá! Acabei de me cadastrar pelo link do Retenly.`)}">Chamar ${esc(info.business_name)} no WhatsApp</a></p>` : '';
     app.innerHTML=`<section class="hero"><h1>Cadastro feito!</h1><p>Você entrou para a lista de clientes de <strong>${esc(info?.business_name||'este comércio')}</strong>. Quando tiver novidade, lembrete ou horário, eles podem te chamar no WhatsApp. Para parar, responda SAIR.</p></section><div class="card narrow"><h2>Obrigado!</h2><p class="muted">Seu nome e WhatsApp foram salvos só para este comércio. Nenhum outro comerciante vê seus dados por este cadastro.</p>${wa}</div>`;
     return;
   }
@@ -511,7 +535,7 @@ function returnListResultsHtml(){
       </div>
     </div>
     <div class="return-actions">
-      <a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a>
+      <a class="btn" ${waAttrs()} href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a>
       <button type="button" class="secondary" onclick="setConsent('${c.id}','optout')">SAIR</button>
     </div>
   </div>`).join('');
@@ -1000,7 +1024,7 @@ function captureView(){
     <div class="capture-link"><input id="captureLink" readonly value="${esc(link)}" onclick="this.select()"><button type="button" onclick="copyText(document.getElementById('captureLink').value)">Copiar link</button></div>
     <p>
       <button type="button" onclick="shareCaptureLink()">Enviar/compartilhar</button>
-      <a class="btn secondary" target="_blank" rel="noopener" href="${waLink('',shareText).replace('https://wa.me/?','https://wa.me/?')}">Mandar no WhatsApp</a>
+      <a class="btn secondary" ${waAttrs()} href="${waLink('',shareText)}">Mandar no WhatsApp</a>
       <button type="button" class="secondary" onclick="window.print()">Imprimir QR para o balcão</button>
     </p>
     <p class="muted">Coloque na bio do Instagram, no status/catálogo do WhatsApp, na nota/recibo e no balcão. No atendimento, diga: “Quer receber lembrete e novidade? Aponta a câmera aqui e cadastra seu WhatsApp.”</p>
@@ -1385,7 +1409,7 @@ function sendResultsHtml(){
   const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,sendListState.limit);
   const rows=visible.map((x,i)=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const isNext=sendListState.status==='pendente'&&i===0&&!q;const actions=st==='pendente'
-    ? `<a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
+    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
     : `<button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button>`;
     return `<div class="compact-row" ${isNext?'style="outline:2px solid var(--brand);outline-offset:-2px;background:var(--surface2)"':''}><div class="compact-main"><div class="compact-title">${isNext?'▶ Próximo: ':''}${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(sendStatusLabel(st))}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions">${actions}</div></div>`;}).join('');
   const empty=sendListState.status==='pendente'?'Fila limpa: nenhum cliente pendente. Enviados e cancelados ficam nos filtros acima.':'Nenhum envio neste filtro.';
@@ -1420,7 +1444,7 @@ function replyResultsHtml(){
   const q=replyListState.query.trim().toLowerCase();
   const filtered=state.replies.filter(r=>{const c=byId[r.contact_id]||{};const f=replyListState.filter;return (f==='todas'||r.intent===f||r.status===f)&&(!q||[c.name,c.phone,r.raw_text,r.intent,r.status].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,replyListState.limit);
-  const rows=visible.map(r=>{const c=byId[r.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${r.intent==='quer_agendar'?'hot':''}">${esc(r.intent)}</span><span class="badge">${esc(r.status)}</span><span>${esc(r.raw_text)}</span></div><details class="inline-fold"><summary>Resposta pronta</summary><p class="muted">${esc(r.suggested_reply||'')}</p></details></div><div class="compact-actions"><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,r.suggested_reply||'')}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;}).join('');
+  const rows=visible.map(r=>{const c=byId[r.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${r.intent==='quer_agendar'?'hot':''}">${esc(r.intent)}</span><span class="badge">${esc(r.status)}</span><span>${esc(r.raw_text)}</span></div><details class="inline-fold"><summary>Resposta pronta</summary><p class="muted">${esc(r.suggested_reply||'')}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||'')}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshReplyResults(){const el=document.getElementById('replyResults');if(el)el.innerHTML=replyResultsHtml();else render();}
@@ -1494,12 +1518,12 @@ async function updateAppointment(id,status){
 async function requestReview(id){
   const a=state.appointments.find(x=>x.id===id);const c=state.contacts.find(x=>x.id===a.contact_id);
   const text=`Obrigado pela visita, ${(c.name||'').split(' ')[0]}! Se puder, deixa uma avaliação pra gente no Google: ${state.merchant.google_review_url||''}`;
-  window.open(waLink(c.phone,text),'_blank');
+  window.location.href=waLink(c.phone,text);
   await sb.from('appointments').update({review_requested_at:new Date().toISOString()}).eq('id',id);
 }
 function supportView(){
   const support=cfg.supportWhatsApp||'5581996971788';
-  return `<div class="card"><h2>Suporte</h2><p class="muted">Precisa de ajuda? Chame no WhatsApp ou abra as orientações abaixo.</p><a class="btn" target="_blank" rel="noopener" href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
+  return `<div class="card"><h2>Suporte</h2><p class="muted">Precisa de ajuda? Chame no WhatsApp ou abra as orientações abaixo.</p><a class="btn" ${waAttrs()} href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
   <details class="fold"><summary>Começar em 5 passos</summary><ol style="margin-top:10px"><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol></details>
   <details class="fold"><summary>Não virar spam</summary><div style="margin-top:10px"><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div></details>
   <details class="fold"><summary>Limite atual do envio</summary><p style="margin-top:10px">O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></details>

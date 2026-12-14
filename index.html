@@ -72,6 +72,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
   td:last-child{border-bottom:0}
   td input{min-width:0}
 }
+.tag-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.tag-chip{width:auto;min-height:42px;padding:9px 13px;border-radius:999px;background:var(--bg);color:var(--ink);border:1px solid var(--line);font-weight:700}.tag-chip.active{background:var(--brand);color:#fff;border-color:var(--brand)}.segment-count{font-weight:800;color:var(--brand)}
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);font-size:.8rem;font-weight:700}
 .badge.hot{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 .badge.ok{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -972,9 +973,17 @@ async function addContact(e){e.preventDefault();const f=new FormData(e.target);c
 async function setConsent(id,status){
   const {error}=await sb.from('contacts').update({consent_status:status,optout_at:status==='optout'?new Date().toISOString():null}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
 }
+let campaignSegmentTag='';
+function contactTags(c){return String(c.tags||'').split(/[,;|]/).map(t=>t.trim()).filter(Boolean)}
+function segmentCount(tag){const key=String(tag||'').trim().toLowerCase();return state.contacts.filter(c=>c.consent_status==='autorizado'&&(!key||contactTags(c).some(t=>t.toLowerCase()===key))).length}
+function setCampaignSegment(tag){campaignSegmentTag=tag||'';const input=document.getElementById('segmentTag');if(input)input.value=campaignSegmentTag;document.querySelectorAll('.tag-chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.tag.toLowerCase()===campaignSegmentTag.toLowerCase()));const el=document.getElementById('segmentCount');if(el)el.textContent=segmentCount(campaignSegmentTag)+' cliente(s) autorizado(s) entram neste segmento.'}
 function campaignsView(){
+  const tagMap=new Map();
+  state.contacts.forEach(c=>contactTags(c).forEach(t=>{const k=t.toLowerCase();if(!tagMap.has(k))tagMap.set(k,t)}));
+  const tags=[...tagMap.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const chips=[`<button type="button" class="tag-chip ${!campaignSegmentTag?'active':''}" data-tag="" onclick="setCampaignSegment('')">Todos autorizados (${segmentCount('')})</button>`,...tags.map(t=>`<button type="button" class="tag-chip ${campaignSegmentTag.toLowerCase()===t.toLowerCase()?'active':''}" data-tag="${esc(t)}" onclick="setCampaignSegment(this.dataset.tag)">${esc(t)} (${segmentCount(t)})</button>`)].join('');
   return `<div class="split"><form class="card" onsubmit="addCampaign(event)"><h2>Nova campanha</h2><label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
-  <label>Etiqueta do segmento<input name="segment_tag" placeholder="vazio = autorizados"></label><label>Dias sem retorno<input name="segment_days" type="number" value="45"></label>
+  <label>Etiqueta do segmento</label><div class="tag-chips">${chips}</div><input id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}" placeholder="Ou digite uma etiqueta, ex.: sem-retorno-45" oninput="setCampaignSegment(this.value)"><p id="segmentCount" class="segment-count">${segmentCount(campaignSegmentTag)} cliente(s) autorizado(s) entram neste segmento.</p><p class="muted">Toque numa etiqueta acima ou digite. Vazio = todos os autorizados.</p><label>Dias sem retorno<input name="segment_days" type="number" value="45"></label>
   <textarea name="message_template">Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. Quer que eu reserve um horário pra você essa semana? Responde QUERO que eu te passo os horários, ou agenda aqui: {link_agendamento}. Se não quiser receber, responde SAIR.</textarea>
   <button>Salvar campanha</button></form>
   <div class="card"><h2>Modelos rápidos</h2><p><span class="badge">Barbearia/Salão</span> retorno 30/45 dias, QUERO, SAIR.</p><p><span class="badge">Restaurante</span> cliente que pediu e sumiu, cardápio, pedido de hoje.</p><p><span class="badge">Estética/Pet/Oficina</span> manutenção, banho, revisão e recompra no ciclo certo.</p><p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p></div></div>
@@ -985,7 +994,7 @@ async function addCampaign(e){e.preventDefault();const f=new FormData(e.target);
 function renderTemplate(tpl,c){return tpl.replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',state.merchant.booking_url||'');}
 async function buildQueue(campaignId){
   const campaign=state.campaigns.find(c=>c.id===campaignId);
-  const eligible=state.contacts.filter(c=>c.consent_status==='autorizado'&&(!campaign.segment_tag||String(c.tags||'').includes(campaign.segment_tag)));
+  const eligible=state.contacts.filter(c=>c.consent_status==='autorizado'&&(!campaign.segment_tag||contactTags(c).some(t=>t.toLowerCase()===String(campaign.segment_tag).trim().toLowerCase())));
   if(!eligible.length)return notify('Nenhum cliente autorizado nesse segmento.');
   const rows=eligible.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);await loadMerchantData(state.merchant.id);state.tab='envios';render();

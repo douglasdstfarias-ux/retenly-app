@@ -1372,30 +1372,46 @@ async function buildQueue(campaignId){
   if(!plan.batch.length)return notify('Todos os '+plan.authorized.length+' autorizados já estão na fila ou foram enviados nos últimos 30 dias nesta campanha. Gere o próximo lote depois.');
   const rows=plan.batch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);
-  await loadMerchantData(state.merchant.id);state.tab='envios';render();
+  await loadMerchantData(state.merchant.id);state.tab='envios';sendListState={query:'',status:'pendente',limit:10};render();
   const remaining=Math.max(0,plan.available.length-plan.batch.length);
   notify('Fila gerada para '+plan.batch.length+' cliente(s), os mais prioritários do lote.'+(remaining?' Restam '+remaining+' autorizado(s) para o próximo lote.':''));
 }
-let sendListState={query:'',status:'todos',limit:10};
+let sendListState={query:'',status:'pendente',limit:10};
+function sendStatusLabel(st){return {pendente:'Pendente',enviado:'Enviado',cancelado:'Cancelado',respondido:'Respondido',falhou:'Falhou'}[String(st||'pendente').toLowerCase()]||st;}
 function sendResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const q=sendListState.query.trim().toLowerCase();
-  const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
+  const pending=state.sends.filter(x=>String(x.status||'pendente').toLowerCase()==='pendente');
+  const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,sendListState.limit);
-  const rows=visible.map(x=>{const c=byId[x.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(x.status)}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions"><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}')">Enviado</button><button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button></div></div>`;}).join('');
-  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.sends.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum envio neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="sendListState.limit+=10;refreshSendResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+  const rows=visible.map((x,i)=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const isNext=sendListState.status==='pendente'&&i===0&&!q;const actions=st==='pendente'
+    ? `<a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
+    : `<button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button>`;
+    return `<div class="compact-row" ${isNext?'style="outline:2px solid var(--brand);outline-offset:-2px;background:var(--surface2)"':''}><div class="compact-main"><div class="compact-title">${isNext?'▶ Próximo: ':''}${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(sendStatusLabel(st))}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions">${actions}</div></div>`;}).join('');
+  const empty=sendListState.status==='pendente'?'Fila limpa: nenhum cliente pendente. Enviados e cancelados ficam nos filtros acima.':'Nenhum envio neste filtro.';
+  return `<p class="return-count"><strong>${pending.length} cliente(s) na fila pendente</strong> · mostrando ${visible.length} de ${filtered.length} neste filtro</p><div class="compact-list">${rows||`<div class="list-empty">${empty}</div>`}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="sendListState.limit+=10;refreshSendResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshSendResults(){const el=document.getElementById('sendResults');if(el)el.innerHTML=sendResultsHtml();else render();}
 function sendsView(){
-  const statuses=['todos',...new Set(state.sends.map(x=>String(x.status||'pendente').toLowerCase()))];
-  return `<div class="card"><h2>Fila de envios</h2><p class="muted">Abra o WhatsApp, envie e marque como enviado. Só 10 por vez para não virar página infinita.</p>
+  const counts=st=>state.sends.filter(x=>String(x.status||'pendente').toLowerCase()===st).length;
+  const chips=[['pendente','Fila pendente ('+counts('pendente')+')'],['enviado','Enviados ('+counts('enviado')+')'],['cancelado','Cancelados ('+counts('cancelado')+')'],['respondido','Respondidos ('+counts('respondido')+')'],['todos','Todos ('+state.sends.length+')']];
+  return `<div class="card"><h2>Fila de envios</h2><p class="muted">Comece pelo próximo cliente: abra o WhatsApp, envie e toque em <strong>Enviado</strong>. Se não quiser enviar para essa pessoa, toque em <strong>Cancelar</strong>. Nos dois casos, o cliente sai da fila pendente e fica só no histórico.</p>
   <div class="list-tools"><label>Buscar envio<input value="${esc(sendListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="sendListState.query=this.value;sendListState.limit=10;refreshSendResults()"></label>
-  <div class="chip-row">${statuses.map(st=>`<button type="button" class="${sendListState.status===st?'active':''}" onclick="sendListState.status='${esc(st)}';sendListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
+  <div class="chip-row">${chips.map(([v,l])=>`<button type="button" class="${sendListState.status===v?'active':''}" onclick="sendListState.status='${v}';sendListState.limit=10;render()">${esc(l)}</button>`).join('')}</div></div>
   <div id="sendResults">${sendResultsHtml()}</div></div>`;
 }
-async function markSent(id){
-  const {error}=await sb.from('sends').update({status:'enviado',sent_at:new Date().toISOString()}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
+async function updateSendStatus(id,status,btn){
+  if(btn){btn.disabled=true;btn.textContent=status==='enviado'?'Marcando...':'Cancelando...';}
+  const patch=status==='enviado'?{status:'enviado',sent_at:new Date().toISOString()}:{status:'cancelado'};
+  const {error}=await sb.from('sends').update(patch).eq('id',id);
+  if(error){if(btn){btn.disabled=false;btn.textContent=status==='enviado'?'Enviado':'Cancelar';}return notify(error.message);}
+  const item=state.sends.find(x=>x.id===id); if(item)Object.assign(item,patch);
+  sendListState.status='pendente'; sendListState.limit=10;
+  render();
+  notify(status==='enviado'?'Marcado como enviado. Cliente saiu da fila pendente.':'Envio cancelado. Cliente saiu da fila pendente.');
 }
+async function markSent(id,btn){return updateSendStatus(id,'enviado',btn);}
+async function cancelSend(id,btn){return updateSendStatus(id,'cancelado',btn);}
 function quickReply(contactId,sendId){replyContactId=contactId;state.tab='respostas';render();setTimeout(()=>{const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
 let replyListState={query:'',filter:'todas',limit:10};
 let replyContactId='';

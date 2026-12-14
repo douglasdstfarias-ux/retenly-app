@@ -83,7 +83,21 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .import-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin:14px 0}
 .import-methods>div{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px}
 .import-methods p{margin:6px 0 0;font-size:.93rem}
-.import-preview{margin-top:16px;border-color:var(--brand)}
+.import-preview{margin-top:16px;border-color:var(--brand);padding:14px}
+.import-sticky{position:sticky;top:60px;z-index:40;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--surface);border:1px solid var(--brand);border-radius:14px;padding:10px 12px;box-shadow:var(--shadow);margin:12px 0}
+.import-sticky strong{font-size:.98rem}.import-sticky button{margin:0;white-space:nowrap}
+.import-controls{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.import-controls button{min-height:38px;padding:7px 11px;font-size:.88rem;margin:0}
+.import-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}
+.import-row{display:grid;grid-template-columns:34px minmax(0,1fr) 34px;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line)}
+.import-row:last-child{border-bottom:0}.import-row:nth-child(even){background:var(--surface2)}
+.import-check{width:24px;height:24px;min-height:24px;margin:0;accent-color:var(--brand);cursor:pointer}
+.import-main{min-width:0}.import-name{font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.import-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.25;margin-top:2px}
+.import-meta .badge{font-size:.72rem;padding:1px 7px}.import-phone{font-variant-numeric:tabular-nums;white-space:nowrap}
+.import-remove{width:32px;height:32px;min-height:32px;padding:0;margin:0;border-radius:999px;background:transparent;border-color:transparent;color:var(--muted);font-size:1.05rem}
+.import-remove:hover{border-color:var(--line);color:var(--danger)}
+.import-empty{padding:14px;color:var(--muted)}
+@media(max-width:760px){.import-preview{padding:12px}.import-sticky{top:104px;align-items:stretch;flex-direction:column}.import-sticky button{width:100%}.import-row{grid-template-columns:30px minmax(0,1fr) 30px;padding:8px}.import-name{font-size:.98rem}.import-meta{font-size:.82rem}}
 .import-blocked{opacity:.62}
 .toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,90px);background:var(--ink);color:var(--bg);padding:13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
 .toast.show{transform:translate(-50%,0)}
@@ -565,12 +579,26 @@ function importPreviewHtml(){
   const visibleSelected=visible.filter(({r})=>r.selected&&r.valid&&!r.blocked).length;
   const allTags=[...new Set(rows.flatMap(r=>importRowTags(r)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const filtering=!!(importPreviewFilter.query.trim()||importPreviewFilter.tag);
+  const rowHtml=({r,i})=>{
+    const tags=importRowTags(r);
+    const returnTag=tags.find(t=>/^sem-retorno-/i.test(t));
+    const otherTags=tags.filter(t=>t!==returnTag);
+    const status=r.blocked?'<span class="badge warn-badge">bloqueado</span>':r.duplicate?`<span class="badge warn-badge">${esc(r.duplicate)}</span>`:r.issue?`<span class="badge warn-badge">${esc(r.issue)}</span>`:'<span class="badge ok">pronto</span>';
+    return `<div class="import-row ${r.blocked?'import-blocked':''}">
+      <input class="import-check" type="checkbox" ${r.selected?'checked':''} ${r.blocked?'disabled':''} onchange="toggleImportRow(${i},this.checked)" aria-label="Importar ${esc(r.name)}">
+      <div class="import-main">
+        <div class="import-name" title="${esc(r.name)}">${esc(r.name)}</div>
+        <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag)}</span>`:''}${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
+      </div>
+      <button type="button" class="import-remove" onclick="removeImportRow(${i})" aria-label="Remover ${esc(r.name)} da prévia" title="Remover da prévia">×</button>
+    </div>`;
+  };
   return `<div id="importPreview" class="card import-preview">
     <h3>Prévia da importação — ${esc(importPreview.sourceLabel)}</h3>
-    <p class="muted">${rows.length} contato(s) lidos · ${valid} telefone(s) válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). <strong>Nada foi salvo ainda e só entram os selecionados.</strong> Se veio agenda inteira, desmarque contatos pessoais e deixe só clientes; use a etiqueta do lote para identificar essa importação depois. Duplicado já cadastrado só entra se você marcar, e aí atualiza sem apagar dados bons. Quem pediu SAIR nunca é reativado pela importação.</p>
-    <div class="notice"><strong>${selected} selecionado(s) para salvar</strong>${filtering?` · mostrando ${visible.length} de ${rows.length} (${visibleSelected} selecionado(s) neste filtro)`:''}. Buscar/filtrar não salva nem apaga ninguém: só ajuda a escolher os clientes certos.</div>
-    <div class="split" style="margin-top:14px">
-      <label>Buscar na prévia por nome ou telefone<input id="importPreviewSearch" value="${esc(importPreviewFilter.query)}" placeholder="Ex.: Maria, cliente, 99999" oninput="setImportPreviewQuery(this.value)"></label>
+    <p class="muted">${rows.length} contato(s) lidos · ${valid} válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). <strong>É importação em lote:</strong> confira a lista compacta, desmarque quem não é cliente e salve todos os selecionados de uma vez. Quem pediu SAIR nunca é reativado.</p>
+    <div class="import-sticky"><strong>${selected} selecionado(s)${filtering?` · ${visible.length} visível(is) no filtro`:''}</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
+    <div class="split">
+      <label>Buscar por nome ou telefone<input id="importPreviewSearch" value="${esc(importPreviewFilter.query)}" placeholder="Ex.: Maria, 99999" oninput="setImportPreviewQuery(this.value)"></label>
       <label>Filtrar por etiqueta/grupo
         <select onchange="setImportPreviewTag(this.value)">
           <option value="" ${!importPreviewFilter.tag?'selected':''}>Todas as etiquetas/grupos</option>
@@ -578,24 +606,17 @@ function importPreviewHtml(){
         </select>
       </label>
     </div>
-    ${allTags.length?`<div class="row" aria-label="Etiquetas rápidas"><span class="muted">Etiquetas rápidas:</span><button type="button" class="${!importPreviewFilter.tag?'':'secondary'}" onclick="setImportPreviewTag('')">Todas</button>${allTags.slice(0,12).map(t=>`<button type="button" class="${normKey(importPreviewFilter.tag)===normKey(t)?'':'secondary'}" onclick="setImportPreviewTag(${esc(JSON.stringify(t))})">${esc(t)}</button>`).join('')}</div>`:'<p class="muted">Sem etiqueta/grupo nesta lista. Se for agenda misturada, busque pelo nome dos clientes e desmarque os pessoais antes de salvar.</p>'}
-    <div class="row">
-      <button type="button" class="secondary" onclick="toggleImportSelection('visible-valid')">Selecionar visíveis válidos</button>
+    ${allTags.length?`<div class="row" aria-label="Etiquetas rápidas"><span class="muted">Etiquetas:</span><button type="button" class="${!importPreviewFilter.tag?'':'secondary'}" onclick="setImportPreviewTag('')">Todas</button>${allTags.slice(0,12).map(t=>`<button type="button" class="${normKey(importPreviewFilter.tag)===normKey(t)?'':'secondary'}" onclick="setImportPreviewTag(${esc(JSON.stringify(t))})">${esc(t)}</button>`).join('')}</div>`:''}
+    <div class="import-controls">
+      <button type="button" class="secondary" onclick="toggleImportSelection('visible-valid')">Selecionar visíveis</button>
       <button type="button" class="secondary" onclick="toggleImportSelection('visible-none')">Desmarcar visíveis</button>
-      <button type="button" class="secondary" onclick="toggleImportSelection('all-valid')">Selecionar todos válidos</button>
+      <button type="button" class="secondary" onclick="toggleImportSelection('all-valid')">Selecionar todos</button>
       <button type="button" class="secondary" onclick="toggleImportSelection('none')">Desmarcar todos</button>
       ${filtering?'<button type="button" class="secondary" onclick="importPreviewFilter={query:\'\',tag:\'\'};render()">Limpar filtro</button>':''}
-      <button type="button" class="secondary" onclick="cancelImportPreview()">Cancelar prévia</button>
+      <button type="button" class="secondary" onclick="cancelImportPreview()">Cancelar</button>
     </div>
-    <div class="table"><table><tr><th>Importar?</th><th>Nome</th><th>WhatsApp</th><th>Etiqueta/grupo</th><th>Situação</th><th></th></tr>
-    ${visible.length?visible.map(({r,i})=>`<tr class="${r.blocked?'import-blocked':''}"><td><button type="button" class="${r.selected?'':'secondary'}" aria-pressed="${r.selected?'true':'false'}" ${r.blocked?'disabled':''} onclick="toggleImportRow(${i},${r.selected?'false':'true'})">${r.selected?'Vai importar':'Não importar'}</button></td>
-      <td><input value="${esc(r.name)}" onchange="editImportRow(${i},'name',this.value)" aria-label="Nome"></td>
-      <td><input value="${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'')}" onchange="editImportRow(${i},'phoneRaw',this.value)" aria-label="Telefone"></td>
-      <td>${importRowTags(r).length?importRowTags(r).map(t=>`<span class="badge">${esc(t)}</span>`).join(' '):'<span class="muted">sem etiqueta</span>'}</td>
-      <td>${r.duplicate?`<span class="badge warn-badge">${esc(r.duplicate)}</span>`:''} ${r.issue?`<span class="muted">${esc(r.issue)}</span>`:''} ${r.valid&&!r.duplicate&&!r.issue?'<span class="badge ok">pronto</span>':''}</td>
-      <td><button type="button" class="secondary" onclick="removeImportRow(${i})">Remover</button></td></tr>`).join(''):'<tr><td colspan="6" class="muted">Nenhum contato bate com essa busca/etiqueta. Limpe o filtro para ver a lista inteira.</td></tr>'}
-    </table></div>
-    <button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Salvar só os ${selected} cliente(s) selecionado(s)</button>
+    <div class="import-list">${visible.length?visible.map(rowHtml).join(''):'<div class="import-empty">Nenhum contato bate com essa busca/etiqueta. Limpe o filtro para ver a lista inteira.</div>'}</div>
+    <div class="import-sticky" style="position:static;margin-top:12px"><strong>${selected} selecionado(s) para salvar</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
   </div>`;
 }
 function toggleImportRow(i,checked){ if(importPreview) importPreview.rows[i].selected=Boolean(checked); render(); }

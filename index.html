@@ -72,7 +72,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
   td:last-child{border-bottom:0}
   td input{min-width:0}
 }
-.tag-chips{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.tag-chip{width:auto;min-height:42px;padding:9px 13px;border-radius:999px;background:var(--bg);color:var(--ink);border:1px solid var(--line);font-weight:700}.tag-chip.active{background:var(--brand);color:#fff;border-color:var(--brand)}.segment-count{font-weight:800;color:var(--brand)}
+.segment-box{border:1px solid var(--line);border-radius:14px;padding:12px;margin:6px 0 12px;background:var(--surface2)}.segment-label{font-size:.82rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:2px 0 8px}.segment-label:not(:first-child){margin-top:14px}.tag-chips{display:flex;flex-wrap:wrap;gap:6px;margin:0}.tag-chip{width:auto;min-height:34px;padding:6px 11px;margin:0;border-radius:999px;background:var(--surface);color:var(--ink);border:1px solid var(--line);font-weight:700;font-size:.88rem;line-height:1.15;display:inline-flex;align-items:center;gap:6px}.tag-chip .chip-count{font-weight:600;font-size:.8rem;opacity:.75;font-variant-numeric:tabular-nums}.tag-chip.active{background:var(--brand);color:#fff;border-color:var(--brand)}.tag-chip.more{border-style:dashed;color:var(--muted)}#segmentExtraTags:not([hidden]){display:contents}.segment-count{font-weight:800;color:var(--brand);margin:12px 0 0}.segment-pending{color:var(--muted);font-size:.9rem;margin:2px 0 0}
 .badge{display:inline-block;padding:3px 10px;border-radius:999px;background:var(--surface2);border:1px solid var(--line);font-size:.8rem;font-weight:700}
 .badge.hot{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 .badge.ok{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -109,6 +109,8 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .consent-check input{width:24px;height:24px;min-height:24px;margin:2px 0 0;flex:none;accent-color:var(--brand)}
 .honeypot{position:absolute!important;left:-10000px!important;width:1px!important;height:1px!important;opacity:0!important}
 @media(max-width:760px){.capture-link{flex-direction:column}.capture-link button{width:100%}}
+.list-tools{display:grid;gap:10px;margin:12px 0}.list-tools label{margin:0}.chip-row{display:flex;flex-wrap:wrap;gap:6px}.chip-row button{min-height:36px;padding:6px 11px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink);font-size:.88rem}.chip-row button.active{background:var(--brand);border-color:var(--brand);color:#fff}.compact-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.compact-row:last-child{border-bottom:0}.compact-row:nth-child(even){background:var(--surface2)}.compact-main{min-width:0}.compact-title{font-weight:800;line-height:1.25;overflow-wrap:anywhere}.compact-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.3;margin-top:3px}.compact-meta .badge{font-size:.72rem;padding:1px 7px}.compact-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.compact-actions .btn,.compact-actions button{min-height:38px;padding:7px 11px;margin:0;font-size:.9rem}.list-more{width:100%;margin:12px 0 0}.list-empty{padding:16px;color:var(--muted)}details.fold{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--surface);margin-top:14px}details.fold>summary{cursor:pointer;font-weight:800;min-height:40px;display:flex;align-items:center}details.fold .card{box-shadow:none}details.inline-fold summary{cursor:pointer;color:var(--brand);font-weight:700;font-size:.9rem}
+@media(max-width:760px){.compact-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}.compact-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.compact-actions .btn,.compact-actions button{width:100%}}
 @media print{body>*{display:none!important}main{display:block!important}.topbar,.foot,.tabs,.hero,.no-print{display:none!important}.card{box-shadow:none}}
 .toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,90px);background:var(--ink);color:var(--bg);padding:13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
 .toast.show{transform:translate(-50%,0)}
@@ -380,9 +382,11 @@ function merchantSwitcher(){
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
 async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);render();}
+let merchantListLimit=10;
 function existingMerchantsList(){
   if(!state.merchants.length) return '<p class="muted">Nenhum negócio cadastrado ainda.</p>';
-  return `<div class="grid">${state.merchants.map(m=>`<div class="card"><h3>${esc(m.business_name)}</h3><p class="muted">${esc(m.segment||'')} ${m.owner_id===state.user?.id?'· seu negócio':''}</p><button onclick="adminOpenMerchant('${m.id}')">Abrir</button></div>`).join('')}</div>`;
+  const visible=state.merchants.slice(0,merchantListLimit);
+  return `<p class="return-count">Mostrando ${visible.length} de ${state.merchants.length} negócio(s)</p><div class="compact-list">${visible.map(m=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(m.business_name)}</div><div class="compact-meta"><span>${esc(m.segment||'')}</span>${m.owner_id===state.user?.id?'<span class="badge ok">seu negócio</span>':''}</div></div><div class="compact-actions"><button onclick="adminOpenMerchant('${m.id}')">Abrir</button></div></div>`).join('')}</div>${visible.length<state.merchants.length?`<button type="button" class="secondary list-more" onclick="merchantListLimit+=10;render()">Mostrar mais 10 (${state.merchants.length-visible.length} restante(s))</button>`:''}`;
 }
 function noMerchantView(){
   return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. A aba Admin Douglas continua disponível para monitorar todos.</p>
@@ -503,7 +507,7 @@ function defaultMessage(c){
 }
 // ---------- Importação em lote de clientes ----------
 let importPreview = null; // {rows:[], sourceLabel:''} — prévia antes de salvar
-let importPreviewFilter = {query:'', tag:''}; // busca/etiqueta só filtram a prévia; salvar continua só nos selecionados
+let importPreviewFilter = {query:'', tag:'', limit:20}; // busca/etiqueta só filtram a prévia; salvar continua só nos selecionados
 let importSettings = {consent:'pendente', source:'Importação do comerciante', tags:'', paste:''};
 function captureImportSettings(){
   const c=document.getElementById('importConsent'), src=document.getElementById('importSource'), t=document.getElementById('importTags'), paste=document.getElementById('importPaste');
@@ -729,7 +733,7 @@ function buildImportPreview(rawRows, sourceLabel){
     return {...r, name, phone:n.phone, valid:n.valid, issue, duplicate, blocked, selected:!blocked && !duplicate};
   });
   importPreview={rows, sourceLabel};
-  importPreviewFilter={query:'', tag:''};
+  importPreviewFilter={query:'', tag:'', limit:20};
   render();
   setTimeout(()=>document.getElementById('importPreview')?.scrollIntoView({behavior:'smooth',block:'start'}),50);
 }
@@ -744,13 +748,13 @@ function importRowMatchesFilter(row){
   return (!!q && haystack.includes(q)) || (!!qDigits && phoneDigits.includes(qDigits));
 }
 function setImportPreviewQuery(value){
-  importPreviewFilter.query=value;
+  importPreviewFilter.query=value; importPreviewFilter.limit=20;
   render();
   const input=document.getElementById('importPreviewSearch');
   if(input){ input.focus(); const end=input.value.length; try{input.setSelectionRange(end,end);}catch(e){} }
 }
 function setImportPreviewTag(tag){
-  importPreviewFilter.tag=tag||'';
+  importPreviewFilter.tag=tag||''; importPreviewFilter.limit=20;
   render();
 }
 function importPreviewHtml(){
@@ -760,9 +764,10 @@ function importPreviewHtml(){
   const selected=rows.filter(r=>r.selected&&r.valid&&!r.blocked).length;
   const dup=rows.filter(r=>r.duplicate).length;
   const invalid=rows.filter(r=>!r.valid).length;
-  const visible=rows.map((r,i)=>({r,i})).filter(({r})=>importRowMatchesFilter(r));
-  const visibleSelected=visible.filter(({r})=>r.selected&&r.valid&&!r.blocked).length;
-  const allTags=[...new Set(rows.flatMap(r=>importRowTags(r)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
+  const filteredRows=rows.map((r,i)=>({r,i})).filter(({r})=>importRowMatchesFilter(r));
+  const visible=filteredRows.slice(0,importPreviewFilter.limit||20);
+  const visibleSelected=filteredRows.filter(({r})=>r.selected&&r.valid&&!r.blocked).length;
+  const allTags=[...new Set(rows.flatMap(r=>importRowTags(r)))].filter(t=>!/^sem-retorno-\d+$/i.test(t)).sort((a,b)=>a.localeCompare(b,'pt-BR'));
   const filtering=!!(importPreviewFilter.query.trim()||importPreviewFilter.tag);
   const rowHtml=({r,i})=>{
     const tags=importRowTags(r);
@@ -773,7 +778,7 @@ function importPreviewHtml(){
       <input class="import-check" type="checkbox" ${r.selected?'checked':''} ${r.blocked?'disabled':''} onchange="toggleImportRow(${i},this.checked)" aria-label="Importar ${esc(r.name)}">
       <div class="import-main">
         <div class="import-name" title="${esc(r.name)}">${esc(r.name)}</div>
-        <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag)}</span>`:''}${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
+        <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag.replace(/^sem-retorno-/i,''))} dia(s) sem retorno</span>`:''}${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
       </div>
       <button type="button" class="import-remove" onclick="removeImportRow(${i})" aria-label="Remover ${esc(r.name)} da prévia" title="Remover da prévia">×</button>
     </div>`;
@@ -781,7 +786,7 @@ function importPreviewHtml(){
   return `<div id="importPreview" class="card import-preview">
     <h3>Prévia da importação — ${esc(importPreview.sourceLabel)}</h3>
     <p class="muted">${rows.length} contato(s) lidos · ${valid} válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). <strong>É importação em lote:</strong> confira a lista compacta, desmarque quem não é cliente e salve todos os selecionados de uma vez. Quem pediu SAIR nunca é reativado.</p>
-    <div class="import-sticky"><strong>${selected} selecionado(s)${filtering?` · ${visible.length} visível(is) no filtro`:''}</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
+    <div class="import-sticky"><strong>${selected} selecionado(s)${filtering?` · ${filteredRows.length} visível(is) no filtro`:''}</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
     <div class="split">
       <label>Buscar por nome ou telefone<input id="importPreviewSearch" value="${esc(importPreviewFilter.query)}" placeholder="Ex.: Maria, 99999" oninput="setImportPreviewQuery(this.value)"></label>
       <label>Filtrar por etiqueta/grupo
@@ -791,16 +796,16 @@ function importPreviewHtml(){
         </select>
       </label>
     </div>
-    ${allTags.length?`<div class="row" aria-label="Etiquetas rápidas"><span class="muted">Etiquetas:</span><button type="button" class="${!importPreviewFilter.tag?'':'secondary'}" onclick="setImportPreviewTag('')">Todas</button>${allTags.slice(0,12).map(t=>`<button type="button" class="${normKey(importPreviewFilter.tag)===normKey(t)?'':'secondary'}" onclick="setImportPreviewTag(${esc(JSON.stringify(t))})">${esc(t)}</button>`).join('')}</div>`:''}
+    ${allTags.length?`<div class="row" aria-label="Etiquetas rápidas"><span class="muted">Etiquetas:</span><button type="button" class="${!importPreviewFilter.tag?'':'secondary'}" onclick="setImportPreviewTag('')">Todas</button>${allTags.slice(0,8).map(t=>`<button type="button" class="${normKey(importPreviewFilter.tag)===normKey(t)?'':'secondary'}" onclick="setImportPreviewTag(${esc(JSON.stringify(t))})">${esc(t)}</button>`).join('')}</div>`:''}
     <div class="import-controls">
       <button type="button" class="secondary" onclick="toggleImportSelection('visible-valid')">Selecionar visíveis</button>
       <button type="button" class="secondary" onclick="toggleImportSelection('visible-none')">Desmarcar visíveis</button>
       <button type="button" class="secondary" onclick="toggleImportSelection('all-valid')">Selecionar todos</button>
       <button type="button" class="secondary" onclick="toggleImportSelection('none')">Desmarcar todos</button>
-      ${filtering?'<button type="button" class="secondary" onclick="importPreviewFilter={query:\'\',tag:\'\'};render()">Limpar filtro</button>':''}
+      ${filtering?'<button type="button" class="secondary" onclick="importPreviewFilter={query:\'\',tag:\'\',limit:20};render()">Limpar filtro</button>':''}
       <button type="button" class="secondary" onclick="cancelImportPreview()">Cancelar</button>
     </div>
-    <div class="import-list">${visible.length?visible.map(rowHtml).join(''):'<div class="import-empty">Nenhum contato bate com essa busca/etiqueta. Limpe o filtro para ver a lista inteira.</div>'}</div>
+    <p class="return-count">Mostrando ${visible.length} de ${filteredRows.length} no filtro · ${rows.length} no total</p><div class="import-list">${visible.length?visible.map(rowHtml).join(''):'<div class="import-empty">Nenhum contato bate com essa busca/etiqueta. Limpe o filtro para ver a lista inteira.</div>'}</div>${visible.length<filteredRows.length?`<button type="button" class="secondary list-more" onclick="importPreviewFilter.limit+=20;render()">Mostrar mais 20 (${filteredRows.length-visible.length} restante(s))</button>`:''}
     <div class="import-sticky" style="position:static;margin-top:12px"><strong>${selected} selecionado(s) para salvar</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
   </div>`;
 }
@@ -965,8 +970,7 @@ function captureView(){
       <span class="muted">Aponte a câmera e cadastre seu WhatsApp</span>
       <p class="no-print"><button type="button" onclick="downloadCaptureQr('${qr}')">Baixar QR</button></p>
     </div>
-    <div class="card">
-      <h2>Como montar sua lista sem sistema</h2>
+    <details class="fold" style="margin-top:0"><summary>Como montar sua lista sem sistema</summary><div style="margin-top:10px">
       <ol>
         <li><strong>Cliente novo:</strong> link/QR acima. Ele mesmo digita nome, WhatsApp e autoriza.</li>
         <li><strong>Cliente que já atende:</strong> salve na agenda do celular com etiqueta/grupo <strong>Clientes</strong>. Depois importe só esse grupo/etiqueta na aba Clientes.</li>
@@ -974,7 +978,7 @@ function captureView(){
         <li><strong>Não misture:</strong> agenda inteira traz família/amigo/fornecedor. Na prévia, desmarque contato pessoal e salve só selecionados.</li>
       </ol>
       <button type="button" onclick="setTab('contatos')">Importar grupo/etiqueta ou colar lista</button>
-    </div>
+    </div></details>
   </div>`;
 }
 async function shareCaptureLink(){
@@ -996,14 +1000,15 @@ function contactsView(){
   return `<div class="card import-card">
     <h2>Trazer seus clientes de uma vez</h2>
     <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
-    <div class="import-methods">
+    <details class="fold"><summary>De onde puxar só clientes certos</summary><div class="import-methods">
       <div><strong>Sem sistema? Link/QR de cadastro</strong><p class="muted">Cliente novo entra sozinho pelo seu link/QR, já autorizado. <button type="button" class="secondary" onclick="setTab('captar')">Pegar meu link/QR</button></p></div>
       <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em Excel (.xlsx/.xls) ou CSV. Não precisa converter. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
       <div><strong>2. Google Contatos/agenda só de clientes</strong><p class="muted">Se seus clientes estão num grupo/etiqueta tipo “Clientes”, exporte só esse grupo/etiqueta em CSV ou .vcf. Evite exportar a agenda inteira, porque mistura família, amigos e fornecedores.</p></div>
       <div><strong>3. Colar lista de clientes</strong><p class="muted">Cole nomes e telefones só de clientes. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
       <div><strong>4. Escolher do celular</strong><p class="muted">${pickerSupported?'Use só se for selecionar manualmente clientes na agenda. Depois confira a prévia e desmarque qualquer contato pessoal.':'Este navegador não libera escolher da agenda. Exporte só o grupo/etiqueta de clientes como .vcf/CSV e envie no campo de arquivo.'}</p></div>
     </div>
-    <div class="notice"><strong>Sobre o WhatsApp:</strong> o WhatsApp não exporta direto sua lista de clientes nem as etiquetas/listas de transmissão para outro sistema. Use o sistema profissional, o grupo/etiqueta de clientes do Google Contatos/agenda, ou cole a lista. Se mesmo assim importar agenda inteira, na prévia busque/filtre, desmarque os pessoais e salve só os selecionados; coloque uma etiqueta do lote, tipo “clientes-importados”, para reconhecer essa leva depois.</div>
+    </details>
+    <details class="fold"><summary>Sobre o WhatsApp e agenda misturada</summary><div class="notice" style="margin-top:10px"><strong>Sobre o WhatsApp:</strong> o WhatsApp não exporta direto sua lista de clientes nem as etiquetas/listas de transmissão para outro sistema. Use o sistema profissional, o grupo/etiqueta de clientes do Google Contatos/agenda, ou cole a lista. Se mesmo assim importar agenda inteira, na prévia busque/filtre, desmarque os pessoais e salve só os selecionados; coloque uma etiqueta do lote, tipo “clientes-importados”, para reconhecer essa leva depois.</div></details>
     <div class="split" style="margin-top:14px">
       <div>
         <label>Consentimento desses clientes
@@ -1029,18 +1034,18 @@ function contactsView(){
     <button type="button" onclick="previewPastedList()">Conferir lista antes de salvar</button>
   </div>
   ${importPreviewHtml()}
-  <div class="split" style="margin-top:16px"><form class="card" onsubmit="addContact(event)"><h2>Adicionar um cliente</h2>
+  <details class="fold"><summary>Adicionar um cliente manualmente</summary><form style="margin-top:10px" onsubmit="addContact(event)">
   <label>Nome<input name="name" required></label><label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
   <label>Última visita<input name="last_visit_date" type="date"></label><label>Último serviço<input name="last_service"></label>
-  <label>Etiquetas<input name="tags" placeholder="sem-retorno-45"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
+  <label>Etiquetas<input name="tags" placeholder="clientes, vip"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
-  <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form>
-  <div class="card"><h2>Como exportar rápido</h2>
+  <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
+  <details class="fold"><summary>Como exportar rápido</summary><div style="margin-top:10px">
     <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar Excel ou CSV e enviar direto aqui, sem converter. É a fonte mais limpa.</p>
     <p><strong>Google Contatos:</strong> abra a etiqueta/grupo de clientes → exportar só ela em Google CSV ou vCard. Não exporte “todos” se tiver contato pessoal misturado.</p>
     <p><strong>Celular Android:</strong> salve cliente novo já com etiqueta/grupo <strong>Clientes</strong>; depois Contatos → grupo/etiqueta Clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
-  </div></div>
+  </div></details>
   <div class="card" style="margin-top:16px"><h2>Clientes sem retorno (${state.contacts.length})</h2><p class="muted">Lista priorizada, 20 por vez, para não virar uma página infinita no celular. Quem pediu SAIR fica fora desta lista.</p>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
 }
 async function addContact(e){e.preventDefault();const f=new FormData(e.target);const n=normalizePhoneBR(f.get('phone'));if(!n.valid)return notify('Telefone inválido. Use DDD + número, ex.: (81) 99999-9999.');const row={merchant_id:state.merchant.id,name:f.get('name'),phone:n.phone,last_visit_date:f.get('last_visit_date')||null,last_service:f.get('last_service'),tags:f.get('tags'),consent_status:f.get('consent_status'),consent_source:f.get('consent_source'),consent_at:f.get('consent_status')==='autorizado'?new Date().toISOString():null,expected_value_cents:Math.round(Number(f.get('expected_value')||0)*100)};
@@ -1050,18 +1055,82 @@ async function setConsent(id,status){
   const {error}=await sb.from('contacts').update({consent_status:status,optout_at:status==='optout'?new Date().toISOString():null}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
 }
 let campaignSegmentTag='';
+let campaignSegmentDays=0;
 function contactTags(c){return String(c.tags||'').split(/[,;|]/).map(t=>t.trim()).filter(Boolean)}
-function segmentCount(tag){const key=String(tag||'').trim().toLowerCase();return state.contacts.filter(c=>c.consent_status==='autorizado'&&(!key||contactTags(c).some(t=>t.toLowerCase()===key))).length}
-function setCampaignSegment(tag){campaignSegmentTag=tag||'';const input=document.getElementById('segmentTag');if(input)input.value=campaignSegmentTag;document.querySelectorAll('.tag-chip').forEach(ch=>ch.classList.toggle('active',ch.dataset.tag.toLowerCase()===campaignSegmentTag.toLowerCase()));const el=document.getElementById('segmentCount');if(el)el.textContent=segmentCount(campaignSegmentTag)+' cliente(s) autorizado(s) entram neste segmento.'}
+function isTechnicalTag(t){return /^sem-retorno-\d+$/i.test(String(t||'').trim())}
+function realContactTags(c){return contactTags(c).filter(t=>!isTechnicalTag(t))}
+function parseSegment(tag,days){
+  let cleanTag=String(tag||'').trim();
+  let cleanDays=Number(days||0)||0;
+  const tech=cleanTag.match(/^sem-retorno-(\d+)$/i);
+  if(tech){cleanDays=cleanDays||Number(tech[1]);cleanTag='';}
+  return {tag:cleanTag,days:cleanDays};
+}
+function contactInSegment(c,tag,days){
+  const seg=parseSegment(tag,days);
+  if(c.consent_status==='optout')return false;
+  if(seg.tag&&!realContactTags(c).some(t=>t.toLowerCase()===seg.tag.toLowerCase()))return false;
+  if(seg.days>0){const d=daysWithoutReturn(c);if(d===null||d<seg.days)return false;}
+  return true;
+}
+function segmentStats(tag,days){
+  const inSeg=state.contacts.filter(c=>contactInSegment(c,tag,days));
+  return {total:inSeg.length,authorized:inSeg.filter(c=>c.consent_status==='autorizado').length,pending:inSeg.filter(c=>c.consent_status!=='autorizado').length};
+}
+function segmentCount(tag,days){return segmentStats(tag,days).authorized}
+function segmentLabel(tag,days){
+  const seg=parseSegment(tag,days);
+  const parts=[];
+  if(seg.days>0)parts.push(seg.days+'+ dias sem retorno');
+  if(seg.tag)parts.push(seg.tag);
+  return parts.length?parts.join(' · '):'Todos os clientes';
+}
+function segmentCountText(tag,days){
+  const st=segmentStats(tag,days);
+  let text=st.total+' cliente(s) no segmento · '+st.authorized+' autorizado(s) para envio';
+  if(st.pending>0)text+=' · '+st.pending+' pendente(s) de autorização (não entram na fila)';
+  if(st.total>0&&st.authorized===0)text+='. Autorize os clientes para poder enviar.';
+  return text;
+}
+function syncSegmentUi(){
+  const tagInput=document.getElementById('segmentTag');if(tagInput)tagInput.value=campaignSegmentTag;
+  const daysInput=document.getElementById('segmentDays');if(daysInput)daysInput.value=campaignSegmentDays;
+  const ownInput=document.getElementById('segmentOwnTag');if(ownInput&&document.activeElement!==ownInput)ownInput.value=campaignSegmentTag;
+  document.querySelectorAll('[data-segment-days]').forEach(ch=>ch.classList.toggle('active',Number(ch.dataset.segmentDays)===campaignSegmentDays&&!(campaignSegmentDays===0&&campaignSegmentTag)));
+  document.querySelectorAll('[data-segment-tag]').forEach(ch=>ch.classList.toggle('active',!!campaignSegmentTag&&ch.dataset.segmentTag.toLowerCase()===campaignSegmentTag.toLowerCase()));
+  const el=document.getElementById('segmentCount');if(el)el.textContent=segmentCountText(campaignSegmentTag,campaignSegmentDays);
+}
+function setCampaignDays(days){
+  campaignSegmentDays=Number(days||0)||0;
+  if(campaignSegmentDays===0)campaignSegmentTag='';
+  syncSegmentUi();
+}
+function setCampaignSegment(tag){
+  const value=String(tag||'').trim();
+  if(isTechnicalTag(value)){campaignSegmentDays=Number(value.match(/\d+/)[0]);campaignSegmentTag='';}
+  else campaignSegmentTag=(campaignSegmentTag.toLowerCase()===value.toLowerCase())?'':value;
+  syncSegmentUi();
+}
+function typeCampaignSegment(value){
+  const v=String(value||'').trim();
+  if(isTechnicalTag(v)){campaignSegmentDays=Number(v.match(/\d+/)[0]);campaignSegmentTag='';}
+  else campaignSegmentTag=v;
+  syncSegmentUi();
+}
+function toggleMoreSegmentTags(btn){
+  const extra=document.getElementById('segmentExtraTags');if(!extra)return;
+  const opening=extra.hidden;extra.hidden=!opening;
+  btn.textContent=opening?'Mostrar menos':btn.dataset.label;
+}
 let showCampaignForm=false;
 let campaignListState={query:'',status:'todas',limit:10};
 function toggleCampaignForm(){showCampaignForm=!showCampaignForm;render();}
 function campaignResultsHtml(){
   const q=String(campaignListState.query||'').trim().toLowerCase();
-  const filtered=state.campaigns.filter(c=>(campaignListState.status==='todas'||String(c.status||'').toLowerCase()===campaignListState.status)&&(!q||[c.name,c.segment_tag,c.status,c.message_template].join(' ').toLowerCase().includes(q)));
+  const filtered=state.campaigns.filter(c=>(campaignListState.status==='todas'||String(c.status||'').toLowerCase()===campaignListState.status)&&(!q||[c.name,segmentLabel(c.segment_tag,c.segment_days),c.status,c.message_template].join(' ').toLowerCase().includes(q)));
   const visible=filtered.slice(0,campaignListState.limit);
   if(!visible.length)return '<div class="campaign-empty">Nenhuma campanha encontrada.</div>';
-  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.campaigns.length} no total</p><div class="campaign-list">${visible.map(c=>`<div class="campaign-row"><div class="campaign-main"><div class="campaign-name">${esc(c.name)}</div><div class="campaign-meta"><span class="badge">${esc(c.status||'ativa')}</span><span>${esc(c.segment_tag||'Todos autorizados')}</span><span>${segmentCount(c.segment_tag||'')} cliente(s) entram</span>${c.segment_days?`<span>${esc(c.segment_days)}+ dias</span>`:''}</div></div><div class="campaign-actions"><button onclick="buildQueue('${c.id}')">Gerar fila</button><button class="secondary" onclick="toggleCampaignStatus('${c.id}')">${String(c.status).toLowerCase()==='pausada'?'Ativar':'Pausar'}</button></div></div>`).join('')}</div>${visible.length<filtered.length?`<button type="button" class="secondary campaign-more" onclick="showMoreCampaigns()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.campaigns.length} no total</p><div class="campaign-list">${visible.map(c=>{const st=segmentStats(c.segment_tag,c.segment_days);return `<div class="campaign-row"><div class="campaign-main"><div class="campaign-name">${esc(c.name)}</div><div class="campaign-meta"><span class="badge">${esc(c.status||'ativa')}</span><span>${esc(segmentLabel(c.segment_tag,c.segment_days))}</span><span>${st.total} no segmento</span><span>${st.authorized} autorizado(s) p/ envio</span></div></div><div class="campaign-actions"><button onclick="buildQueue('${c.id}')">Gerar fila</button><button class="secondary" onclick="toggleCampaignStatus('${c.id}')">${String(c.status).toLowerCase()==='pausada'?'Ativar':'Pausar'}</button></div></div>`}).join('')}</div>${visible.length<filtered.length?`<button type="button" class="secondary campaign-more" onclick="showMoreCampaigns()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshCampaignResults(){const el=document.getElementById('campaignResults');if(el)el.innerHTML=campaignResultsHtml();else render();}
 function setCampaignQuery(value){campaignListState.query=value;campaignListState.limit=10;refreshCampaignResults();}
@@ -1070,12 +1139,16 @@ function showMoreCampaigns(){campaignListState.limit+=10;refreshCampaignResults(
 async function toggleCampaignStatus(id){const c=state.campaigns.find(x=>x.id===id);if(!c)return;const status=String(c.status).toLowerCase()==='pausada'?'ativa':'pausada';const {error}=await sb.from('campaigns').update({status}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();}
 function campaignsView(){
   const tagMap=new Map();
-  state.contacts.forEach(c=>contactTags(c).forEach(t=>{const k=t.toLowerCase();if(!tagMap.has(k))tagMap.set(k,t)}));
-  const tags=[...tagMap.values()].sort((a,b)=>a.localeCompare(b,'pt-BR'));
-  const chips=[`<button type="button" class="tag-chip ${!campaignSegmentTag?'active':''}" data-tag="" onclick="setCampaignSegment('')">Todos autorizados (${segmentCount('')})</button>`,...tags.map(t=>`<button type="button" class="tag-chip ${campaignSegmentTag.toLowerCase()===t.toLowerCase()?'active':''}" data-tag="${esc(t)}" onclick="setCampaignSegment(this.dataset.tag)">${esc(t)} (${segmentCount(t)})</button>`)].join('');
+  state.contacts.filter(c=>c.consent_status!=='optout').forEach(c=>realContactTags(c).forEach(t=>{const k=t.toLowerCase();if(!tagMap.has(k))tagMap.set(k,{label:t,count:0});tagMap.get(k).count++}));
+  const tags=[...tagMap.values()].sort((a,b)=>b.count-a.count||a.label.localeCompare(b.label,'pt-BR'));
+  const rangeChips=[[0,'Todos'],[30,'30+ dias'],[45,'45+ dias'],[60,'60+ dias'],[90,'90+ dias']].map(([d,label])=>`<button type="button" class="tag-chip ${campaignSegmentDays===d&&!(d===0&&campaignSegmentTag)?'active':''}" data-segment-days="${d}" onclick="setCampaignDays(${d})">${label}<span class="chip-count">${segmentStats('',d).total}</span></button>`).join('');
+  const tagChip=t=>`<button type="button" class="tag-chip ${campaignSegmentTag.toLowerCase()===t.label.toLowerCase()?'active':''}" data-segment-tag="${esc(t.label)}" onclick="setCampaignSegment(this.dataset.segmentTag)">${esc(t.label)}<span class="chip-count">${t.count}</span></button>`;
+  const mainTags=tags.slice(0,6),extraTags=tags.slice(6);
+  const tagChips=tags.length?`<div class="segment-label">Etiquetas do seu negócio</div><div class="tag-chips">${mainTags.map(tagChip).join('')}${extraTags.length?`<span id="segmentExtraTags" hidden>${extraTags.map(tagChip).join('')}</span><button type="button" class="tag-chip more" data-label="Mostrar mais ${extraTags.length}" onclick="toggleMoreSegmentTags(this)">Mostrar mais ${extraTags.length}</button>`:''}</div>`:'';
+  const segmentBox=`<div class="segment-box"><div class="segment-label">Quem vai receber?</div><div class="tag-chips">${rangeChips}</div>${tagChips}<label style="margin-top:12px">Etiqueta própria (opcional)<input id="segmentOwnTag" value="${esc(campaignSegmentTag)}" placeholder="Ex.: vip, clientes" oninput="typeCampaignSegment(this.value)"></label><input type="hidden" id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}"><input type="hidden" id="segmentDays" name="segment_days" value="${campaignSegmentDays}"><p id="segmentCount" class="segment-count">${segmentCountText(campaignSegmentTag,campaignSegmentDays)}</p><p class="segment-pending">Só quem autorizou entra na fila de envio. Quem pediu SAIR fica fora.</p></div>`;
   const statuses=['todas',...new Set(state.campaigns.map(c=>String(c.status||'ativa').toLowerCase()))];
   const form=showCampaignForm?`<form class="card" style="margin-top:16px" onsubmit="addCampaign(event)"><h2>Nova campanha</h2><label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
-  <label>Etiqueta do segmento</label><div class="tag-chips">${chips}</div><input id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}" placeholder="Ou digite uma etiqueta, ex.: sem-retorno-45" oninput="setCampaignSegment(this.value)"><p id="segmentCount" class="segment-count">${segmentCount(campaignSegmentTag)} cliente(s) autorizado(s) entram neste segmento.</p><p class="muted">Toque numa etiqueta acima ou digite. Vazio = todos os autorizados.</p><label>Dias sem retorno<input name="segment_days" type="number" value="45"></label>
+  ${segmentBox}
   <textarea name="message_template">Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. Quer que eu reserve um horário pra você essa semana? Responde QUERO que eu te passo os horários, ou agenda aqui: {link_agendamento}. Se não quiser receber, responde SAIR.</textarea>
   <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button>Salvar campanha</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
@@ -1083,39 +1156,73 @@ function campaignsView(){
   <div class="return-filters" aria-label="Filtrar por status">${statuses.map(st=>`<button type="button" class="${campaignListState.status===st?'active':''}" onclick="setCampaignStatusFilter('${esc(st)}')">${st==='todas'?'Todas':esc(st)}</button>`).join('')}</div></div>
   <div id="campaignResults">${campaignResultsHtml()}</div></div>${form}`;
 }
-async function addCampaign(e){e.preventDefault();const f=new FormData(e.target);const row={merchant_id:state.merchant.id,name:f.get('name'),segment_tag:f.get('segment_tag'),segment_days:Number(f.get('segment_days')||45),message_template:f.get('message_template'),status:'ativa'};
+async function addCampaign(e){e.preventDefault();const f=new FormData(e.target);const row={merchant_id:state.merchant.id,name:f.get('name'),segment_tag:f.get('segment_tag'),segment_days:Number(f.get('segment_days')||0),message_template:f.get('message_template'),status:'ativa'};
   const {error}=await sb.from('campaigns').insert(row);if(error)return notify(error.message);showCampaignForm=false;await loadMerchantData(state.merchant.id);render();}
 function renderTemplate(tpl,c){return tpl.replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',state.merchant.booking_url||'');}
 async function buildQueue(campaignId){
   const campaign=state.campaigns.find(c=>c.id===campaignId);
-  const eligible=state.contacts.filter(c=>c.consent_status==='autorizado'&&(!campaign.segment_tag||contactTags(c).some(t=>t.toLowerCase()===String(campaign.segment_tag).trim().toLowerCase())));
-  if(!eligible.length)return notify('Nenhum cliente autorizado nesse segmento.');
+  const eligible=state.contacts.filter(c=>c.consent_status==='autorizado'&&contactInSegment(c,campaign.segment_tag,campaign.segment_days));
+  if(!eligible.length){const st=segmentStats(campaign.segment_tag,campaign.segment_days);return notify(st.total?('Nenhum cliente autorizado nesse segmento ainda: '+st.total+' no segmento, '+st.pending+' pendente(s) de autorização.'):'Nenhum cliente nesse segmento.');}
   const rows=eligible.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);await loadMerchantData(state.merchant.id);state.tab='envios';render();
 }
-function sendsView(){
+let sendListState={query:'',status:'todos',limit:10};
+function sendResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
-  return `<div class="card"><h2>Fila de envios</h2><p class="muted">Abra o WhatsApp, envie e marque como enviado. Sinal Pix só entra se estiver ativado nos Ajustes e você escolher usar na conversa.</p>
-  <div class="table"><table><tr><th>Cliente</th><th>Mensagem</th><th>Status</th><th>Ações</th></tr>
-  ${state.sends.map(s=>{const c=byId[s.contact_id]||{};return `<tr><td>${esc(c.name||s.contact_id)}<br><span class="muted">${esc(c.phone||'')}</span></td><td>${esc(s.message)}</td><td><span class="badge">${esc(s.status)}</span></td><td><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,s.message)}">Abrir WhatsApp</a><button class="secondary" onclick="markSent('${s.id}')">Marcar enviado</button><button class="secondary" onclick="quickReply('${s.contact_id}','${s.id}')">Registrar resposta</button></td></tr>`}).join('')}</table></div></div>`;
+  const q=sendListState.query.trim().toLowerCase();
+  const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
+  const visible=filtered.slice(0,sendListState.limit);
+  const rows=visible.map(x=>{const c=byId[x.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(x.status)}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions"><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}')">Enviado</button><button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button></div></div>`;}).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.sends.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum envio neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="sendListState.limit+=10;refreshSendResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+}
+function refreshSendResults(){const el=document.getElementById('sendResults');if(el)el.innerHTML=sendResultsHtml();else render();}
+function sendsView(){
+  const statuses=['todos',...new Set(state.sends.map(x=>String(x.status||'pendente').toLowerCase()))];
+  return `<div class="card"><h2>Fila de envios</h2><p class="muted">Abra o WhatsApp, envie e marque como enviado. Só 10 por vez para não virar página infinita.</p>
+  <div class="list-tools"><label>Buscar envio<input value="${esc(sendListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="sendListState.query=this.value;sendListState.limit=10;refreshSendResults()"></label>
+  <div class="chip-row">${statuses.map(st=>`<button type="button" class="${sendListState.status===st?'active':''}" onclick="sendListState.status='${esc(st)}';sendListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
+  <div id="sendResults">${sendResultsHtml()}</div></div>`;
 }
 async function markSent(id){
   const {error}=await sb.from('sends').update({status:'enviado',sent_at:new Date().toISOString()}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
 }
-function quickReply(contactId,sendId){state.tab='respostas';render();setTimeout(()=>{const el=document.querySelector('[name=contact_id]');if(el)el.value=contactId;const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
+function quickReply(contactId,sendId){replyContactId=contactId;state.tab='respostas';render();setTimeout(()=>{const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
+let replyListState={query:'',filter:'todas',limit:10};
+let replyContactId='';
+function replyResultsHtml(){
+  const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
+  const q=replyListState.query.trim().toLowerCase();
+  const filtered=state.replies.filter(r=>{const c=byId[r.contact_id]||{};const f=replyListState.filter;return (f==='todas'||r.intent===f||r.status===f)&&(!q||[c.name,c.phone,r.raw_text,r.intent,r.status].join(' ').toLowerCase().includes(q));});
+  const visible=filtered.slice(0,replyListState.limit);
+  const rows=visible.map(r=>{const c=byId[r.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${r.intent==='quer_agendar'?'hot':''}">${esc(r.intent)}</span><span class="badge">${esc(r.status)}</span><span>${esc(r.raw_text)}</span></div><details class="inline-fold"><summary>Resposta pronta</summary><p class="muted">${esc(r.suggested_reply||'')}</p></details></div><div class="compact-actions"><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,r.suggested_reply||'')}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;}).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+}
+function refreshReplyResults(){const el=document.getElementById('replyResults');if(el)el.innerHTML=replyResultsHtml();else render();}
+function pickReplyContact(value){
+  const q=value.trim().toLowerCase();
+  const c=state.contacts.find(x=>(x.name+' — '+x.phone).toLowerCase()===q)||state.contacts.find(x=>digits(x.phone)===digits(value)&&digits(value).length>=10);
+  replyContactId=c?c.id:'';
+  const hidden=document.getElementById('replyContactId'); if(hidden)hidden.value=replyContactId;
+}
 function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
   const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Informe quanto entrou ou vai entrar (pode deixar 0 e ajustar depois no resultado).</p><label>Valor do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
-  return `${pendingHtml}<div class="split"><form class="card" onsubmit="addReply(event)"><h2>Registrar resposta do cliente</h2>
-  <label>Cliente<select name="contact_id">${state.contacts.map(c=>`<option value="${c.id}">${esc(c.name)} — ${esc(c.phone)}</option>`).join('')}</select></label>
+  const filters=[['todas','Todas'],['novo','Novas'],['quer_agendar','QUERO'],['preco','Preço'],['duvida','Dúvida'],['nao_agora','Não agora'],['sair','SAIR']];
+  const chosen=byId[replyContactId];
+  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form style="margin-top:10px" onsubmit="addReply(event)">
+  <label>Cliente (digite nome ou telefone)<input id="replyContactSearch" list="replyContactOptions" value="${chosen?esc(chosen.name+' — '+chosen.phone):''}" placeholder="Comece a digitar…" oninput="pickReplyContact(this.value)" required></label>
+  <datalist id="replyContactOptions">${state.contacts.slice(0,200).map(c=>`<option value="${esc(c.name+' — '+c.phone)}"></option>`).join('')}</datalist>
+  <input type="hidden" id="replyContactId" name="contact_id" value="${esc(replyContactId)}">
   <input type="hidden" name="send_id"><label>Mensagem recebida<textarea name="raw_text" placeholder="QUERO / quanto custa? / pode ser amanhã? / não quero / SAIR" required></textarea></label>
-  <button>Classificar e salvar</button><p class="muted">“Não quero” vira “não agora/outro dia”. Só SAIR ou “para de mandar” vira opt-out.</p></form>
-  <div class="card"><h2>Respostas prontas</h2>${['quer_agendar','preco','duvida','nao_agora','sair'].map(i=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${i}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></div>
-  <div class="card" style="margin-top:16px"><h2>Respostas registradas</h2><div class="table"><table><tr><th>Cliente</th><th>Mensagem</th><th>Intenção</th><th>Status</th><th>Resposta pronta</th><th>Ações</th></tr>
-  ${state.replies.map(r=>{const c=byId[r.contact_id]||{};return `<tr><td>${esc(c.name||'')}</td><td>${esc(r.raw_text)}</td><td><span class="badge ${r.intent==='quer_agendar'?'hot':''}">${esc(r.intent)}</span></td><td>${esc(r.status)}</td><td>${esc(r.suggested_reply||'')}</td><td><a class="btn" target="_blank" rel="noopener" href="${waLink(c.phone,r.suggested_reply||'')}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></td></tr>`}).join('')}</table></div></div>`;
+  <button>Classificar e salvar</button><p class="muted">“Não quero” vira “não agora/outro dia”. Só SAIR ou “para de mandar” vira opt-out.</p></form></details>
+  <details class="fold"><summary>Respostas prontas por intenção</summary><div style="margin-top:10px">${['quer_agendar','preco','duvida','nao_agora','sair'].map(i=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${i}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></details>
+  <div class="card" style="margin-top:16px"><h2>Respostas registradas</h2>
+  <div class="list-tools"><label>Buscar resposta<input value="${esc(replyListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="replyListState.query=this.value;replyListState.limit=10;refreshReplyResults()"></label>
+  <div class="chip-row">${filters.map(([v,l])=>`<button type="button" class="${replyListState.filter===v?'active':''}" onclick="replyListState.filter='${v}';replyListState.limit=10;render()">${l}</button>`).join('')}</div></div>
+  <div id="replyResults">${replyResultsHtml()}</div></div>`;
 }
-async function addReply(e){e.preventDefault();const f=new FormData(e.target);const contact=state.contacts.find(c=>c.id===f.get('contact_id'));const intent=classify(f.get('raw_text'));const row={merchant_id:state.merchant.id,contact_id:f.get('contact_id'),send_id:f.get('send_id')||null,raw_text:f.get('raw_text'),intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
+async function addReply(e){e.preventDefault();const f=new FormData(e.target);const contact=state.contacts.find(c=>c.id===f.get('contact_id'));if(!contact)return notify('Escolha o cliente da lista antes de salvar a resposta.');const intent=classify(f.get('raw_text'));const row={merchant_id:state.merchant.id,contact_id:f.get('contact_id'),send_id:f.get('send_id')||null,raw_text:f.get('raw_text'),intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
   if(intent==='sair') await setConsent(contact.id,'optout');
   const {error}=await sb.from('replies').insert(row);if(error)return notify(error.message);
   if(row.send_id) await sb.from('sends').update({status:'respondido',responded_at:new Date().toISOString()}).eq('id',row.send_id);
@@ -1135,13 +1242,25 @@ async function confirmAppointment(e){
   state.pendingAppointment=null;
   await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado com receita.');
 }
-function resultsView(m){
+let appointmentListState={query:'',status:'todos',limit:10};
+function appointmentResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
+  const q=appointmentListState.query.trim().toLowerCase();
+  const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
+  const visible=filtered.slice(0,appointmentListState.limit);
+  const rows=visible.map(a=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge">${esc(a.status)}</span><span>${money(a.revenue_cents)}</span></div></div><div class="compact-actions"><button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido</button><button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+}
+function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
+function resultsView(m){
   const summary=`Retenly — ${state.merchant.business_name}\nClientes autorizados: ${m.authorized}\nEnviados: ${m.sent}\nRespostas: ${m.replies}\nQUERO/quer agendar: ${m.quero}\nAgendamentos/pedidos: ${m.appointments}\nAtendidos: ${m.attended}\nReceita: ${money(m.revenue)}\nSAIR: ${m.optout}`;
+  const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
   return `<div class="grid">${metricCard('Taxa de resposta',m.sent?Math.round(m.replies/m.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',m.appointments)}${metricCard('Atendidos',m.attended)}${metricCard('Receita recuperada',money(m.revenue))}</div>
-  <div class="card" style="margin-top:16px"><h2>Resumo</h2><textarea id="summaryText" readonly>${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></div>
-  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><div class="table"><table><tr><th>Cliente</th><th>Status</th><th>Receita</th><th>Ações</th></tr>
-  ${state.appointments.map(a=>`<tr><td>${esc(byId[a.contact_id]?.name||'')}</td><td>${esc(a.status)}</td><td>${money(a.revenue_cents)}</td><td><button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido</button><button class="secondary" onclick="requestReview('${a.id}')">Pedir avaliação</button></td></tr>`).join('')}</table></div></div>`;
+  <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
+  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2>
+  <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>
+  <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
+  <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
 }
 async function updateAppointment(id,status){
   const {error}=await sb.from('appointments').update({status}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
@@ -1154,37 +1273,46 @@ async function requestReview(id){
 }
 function supportView(){
   const support=cfg.supportWhatsApp||'5581996971788';
-  return `<div class="grid">
-  <div class="card"><h2>Começar em 5 passos</h2><ol><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol><a class="btn" target="_blank" rel="noopener" href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
-  <div class="card"><h2>Não virar spam</h2><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div>
-  <div class="card"><h2>Limite atual</h2><p>O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></div>
-  <form class="card" onsubmit="supportTicket(event)"><h2>Abrir chamado</h2><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form>
-  </div>`;
+  return `<div class="card"><h2>Suporte</h2><p class="muted">Precisa de ajuda? Chame no WhatsApp ou abra as orientações abaixo.</p><a class="btn" target="_blank" rel="noopener" href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
+  <details class="fold"><summary>Começar em 5 passos</summary><ol style="margin-top:10px"><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol></details>
+  <details class="fold"><summary>Não virar spam</summary><div style="margin-top:10px"><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div></details>
+  <details class="fold"><summary>Limite atual do envio</summary><p style="margin-top:10px">O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></details>
+  <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details>`;
 }
 async function supportTicket(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.from('support_tickets').insert({merchant_id:state.merchant.id,user_id:state.user.id,subject:f.get('subject'),message:f.get('message')});notify(error?error.message:'Chamado enviado.');}
 function settingsView(){
   const m=state.merchant;
   return `<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<input name="segment" value="${esc(m.segment||'')}"></label>
-  <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
-  <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label>
-  <label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label>
-  <label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
-  <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label>
-  <button>Salvar ajustes</button></form>`;
+  <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
+  <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
+  <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
+  <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
+  <details class="fold"><summary>Sinal Pix opcional</summary><div style="margin-top:10px"><label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
+  <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
+  <button style="margin-top:14px">Salvar ajustes</button></form>`;
 }
 async function saveSettings(e){e.preventDefault();const f=new FormData(e.target);const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
   Object.assign(state.merchant,row);
   const {error}=await sb.from('merchants').update(row).eq('id',state.merchant.id);if(error)return notify(error.message);await load();}
+let adminListState={query:'',status:'todos',limit:10};
+function adminResultsHtml(){
+  const q=adminListState.query.trim().toLowerCase();
+  const filtered=state.adminMetrics.filter(r=>(adminListState.status==='todos'||String(r.status||'').toLowerCase()===adminListState.status)&&(!q||[r.business_name,r.segment,r.owner_email,r.status].join(' ').toLowerCase().includes(q)));
+  const visible=filtered.slice(0,adminListState.limit);
+  const rows=visible.map(r=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(r.business_name)}</div><div class="compact-meta"><span class="badge">${esc(r.status)}</span><span>${esc(r.segment||'')}</span><span>${esc(r.owner_email||'')}</span></div><div class="compact-meta"><span>${r.contacts_count} clientes</span><span>${r.authorized_contacts} autorizados</span><span>${r.sent_count} enviados</span><span>${r.replies_count} respostas</span><span>${r.quero_count} QUERO</span><span>${r.appointments_count} agend./pedidos</span><span>${money(r.revenue_cents)}</span><span>${r.optout_count} SAIR</span>${r.last_activity_at?`<span>última atividade ${new Date(r.last_activity_at).toLocaleString('pt-BR')}</span>`:''}</div></div><div class="compact-actions"><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">Abrir</button></div></div>`).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.adminMetrics.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum comerciante neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="adminListState.limit+=10;refreshAdminResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+}
+function refreshAdminResults(){const el=document.getElementById('adminResults');if(el)el.innerHTML=adminResultsHtml();else render();}
 function adminView(){
   const warning = state.adminMetricsError
     ? `<div class="notice" style="margin-bottom:16px"><strong>Métricas temporariamente indisponíveis.</strong> Isso não trava o app: abra um negócio abaixo ou use as outras abas normalmente. <span class="muted">Detalhe: ${esc(state.adminMetricsError)}</span></div>`
     : '';
+  const statuses=['todos',...new Set(state.adminMetrics.map(r=>String(r.status||'pilot').toLowerCase()))];
   const metricsTable = state.adminMetrics.length
-    ? `<div class="table"><table><tr><th>Negócio</th><th>Dono</th><th>Status</th><th>Clientes</th><th>Autorizados</th><th>Enviados</th><th>Respostas</th><th>QUERO</th><th>Agend./pedidos</th><th>Atendidos</th><th>Receita</th><th>SAIR</th><th>Última atividade</th></tr>
-  ${state.adminMetrics.map(r=>`<tr><td><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">${esc(r.business_name)}</button><br><span class="muted">${esc(r.segment)}</span></td><td>${esc(r.owner_email||'')}</td><td>${esc(r.status)}</td><td>${r.contacts_count}</td><td>${r.authorized_contacts}</td><td>${r.sent_count}</td><td>${r.replies_count}</td><td>${r.quero_count}</td><td>${r.appointments_count}</td><td>${r.attended_count}</td><td>${money(r.revenue_cents)}</td><td>${r.optout_count}</td><td>${r.last_activity_at?new Date(r.last_activity_at).toLocaleString('pt-BR'):'-'}</td></tr>`).join('')}</table></div>`
+    ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco.</p>${warning}${metricsTable}</div>`;
+  return `<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
 async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);state.tab='painel';render();}
 function renderTerms(){

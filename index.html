@@ -177,26 +177,53 @@ document.addEventListener('click', event => {
   document.addEventListener('visibilitychange', () => { if(document.hidden) clearTimeout(timer); }, {once:true});
 });
 const today = () => new Date().toISOString().slice(0,10);
+const REPLY_INTENTS=[
+  ['quer_agendar','Quer agendar'],
+  ['preco','Preço'],
+  ['duvida','Dúvida'],
+  ['nao_agora','Não agora'],
+  ['agradecimento','Agradecimento/recusa'],
+  ['motivo','Motivo/objeção'],
+  ['sair','SAIR'],
+  ['outra','Outra/não classificada']
+];
+const REPLY_INTENT_LABEL=Object.fromEntries(REPLY_INTENTS);
+function replyIntentLabel(intent){return REPLY_INTENT_LABEL[intent]||intent||'Outra/não classificada';}
+function hasReplyMotivo(text){
+  const t=String(text||'').toLowerCase();
+  return /(pouco cabelo|ficando sem cabelo|sem cabelo|calv|careca|minha filha|meu filho|esposa|marido|outro barbeiro|outro lugar|já cortei|ja cortei|cortei ontem|cortei essa semana|mudei de|me mudei|viajando|de viagem|sem dinheiro|sem grana|desempregad|doente|hospital|trabalhando muito|sem tempo|muito longe|fica longe|não moro|nao moro|não uso mais|nao uso mais|parei de|não preciso mais|nao preciso mais)/.test(t);
+}
 function classify(text){
   const t = String(text||'').toLowerCase().trim();
   const clean = t.replace(/[.!?]+$/,'').trim();
+  if(!clean) return 'outra';
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
-  if(/\b(sair|para de mandar|parar de mandar|não quero receber|nao quero receber|não me manda mais|nao me manda mais)\b/.test(t)) return 'sair';
+  if(/\b(sair|para de mandar|parar de mandar|não quero receber|nao quero receber|não me manda mais|nao me manda mais|cancela meu cadastro|remover meu número|remover meu numero)\b/.test(t)) return 'sair';
   const naoAgora = /^(não|nao)$/.test(clean)
-    || /\b(não quero|nao quero|depois eu vejo|agora não|agora nao|outro dia|não posso|nao posso|não pode|nao pode|não consigo|nao consigo|não tenho horário|nao tenho horario|hoje não|hoje nao|amanhã não|amanha nao)\b/.test(t);
-  // "Não quero hoje, mas sábado pode" é interesse com outro dia, não recusa.
+    || /\b(não quero|nao quero|depois eu vejo|agora não|agora nao|outro dia|não posso|nao posso|não pode|nao pode|não consigo|nao consigo|não tenho horário|nao tenho horario|hoje não|hoje nao|amanhã não|amanha nao|semana que vem eu vejo|mês que vem|mes que vem)\b/.test(t);
   const alternativa = /(?:^|[\s,])(mas|porém|porem|só|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t)
     || /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t);
   if(naoAgora && alternativa) return 'quer_agendar';
-  if(naoAgora) return 'nao_agora';
-  // Resposta curta afirmativa no contexto da campanha é interesse.
+  // Resposta curta afirmativa no contexto da campanha é interesse quente.
   if(/^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora)$/.test(clean)) return 'quer_agendar';
-  if(/\b(sim quero|quero sim|pode marcar|com certeza)\b/.test(t)) return 'quer_agendar';
-  // Preço + pedido de marcar é cliente quente: prioriza agendar.
-  if(/\b(marcar|agendar|reservar|quero um horário|quero um horario)\b/.test(t)) return 'quer_agendar';
-  if(/(quanto custa|qual o valor|preço|preco|valor)/.test(t)) return 'preco';
-  if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser)/.test(t)) return 'quer_agendar';
-  return 'duvida';
+  if(/\b(sim quero|quero sim|pode marcar|com certeza|quero agendar|quero marcar|pode reservar|reserva pra mim|reserva para mim)\b/.test(t)) return 'quer_agendar';
+  if(/\b(marcar|agendar|reservar|quero um horário|quero um horario)\b/.test(t) && !naoAgora) return 'quer_agendar';
+  // Agradecimento/recusa educada e motivo não viram cliente quente nem SAIR.
+  const agradecimento=/\b(obrigado|obrigada|agradeço|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
+  const motivo=hasReplyMotivo(t);
+  if(agradecimento && (motivo || /\b(mas|porém|porem|mesmo assim|não vou|nao vou|não quero|nao quero|não preciso|nao preciso)\b/.test(t))) return 'agradecimento';
+  if(motivo) return 'motivo';
+  if(agradecimento) return 'agradecimento';
+  if(naoAgora) return 'nao_agora';
+  if(/(quanto custa|qual o valor|qual valor|preço|preco|valor|quanto fica|quanto é|quanto e)/.test(t)) return 'preco';
+  if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser|tem horário|tem horario)/.test(t)) return 'quer_agendar';
+  if(/(\?|onde fica|endereço|endereco|que horas|abre|fecha|funciona|aceita|pix|cartão|cartao|como faço|como faco|dúvida|duvida|informação|informacao)/.test(t)) return 'duvida';
+  return 'outra';
+}
+function effectiveReplyIntent(reply){
+  const stored=String(reply?.intent||'');
+  if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
+  return classify(reply?.raw_text||'');
 }
 const BUSINESS_SEGMENTS=['Barbearia/Salão','Estética','Pet shop','Oficina/Lava-jato','Loja','Restaurante','Serviços'];
 function segmentOptionsHtml(selected){
@@ -239,8 +266,11 @@ function suggestedReply(intent, contact){
     preco:`${name}, te passo os valores certinhos e ${copy.price}${link}`,
     duvida:`${name}, te ajudo sim. Me diz o que você precisa que eu já te passo a melhor opção.${link}`,
     nao_agora:`Sem problema, ${name}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
+    agradecimento:`Eu que agradeço o retorno, ${name}. Sem problema nenhum. Precisando de qualquer coisa, estou por aqui.`,
+    motivo:`Entendi, ${name}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
     sair:`Entendido, ${name}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
-    outro:`Recebi sua mensagem, ${name}. Já te respondo por aqui.`
+    outra:`Recebi sua mensagem, ${name}. Obrigado pelo retorno. Já te respondo por aqui.`,
+    outro:`Recebi sua mensagem, ${name}. Obrigado pelo retorno. Já te respondo por aqui.`
   }[intent] || `Recebi sua mensagem, ${name}.`;
 }
 
@@ -1447,9 +1477,16 @@ let replyContactId='';
 function replyResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const q=replyListState.query.trim().toLowerCase();
-  const filtered=state.replies.filter(r=>{const c=byId[r.contact_id]||{};const f=replyListState.filter;return (f==='todas'||r.intent===f||r.status===f)&&(!q||[c.name,c.phone,r.raw_text,r.intent,r.status].join(' ').toLowerCase().includes(q));});
+  const filtered=state.replies.filter(r=>{
+    const c=byId[r.contact_id]||{}; const f=replyListState.filter; const intent=effectiveReplyIntent(r);
+    const matchesFilter=f==='todas'||r.status===f||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
+    return matchesFilter&&(!q||[c.name,c.phone,r.raw_text,intent,replyIntentLabel(intent),r.status].join(' ').toLowerCase().includes(q));
+  });
   const visible=filtered.slice(0,replyListState.limit);
-  const rows=visible.map(r=>{const c=byId[r.contact_id]||{};return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${r.intent==='quer_agendar'?'hot':''}">${esc(r.intent)}</span><span class="badge">${esc(r.status)}</span><span>${esc(r.raw_text)}</span></div><details class="inline-fold"><summary>Resposta pronta</summary><p class="muted">${esc(r.suggested_reply||'')}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||'')}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;}).join('');
+  const rows=visible.map(r=>{
+    const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text);
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+  }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshReplyResults(){const el=document.getElementById('replyResults');if(el)el.innerHTML=replyResultsHtml();else render();}
@@ -1463,25 +1500,43 @@ function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
   const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Informe quanto entrou ou vai entrar (pode deixar 0 e ajustar depois no resultado).</p><label>Valor do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
-  const filters=[['todas','Todas'],['novo','Novas'],['quer_agendar','QUERO'],['preco','Preço'],['duvida','Dúvida'],['nao_agora','Não agora'],['sair','SAIR']];
+  const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
+  const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form style="margin-top:10px" onsubmit="addReply(event)">
   <label>Cliente (digite nome ou telefone)<input id="replyContactSearch" list="replyContactOptions" value="${chosen?esc(chosen.name+' — '+chosen.phone):''}" placeholder="Comece a digitar…" oninput="pickReplyContact(this.value)" required></label>
   <datalist id="replyContactOptions">${state.contacts.slice(0,200).map(c=>`<option value="${esc(c.name+' — '+c.phone)}"></option>`).join('')}</datalist>
   <input type="hidden" id="replyContactId" name="contact_id" value="${esc(replyContactId)}">
-  <input type="hidden" name="send_id"><label>Mensagem recebida<textarea name="raw_text" placeholder="QUERO / quanto custa? / pode ser amanhã? / não quero / SAIR" required></textarea></label>
-  <button>Classificar e salvar</button><p class="muted">“Não quero” vira “não agora/outro dia”. Só SAIR ou “para de mandar” vira opt-out.</p></form></details>
-  <details class="fold"><summary>Respostas prontas por intenção</summary><div style="margin-top:10px">${['quer_agendar','preco','duvida','nao_agora','sair'].map(i=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${i}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></details>
+  <input type="hidden" name="send_id"><label>Mensagem recebida<textarea name="raw_text" placeholder="Cole ou digite qualquer resposta: sim / quanto custa? / obrigado, mas... / não quero / SAIR" required></textarea></label>
+  <button>Salvar e classificar</button><p class="muted">Toda resposta fica salva com o texto original, mesmo fora das frases prontas. “Sim” é cliente quente; agradecimento/recusa e motivo não viram quente nem SAIR. Só SAIR ou “para de mandar” vira opt-out.</p></form></details>
+  <details class="fold"><summary>Respostas prontas por intenção</summary><div style="margin-top:10px">${REPLY_INTENTS.map(([i,l])=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${esc(l)}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></details>
   <div class="card" style="margin-top:16px"><h2>Respostas registradas</h2>
   <div class="list-tools"><label>Buscar resposta<input value="${esc(replyListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="replyListState.query=this.value;replyListState.limit=10;refreshReplyResults()"></label>
   <div class="chip-row">${filters.map(([v,l])=>`<button type="button" class="${replyListState.filter===v?'active':''}" onclick="replyListState.filter='${v}';replyListState.limit=10;render()">${l}</button>`).join('')}</div></div>
   <div id="replyResults">${replyResultsHtml()}</div></div>`;
 }
-async function addReply(e){e.preventDefault();const f=new FormData(e.target);const contact=state.contacts.find(c=>c.id===f.get('contact_id'));if(!contact)return notify('Escolha o cliente da lista antes de salvar a resposta.');const intent=classify(f.get('raw_text'));const row={merchant_id:state.merchant.id,contact_id:f.get('contact_id'),send_id:f.get('send_id')||null,raw_text:f.get('raw_text'),intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
+async function addReply(e){
+  e.preventDefault();
+  const btn=e.target.querySelector('button'); if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  const f=new FormData(e.target); const contact=state.contacts.find(c=>c.id===f.get('contact_id'));
+  if(!contact){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify('Escolha o cliente da lista antes de salvar a resposta.');}
+  const rawText=String(f.get('raw_text')||'').trim();
+  if(!rawText){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify('Cole ou digite a resposta do cliente.');}
+  const intent=classify(rawText);
+  const row={merchant_id:state.merchant.id,contact_id:f.get('contact_id'),send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
+  let {error}=await sb.from('replies').insert(row);
+  // Bancos antigos ainda limitam intent; salva como outro sem perder texto/intenção exibida.
+  if(error && ['agradecimento','motivo','outra'].includes(intent)){
+    const retry=await sb.from('replies').insert({...row,intent:'outro'});
+    error=retry.error;
+  }
+  if(error){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify(error.message);}
   if(intent==='sair') await setConsent(contact.id,'optout');
-  const {error}=await sb.from('replies').insert(row);if(error)return notify(error.message);
   if(row.send_id) await sb.from('sends').update({status:'respondido',responded_at:new Date().toISOString()}).eq('id',row.send_id);
-  await loadMerchantData(state.merchant.id);render();}
+  replyListState.filter=intent; replyListState.limit=10;
+  await loadMerchantData(state.merchant.id); render();
+  notify(`Resposta salva: ${replyIntentLabel(intent)}.`);
+}
 async function handleReply(id){
   const {error}=await sb.from('replies').update({status:'respondido',handled_at:new Date().toISOString()}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
 }

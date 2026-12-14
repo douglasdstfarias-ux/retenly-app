@@ -341,7 +341,8 @@ const HEADER_ALIASES = {
   lastVisit:['ultimavisita','ultimoatendimento','ultimacompra','datavisita','dataultimavisita','lastvisit','ultimopedido'],
   service:['ultimoservico','servico','lastservice','produto','ultimoproduto'],
   tags:['etiquetas','etiqueta','tags','tag','grupo','segmento','categoria','labels','label','marcadores','marcador','groupmembership','grupos'],
-  value:['valorprovavel','ticketmedio','valor','ticket','expectedvalue']
+  value:['valorprovavel','ticketmedio','valor','ticket','expectedvalue'],
+  daysWithoutVisit:['diassemvir','diassematendimento','diassemretorno','diassemcomprar','dayswithoutvisit','diasausente','dias']
 };
 function headerField(cell){
   const k = normKey(cell);
@@ -384,6 +385,11 @@ function parseDelimited(text){
   return rows;
 }
 function parseDateBR(value){
+  if(value instanceof Date && !isNaN(value)) return value.toISOString().slice(0,10);
+  if(typeof value==='number' && value>20000 && value<80000){
+    const d=new Date(Math.round((value-25569)*86400*1000));
+    if(!isNaN(d)) return d.toISOString().slice(0,10);
+  }
   const s=String(value||'').trim();
   if(!s) return null;
   let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -414,21 +420,23 @@ function cleanImportedTags(value){
 function importRowTags(row){
   return cleanImportedTags(row?.tags||'').split(',').map(t=>t.trim()).filter(Boolean);
 }
-function rowsFromDelimited(text){
-  const table = parseDelimited(text);
+function rowsFromTable(table){
   if(!table.length) return [];
   const headerMap = table[0].map(headerField);
   const hasHeader = headerMap.includes('phone') && (headerMap.includes('name')||headerMap.includes('firstName'));
   const out=[];
   const start = hasHeader ? 1 : 0;
   for(let i=start;i<table.length;i++){
-    const cells=table[i];
+    const cells=table[i].map(c=>c instanceof Date?c:String(c??''));
     if(hasHeader){
       const get=f=>{const idx=headerMap.indexOf(f);return idx>=0?(cells[idx]||''):'';};
       const phoneRaw=get('phone');
-      const name=(get('name') || [get('firstName'),get('lastName')].filter(Boolean).join(' ')).trim();
-      const valueRaw=get('value').replace(/[^\d,.-]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
-      out.push({name, phoneRaw, last_visit_date:parseDateBR(get('lastVisit')), last_service:get('service')||'', tags:cleanImportedTags(get('tags')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
+      const name=String(get('name') || [get('firstName'),get('lastName')].filter(Boolean).join(' ')).trim();
+      const valueRaw=String(get('value')||'').replace(/[^\d,.-]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
+      const daysRaw=parseInt(String(get('daysWithoutVisit')||'').replace(/[^\d-]/g,''),10);
+      const lastVisit=parseDateBR(get('lastVisit')) || (Number.isFinite(daysRaw)&&daysRaw>=0 ? new Date(Date.now()-daysRaw*86400000).toISOString().slice(0,10) : null);
+      const dayTag=Number.isFinite(daysRaw)&&daysRaw>=0 ? `sem-retorno-${daysRaw}` : '';
+      out.push({name, phoneRaw:String(phoneRaw||''), last_visit_date:lastVisit, last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
     } else {
       // Sem cabeçalho: acha a célula que é telefone; o nome é o texto mais longo restante.
       let phoneRaw='', phoneIdx=-1;
@@ -445,6 +453,7 @@ function rowsFromDelimited(text){
   }
   return out;
 }
+function rowsFromDelimited(text){ return rowsFromTable(parseDelimited(text)); }
 function rowsFromPastedList(text){
   const lines=String(text||'').split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
   // Se parece planilha (delimitador consistente ou cabeçalho), usa o parser de CSV.
@@ -622,17 +631,47 @@ function previewPastedList(){
   if(!text.trim()) return notify('Cole a lista primeiro: nome e telefone, um cliente por linha, ou CSV da planilha.');
   buildImportPreview(rowsFromPastedList(text),'lista colada');
 }
+let xlsxLoadPromise=null;
+function loadXlsxLibrary(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  if(xlsxLoadPromise) return xlsxLoadPromise;
+  xlsxLoadPromise=new Promise((resolve,reject)=>{
+    const script=document.createElement('script');
+    script.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
+    script.async=true;
+    script.onload=()=>window.XLSX?resolve(window.XLSX):reject(new Error('biblioteca Excel não carregou'));
+    script.onerror=()=>{xlsxLoadPromise=null;reject(new Error('biblioteca Excel não carregou'));};
+    document.head.appendChild(script);
+  });
+  return xlsxLoadPromise;
+}
+async function rowsFromExcelFile(file){
+  const XLSX=await loadXlsxLibrary();
+  const buffer=await file.arrayBuffer();
+  const workbook=XLSX.read(buffer,{type:'array',cellDates:true});
+  const sheetName=workbook.SheetNames[0];
+  if(!sheetName) throw new Error('planilha sem aba de dados');
+  const table=XLSX.utils.sheet_to_json(workbook.Sheets[sheetName],{header:1,defval:'',raw:true});
+  return rowsFromTable(table);
+}
 async function previewImportFile(input){
   const file=input.files?.[0];
   if(!file) return;
   const name=file.name.toLowerCase();
-  if(/\.(xlsx|xls|ods)$/.test(name)){
-    notify('Planilha Excel ainda não abre direto aqui. No AppBarber/Trinks/Google, exporte ou salve como CSV e envie o CSV. É rapidinho e evita erro de coluna.');
-    input.value=''; return;
+  try{
+    if(/\.(xlsx|xls)$/.test(name)){
+      notify('Abrindo Excel do AppBarber/Trinks…');
+      buildImportPreview(await rowsFromExcelFile(file), `Excel ${file.name}`);
+    } else if(/\.ods$/.test(name)){
+      notify('Arquivo .ods ainda não abre direto. Exporte do AppBarber/Trinks em Excel (.xlsx) ou CSV e envie esse arquivo.');
+    } else {
+      const text=await file.text();
+      const isVCard=/\.vcf$/.test(name) || /BEGIN:VCARD/i.test(text);
+      buildImportPreview(isVCard?rowsFromVCard(text):rowsFromDelimited(text), isVCard?`arquivo de contatos ${file.name}`:`arquivo ${file.name}`);
+    }
+  }catch(e){
+    notify('Não consegui abrir esse Excel aqui. Confira sua internet e tente de novo; se continuar, exporte do AppBarber/Trinks em CSV e envie o CSV.');
   }
-  const text=await file.text();
-  const isVCard=/\.vcf$/.test(name) || /BEGIN:VCARD/i.test(text);
-  buildImportPreview(isVCard?rowsFromVCard(text):rowsFromDelimited(text), isVCard?`arquivo de contatos ${file.name}`:`arquivo ${file.name}`);
   input.value='';
 }
 async function pickPhoneContacts(){
@@ -659,7 +698,7 @@ async function pickPhoneContacts(){
     buildImportPreview(rows,'contatos escolhidos do celular — confira se são só clientes');
   }catch(e){
     if(e?.name==='AbortError') return;
-    notify('Não consegui abrir os contatos do celular aqui. Use o CSV do sistema profissional, exporte só o grupo/etiqueta de clientes em .vcf/CSV ou cole a lista de clientes.');
+    notify('Não consegui abrir os contatos do celular aqui. Use o Excel/CSV do sistema profissional, exporte só o grupo/etiqueta de clientes em .vcf/CSV ou cole a lista de clientes.');
   }
 }
 async function confirmImport(){
@@ -702,7 +741,7 @@ function contactsView(){
     <h2>Trazer seus clientes de uma vez</h2>
     <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
     <div class="import-methods">
-      <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em CSV. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
+      <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em Excel (.xlsx/.xls) ou CSV. Não precisa converter. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
       <div><strong>2. Google Contatos/agenda só de clientes</strong><p class="muted">Se seus clientes estão num grupo/etiqueta tipo “Clientes”, exporte só esse grupo/etiqueta em CSV ou .vcf. Evite exportar a agenda inteira, porque mistura família, amigos e fornecedores.</p></div>
       <div><strong>3. Colar lista de clientes</strong><p class="muted">Cole nomes e telefones só de clientes. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
       <div><strong>4. Escolher do celular</strong><p class="muted">${pickerSupported?'Use só se for selecionar manualmente clientes na agenda. Depois confira a prévia e desmarque qualquer contato pessoal.':'Este navegador não libera escolher da agenda. Exporte só o grupo/etiqueta de clientes como .vcf/CSV e envie no campo de arquivo.'}</p></div>
@@ -720,8 +759,8 @@ function contactsView(){
         <label>Etiqueta do lote para os selecionados<input id="importTags" value="${esc(importSettings.tags)}" placeholder="clientes-importados" onchange="captureImportSettings()"></label><p class="muted">Ajuda a saber de onde veio essa leva e separar cliente de contato pessoal depois.</p>
       </div>
       <div>
-        <label>Arquivo CSV ou contatos (.vcf)
-          <input type="file" accept=".csv,.txt,.tsv,.vcf,text/csv,text/vcard,text/plain" onchange="previewImportFile(this)">
+        <label>Arquivo Excel, CSV ou contatos (.vcf)
+          <input type="file" accept=".xlsx,.xls,.csv,.txt,.tsv,.vcf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/vcard,text/plain" onchange="previewImportFile(this)">
         </label>
         <button type="button" onclick="pickPhoneContacts()">Escolher contatos do celular</button>
         <p class="muted">Escolha só clientes. No iPhone e em alguns navegadores, exporte o grupo/etiqueta de clientes em .vcf/CSV.</p>
@@ -740,7 +779,7 @@ function contactsView(){
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form>
   <div class="card"><h2>Como exportar rápido</h2>
-    <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar CSV/planilha; se vier Excel, salve como CSV. É a fonte mais limpa.</p>
+    <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar Excel ou CSV e enviar direto aqui, sem converter. É a fonte mais limpa.</p>
     <p><strong>Google Contatos:</strong> abra a etiqueta/grupo de clientes → exportar só ela em Google CSV ou vCard. Não exporte “todos” se tiver contato pessoal misturado.</p>
     <p><strong>Celular Android:</strong> Contatos → grupo/etiqueta de clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>

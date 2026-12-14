@@ -178,15 +178,20 @@ document.addEventListener('click', event => {
 });
 const today = () => new Date().toISOString().slice(0,10);
 function classify(text){
-  const t = String(text||'').toLowerCase();
+  const t = String(text||'').toLowerCase().trim();
+  const clean = t.replace(/[.!?]+$/,'').trim();
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
   if(/\b(sair|para de mandar|parar de mandar|não quero receber|nao quero receber|não me manda mais|nao me manda mais)\b/.test(t)) return 'sair';
-  const naoAgora = /\b(não quero|nao quero|depois eu vejo|agora não|agora nao|outro dia|não posso|nao posso|não consigo|nao consigo|não tenho horário|nao tenho horario|hoje não|hoje nao|amanhã não|amanha nao)\b/.test(t);
+  const naoAgora = /^(não|nao)$/.test(clean)
+    || /\b(não quero|nao quero|depois eu vejo|agora não|agora nao|outro dia|não posso|nao posso|não pode|nao pode|não consigo|nao consigo|não tenho horário|nao tenho horario|hoje não|hoje nao|amanhã não|amanha nao)\b/.test(t);
   // "Não quero hoje, mas sábado pode" é interesse com outro dia, não recusa.
   const alternativa = /(?:^|[\s,])(mas|porém|porem|só|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t)
     || /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t);
   if(naoAgora && alternativa) return 'quer_agendar';
   if(naoAgora) return 'nao_agora';
+  // Resposta curta afirmativa no contexto da campanha é interesse.
+  if(/^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora)$/.test(clean)) return 'quer_agendar';
+  if(/\b(sim quero|quero sim|pode marcar|com certeza)\b/.test(t)) return 'quer_agendar';
   // Preço + pedido de marcar é cliente quente: prioriza agendar.
   if(/\b(marcar|agendar|reservar|quero um horário|quero um horario)\b/.test(t)) return 'quer_agendar';
   if(/(quanto custa|qual o valor|preço|preco|valor)/.test(t)) return 'preco';

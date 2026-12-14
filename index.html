@@ -112,8 +112,9 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .list-tools{display:grid;gap:10px;margin:12px 0}.list-tools label{margin:0}.chip-row{display:flex;flex-wrap:wrap;gap:6px}.chip-row button{min-height:36px;padding:6px 11px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink);font-size:.88rem}.chip-row button.active{background:var(--brand);border-color:var(--brand);color:#fff}.compact-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.compact-row:last-child{border-bottom:0}.compact-row:nth-child(even){background:var(--surface2)}.compact-main{min-width:0}.compact-title{font-weight:800;line-height:1.25;overflow-wrap:anywhere}.compact-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.3;margin-top:3px}.compact-meta .badge{font-size:.72rem;padding:1px 7px}.compact-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.compact-actions .btn,.compact-actions button{min-height:38px;padding:7px 11px;margin:0;font-size:.9rem}.list-more{width:100%;margin:12px 0 0}.list-empty{padding:16px;color:var(--muted)}details.fold{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--surface);margin-top:14px}details.fold>summary{cursor:pointer;font-weight:800;min-height:40px;display:flex;align-items:center}details.fold .card{box-shadow:none}details.inline-fold summary{cursor:pointer;color:var(--brand);font-weight:700;font-size:.9rem}
 @media(max-width:760px){.compact-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}.compact-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.compact-actions .btn,.compact-actions button{width:100%}}
 @media print{body>*{display:none!important}main{display:block!important}.topbar,.foot,.tabs,.hero,.no-print{display:none!important}.card{box-shadow:none}}
-.toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,90px);background:var(--ink);color:var(--bg);padding:13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
-.toast.show{transform:translate(-50%,0)}
+.toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,calc(100% + 32px));opacity:0;visibility:hidden;pointer-events:none;background:var(--ink);color:var(--bg);padding:13px 48px 13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease,opacity .25s ease,visibility 0s linear .25s;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
+.toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .25s ease,opacity .25s ease}
+.toast-close{position:absolute;top:6px;right:6px;width:36px;height:36px;min-height:36px;margin:0;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;font-size:1.35rem;line-height:1;pointer-events:auto}
 .loading{color:var(--muted);padding:44px 0;text-align:center;font-weight:600}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 </style>
@@ -136,7 +137,7 @@ window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/,
 </header>
 <main id="app" class="wrap"><p class="loading">Carregando o Retenly…</p></main>
 <footer class="wrap foot">Retenly · piloto assistido pelo seu WhatsApp · automação oficial é fase seguinte · <a href="#termos">Termos e privacidade</a></footer>
-<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button class="toast-close" type="button" aria-label="Fechar notificação" onclick="hideToast()">×</button></div>
 <script>
 const cfg = window.RETENLY_CONFIG || {};
 const hasSupabase = Boolean(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase);
@@ -183,10 +184,20 @@ function suggestedReply(intent, contact){
 }
 
 let toastTimer=null;
+let toastSeq=0;
+function hideToast(){
+  const t=document.getElementById('toast'); if(!t) return;
+  toastSeq++; clearTimeout(toastTimer); toastTimer=null;
+  t.classList.remove('show');
+}
 function notify(msg){
   const t=document.getElementById('toast'); if(!t) return;
-  t.textContent=String(msg||''); t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),4200);
+  const text=document.getElementById('toastText');
+  if(text) text.textContent=String(msg||''); else t.textContent=String(msg||'');
+  t.classList.add('show');
+  const seq=++toastSeq;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{ if(seq===toastSeq) hideToast(); },4000);
 }
 function copyText(text){
   const done=()=>notify('Copiado. É só colar onde precisar.');

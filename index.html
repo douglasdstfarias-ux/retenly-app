@@ -995,10 +995,41 @@ async function downloadCaptureQr(url){
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   }catch(e){ window.open(url,'_blank'); }
 }
+
+function pendingAuthorizationHtml(){
+  const pending=state.contacts.filter(c=>String(c.consent_status||'pendente').toLowerCase()==='pendente');
+  if(!pending.length)return '';
+  return `<div class="notice" style="margin:14px 0"><strong>${pending.length} cliente(s) existente(s) pendente(s) de autorização.</strong><p class="muted" style="margin:6px 0 10px">Se eles já são seus clientes e aceitaram receber mensagens, confirme de uma vez para poderem entrar na fila. Quem pediu SAIR não é autorizado.</p><button type="button" data-authorize-pending onclick="authorizePendingContacts(this)">Confirmar autorização dos ${pending.length} clientes pendentes</button></div>`;
+}
+let authorizingPending=false;
+async function authorizePendingContacts(btn){
+  if(authorizingPending)return;
+  const pending=state.contacts.filter(c=>String(c.consent_status||'pendente').toLowerCase()==='pendente');
+  if(!pending.length)return notify('Não há clientes pendentes de autorização.');
+  const ok=confirm('Confirmar autorização de '+pending.length+' cliente(s) pendente(s)?\n\nFaça isso só se eles já são seus clientes e aceitaram receber mensagens. Quem pediu SAIR continua fora e não será autorizado.');
+  if(!ok)return;
+  const source=prompt('Fonte da autorização que ficará registrada:','Clientes existentes importados — autorização confirmada pelo comerciante');
+  if(source===null)return;
+  const cleanSource=String(source||'').trim();
+  if(!cleanSource)return notify('Informe a fonte da autorização para registrar.');
+  authorizingPending=true;
+  const buttons=[...document.querySelectorAll('[data-authorize-pending]')];
+  buttons.forEach(b=>{b.disabled=true;b.textContent='Autorizando...';});
+  try{
+    const {error}=await sb.from('contacts').update({consent_status:'autorizado',consent_source:cleanSource,consent_at:new Date().toISOString(),optout_at:null}).eq('merchant_id',state.merchant.id).in('id',pending.map(c=>c.id)).neq('consent_status','optout');
+    if(error)throw error;
+    await loadMerchantData(state.merchant.id);
+    render();
+    notify(pending.length+' cliente(s) autorizado(s). Fonte registrada: '+cleanSource);
+  }catch(error){
+    notify(error.message||'Não consegui autorizar os clientes pendentes.');
+    buttons.forEach(b=>{b.disabled=false;b.textContent='Confirmar autorização dos '+pending.length+' clientes pendentes';});
+  }finally{authorizingPending=false;}
+}
 function contactsView(){
   const pickerSupported = 'contacts' in navigator && 'ContactsManager' in window;
   return `<div class="card import-card">
-    <h2>Trazer seus clientes de uma vez</h2>
+    <h2>Trazer seus clientes de uma vez</h2>${pendingAuthorizationHtml()}
     <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
     <details class="fold"><summary>De onde puxar só clientes certos</summary><div class="import-methods">
       <div><strong>Sem sistema? Link/QR de cadastro</strong><p class="muted">Cliente novo entra sozinho pelo seu link/QR, já autorizado. <button type="button" class="secondary" onclick="setTab('captar')">Pegar meu link/QR</button></p></div>
@@ -1150,14 +1181,43 @@ function campaignsView(){
   const form=showCampaignForm?`<form class="card" style="margin-top:16px" onsubmit="addCampaign(event)"><h2>Nova campanha</h2><label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
   ${segmentBox}
   <textarea name="message_template">Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. Quer que eu reserve um horário pra você essa semana? Responde QUERO que eu te passo os horários, ou agenda aqui: {link_agendamento}. Se não quiser receber, responde SAIR.</textarea>
-  <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button>Salvar campanha</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
+  <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button type="submit" id="saveCampaignBtn">Salvar campanha</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
-  <div class="campaign-tools"><label>Buscar campanha<input value="${esc(campaignListState.query)}" placeholder="Nome ou etiqueta" oninput="setCampaignQuery(this.value)"></label>
+  ${pendingAuthorizationHtml()}<div class="campaign-tools"><label>Buscar campanha<input value="${esc(campaignListState.query)}" placeholder="Nome ou etiqueta" oninput="setCampaignQuery(this.value)"></label>
   <div class="return-filters" aria-label="Filtrar por status">${statuses.map(st=>`<button type="button" class="${campaignListState.status===st?'active':''}" onclick="setCampaignStatusFilter('${esc(st)}')">${st==='todas'?'Todas':esc(st)}</button>`).join('')}</div></div>
   <div id="campaignResults">${campaignResultsHtml()}</div></div>${form}`;
 }
-async function addCampaign(e){e.preventDefault();const f=new FormData(e.target);const row={merchant_id:state.merchant.id,name:f.get('name'),segment_tag:f.get('segment_tag'),segment_days:Number(f.get('segment_days')||0),message_template:f.get('message_template'),status:'ativa'};
-  const {error}=await sb.from('campaigns').insert(row);if(error)return notify(error.message);showCampaignForm=false;await loadMerchantData(state.merchant.id);render();}
+let savingCampaign=false;
+function campaignDuplicateKey(c){
+  const seg=parseSegment(c.segment_tag,c.segment_days);
+  const norm=v=>String(v||'').trim().replace(/\s+/g,' ').toLowerCase();
+  return [norm(c.name),norm(seg.tag),String(seg.days||0),norm(c.message_template)].join('|');
+}
+async function addCampaign(e){
+  e.preventDefault();
+  if(savingCampaign)return;
+  const form=e.target;
+  const f=new FormData(form);
+  const seg=parseSegment(f.get('segment_tag'),f.get('segment_days'));
+  const row={merchant_id:state.merchant.id,name:String(f.get('name')||'').trim(),segment_tag:seg.tag,segment_days:seg.days,message_template:String(f.get('message_template')||'').trim(),status:'ativa'};
+  const duplicate=state.campaigns.find(c=>String(c.status||'ativa').toLowerCase()==='ativa'&&campaignDuplicateKey(c)===campaignDuplicateKey(row));
+  if(duplicate)return notify('Já existe uma campanha ativa igual a esta: “'+duplicate.name+'” ('+segmentLabel(duplicate.segment_tag,duplicate.segment_days)+'). Não criei outra duplicada. Use a campanha que já está na lista ou mude nome, segmento ou mensagem.');
+  savingCampaign=true;
+  const btn=form.querySelector('#saveCampaignBtn')||form.querySelector('button[type="submit"]');
+  const oldText=btn?btn.textContent:'';
+  if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  try{
+    const {error}=await sb.from('campaigns').insert(row);
+    if(error)throw error;
+    showCampaignForm=false;
+    await loadMerchantData(state.merchant.id);
+    render();
+    notify('Campanha salva.');
+  }catch(error){
+    notify(error.message||'Não consegui salvar a campanha.');
+    if(btn){btn.disabled=false;btn.textContent=oldText||'Salvar campanha';}
+  }finally{savingCampaign=false;}
+}
 function renderTemplate(tpl,c){return tpl.replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',state.merchant.booking_url||'');}
 async function buildQueue(campaignId){
   const campaign=state.campaigns.find(c=>c.id===campaignId);

@@ -277,7 +277,8 @@ function renderApp(){
   else if(state.tab==='ajustes') body=settingsView();
   else body=dashboardView(m);
   if(!state.merchant){
-    app.innerHTML=`<section class="hero"><h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>${merchantSwitcher()}</section>${tabs()}${adminView()}`;
+    const adminBody = state.tab==='admin' ? adminView() : `<div class="card"><h2>Escolha ou crie um negócio para abrir esta aba</h2><p class="muted">As abas Painel, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. No Admin Douglas você monitora todos; para testar como comerciante, crie/abre seu negócio abaixo.</p><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<input name="segment" value="Barbearia"></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
+    app.innerHTML=`<section class="hero"><h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>${merchantSwitcher()}</section>${tabs()}${adminBody}`;
     return;
   }
   app.innerHTML=`<section class="hero"><h1>${esc(state.merchant.business_name)}</h1><p>Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.</p>${merchantSwitcher()}</section>${tabs()}${body}`;

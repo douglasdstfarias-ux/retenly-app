@@ -99,6 +99,13 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .import-empty{padding:14px;color:var(--muted)}
 @media(max-width:760px){.import-preview{padding:12px}.import-sticky{top:104px;align-items:stretch;flex-direction:column}.import-sticky button{width:100%}.import-row{grid-template-columns:30px minmax(0,1fr) 30px;padding:8px}.import-name{font-size:.98rem}.import-meta{font-size:.82rem}}
 .import-blocked{opacity:.62}
+.capture-link{display:flex;gap:8px;align-items:stretch}.capture-link input{margin:0}.capture-link button{margin:0;white-space:nowrap}
+.capture-qr{display:grid;place-items:center;gap:10px;text-align:center}.capture-qr img{width:min(280px,78vw);height:auto;background:#fff;padding:12px;border:1px solid var(--line);border-radius:18px}
+.consent-check{display:flex;gap:10px;align-items:flex-start;background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px;font-weight:600}
+.consent-check input{width:24px;height:24px;min-height:24px;margin:2px 0 0;flex:none;accent-color:var(--brand)}
+.honeypot{position:absolute!important;left:-10000px!important;width:1px!important;height:1px!important;opacity:0!important}
+@media(max-width:760px){.capture-link{flex-direction:column}.capture-link button{width:100%}}
+@media print{body>*{display:none!important}main{display:block!important}.topbar,.foot,.tabs,.hero,.no-print{display:none!important}.card{box-shadow:none}}
 .toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,90px);background:var(--ink);color:var(--bg);padding:13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
 .toast.show{transform:translate(-50%,0)}
 .loading{color:var(--muted);padding:44px 0;text-align:center;font-weight:600}
@@ -130,7 +137,8 @@ const hasSupabase = Boolean(cfg.supabaseUrl && cfg.supabaseAnonKey && window.sup
 const sb = hasSupabase ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey) : null;
 const app = document.getElementById('app');
 const sessionBox = document.getElementById('sessionBox');
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null };
+const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -177,8 +185,18 @@ function copyFallback(text,done){
   try{document.execCommand('copy'); done();}catch(e){notify('Não consegui copiar. Selecione o texto e copie manualmente.');}
   document.body.removeChild(ta);
 }
-async function load(){
+function preferredMerchant(preferredId){
+  const byOldest=[...state.merchants].sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+  return byOldest.find(m=>m.id===preferredId) || byOldest.find(m=>m.owner_id===state.user?.id) || byOldest[0] || null;
+}
+async function load(preferredMerchantId){
   if(!sb){ renderConnectionError(); return; }
+  if(captureMerchantId){
+    const {data,error} = await sb.rpc('public_capture_merchant',{p_merchant_id:captureMerchantId});
+    state.captureInfo = Array.isArray(data) ? (data[0]||null) : data;
+    state.captureError = error ? error.message : '';
+    render(); return;
+  }
   const {data:{session}} = await sb.auth.getSession();
   state.user = session?.user || null;
   if(!state.user){ render(); return; }
@@ -189,11 +207,26 @@ async function load(){
   if(merchantsError) notify('Erro ao carregar negócios: '+merchantsError.message);
   state.merchants = merchants || [];
   if(state.merchant && !state.merchants.some(m=>m.id===state.merchant.id)) state.merchant = null;
-  state.merchant = state.merchant || (state.profile?.role==='admin' ? null : state.merchants[0]) || null;
+  // Admin também precisa de um negócio aberto para as outras abas funcionarem.
+  // Abre o negócio criado/indicado, senão o primeiro negócio próprio (ou o primeiro visível),
+  // mantendo a aba Admin Douglas disponível.
+  state.merchant = preferredMerchant(preferredMerchantId) && preferredMerchantId
+    ? preferredMerchant(preferredMerchantId)
+    : (state.merchant || preferredMerchant());
   if(state.profile?.role === 'admin'){
     const {data, error:adminError} = await sb.rpc('admin_merchant_metrics');
-    if(adminError) notify('Erro ao carregar métricas do admin: '+adminError.message);
-    state.adminMetrics = data || [];
+    if(adminError){
+      state.adminMetricsError = adminError.message || 'erro desconhecido';
+      state.adminMetrics = [];
+      if(!state._adminMetricsErrorShown){
+        notify('As métricas do admin não carregaram agora, mas você pode navegar e abrir os negócios normalmente.');
+        state._adminMetricsErrorShown = true;
+      }
+    }else{
+      state.adminMetricsError = '';
+      state._adminMetricsErrorShown = false;
+      state.adminMetrics = data || [];
+    }
     if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
   }
   if(state.merchant) await loadMerchantData(state.merchant.id);
@@ -228,6 +261,7 @@ function renderConnectionError(){
   app.innerHTML=`<section class="hero"><h1>Não consegui conectar ao Retenly.</h1><p>A conexão segura com o banco de dados não carregou. Confira sua internet e tente de novo — seus dados continuam salvos no servidor, nada fica só neste aparelho.</p><p><button onclick="location.reload()">Tentar de novo</button></p></section>`;
 }
 function render(){
+  if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
   sessionBox.innerHTML = state.user
     ? `${esc(state.user.email)}<br><span class="badge">${state.profile?.role==='admin'?'Administrador':'Comerciante'}</span> <button class="secondary" onclick="logout()">Sair</button>`
     : 'Piloto de 30 dias';
@@ -236,6 +270,49 @@ function render(){
   if(state.needsPassword) return renderSetPassword();
   if(!state.merchant && state.profile?.role!=='admin') return renderCreateMerchant();
   renderApp();
+}
+function captureUrl(merchantId){
+  return `${location.origin}${location.pathname}?cadastro=${encodeURIComponent(merchantId)}`;
+}
+function renderPublicCapture(){
+  sessionBox.textContent='Cadastro de cliente';
+  const info=state.captureInfo;
+  if(state.captureDone==='ok'){
+    const wa=info?.whatsapp_number ? `<p><a class="btn" target="_blank" rel="noopener" href="${waLink(info.whatsapp_number,`Olá! Acabei de me cadastrar pelo link do Retenly.`)}">Chamar ${esc(info.business_name)} no WhatsApp</a></p>` : '';
+    app.innerHTML=`<section class="hero"><h1>Cadastro feito!</h1><p>Você entrou para a lista de clientes de <strong>${esc(info?.business_name||'este comércio')}</strong>. Quando tiver novidade, lembrete ou horário, eles podem te chamar no WhatsApp. Para parar, responda SAIR.</p></section><div class="card narrow"><h2>Obrigado!</h2><p class="muted">Seu nome e WhatsApp foram salvos só para este comércio. Nenhum outro comerciante vê seus dados por este cadastro.</p>${wa}</div>`;
+    return;
+  }
+  if(state.captureDone==='optout'){
+    app.innerHTML=`<section class="hero"><h1>Esse número pediu para não receber mensagens.</h1><p>Por segurança, não reativamos cadastro de quem já respondeu SAIR só pelo formulário. Fale direto com ${esc(info?.business_name||'o comércio')} se quiser voltar a receber.</p></section>`;
+    return;
+  }
+  if(!info){
+    app.innerHTML=`<section class="hero"><h1>Link de cadastro indisponível.</h1><p>Confira se o link/QR está completo ou peça um novo para o comércio. ${state.captureError?`Detalhe: ${esc(state.captureError)}`:''}</p></section>`;
+    return;
+  }
+  app.innerHTML=`<section class="hero"><h1>Entre para a lista de clientes</h1><p><strong>${esc(info.business_name)}</strong>${info.segment?` · ${esc(info.segment)}`:''}</p><p>Deixe seu nome e WhatsApp para receber lembretes, novidades e chamada de retorno deste comércio. Sem spam: você pode responder SAIR quando quiser.</p></section>
+  <form class="card narrow" onsubmit="submitPublicCapture(event)" autocomplete="on">
+    <h2>Seu cadastro</h2>
+    <label>Seu nome<input name="name" required maxlength="120" autocomplete="name" placeholder="Ex.: Maria Silva"></label>
+    <label>Seu WhatsApp com DDD<input name="phone" required inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label>
+    <label class="honeypot" aria-hidden="true">Não preencha<input name="website" tabindex="-1" autocomplete="off"></label>
+    <label class="consent-check"><input name="consent" type="checkbox" required><span>Autorizo <strong>${esc(info.business_name)}</strong> a guardar meu nome e WhatsApp e me enviar mensagens pelo WhatsApp sobre atendimento, lembretes, novidades e retorno. Sei que posso responder <strong>SAIR</strong> para parar.</span></label>
+    <button ${state.captureSending?'disabled':''}>${state.captureSending?'Salvando…':'Quero me cadastrar'}</button>
+    <p class="muted">Seus dados vão só para este comércio. Este cadastro não mostra clientes de ninguém.</p>
+  </form>`;
+}
+async function submitPublicCapture(e){
+  e.preventDefault(); if(state.captureSending) return;
+  const f=new FormData(e.target);
+  if(f.get('website')) return;
+  const n=normalizePhoneBR(f.get('phone'));
+  if(!n.valid || n.reason) return notify('Confira seu WhatsApp: use DDD + celular de 9 dígitos, ex.: (81) 99999-9999.');
+  if(!f.get('consent')) return notify('Marque a autorização para concluir o cadastro.');
+  state.captureSending=true; renderPublicCapture();
+  const {data,error}=await sb.rpc('capture_public_contact',{p_merchant_id:captureMerchantId,p_name:String(f.get('name')||'').trim(),p_phone:n.phone,p_consent:true});
+  state.captureSending=false;
+  if(error){ renderPublicCapture(); return notify('Não consegui salvar agora: '+error.message); }
+  state.captureDone=data || 'ok'; renderPublicCapture();
 }
 function renderSetPassword(){
   app.innerHTML=`<section class="hero"><h1>Defina sua senha de acesso</h1><p>Você entrou pelo convite/link seguro. Crie uma senha para entrar no Retenly nas próximas vezes com seu e-mail.</p></section>
@@ -258,35 +335,58 @@ function renderAuth(){
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment"><option>Barbearia/Salão</option><option>Estética</option><option>Restaurante</option><option>Pet shop</option><option>Oficina/Lava-jato</option><option>Loja</option><option>Serviços</option></select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
-    <div class="card"><h3>Clientes de uma vez, sem cadastrar um por um</h3><p class="muted">Importe do sistema profissional, do grupo/etiqueta de clientes do Google Contatos/agenda ou cole a lista de clientes. Na prévia você busca, filtra por etiqueta, desmarca contato pessoal e salva só os selecionados.</p></div>
+    <div class="card"><h3>Sem sistema? Cliente se cadastra pelo seu link/QR</h3><p class="muted">Coloque o link na bio, status e balcão. Cliente novo deixa nome, WhatsApp e autorização, e entra direto na sua lista. Quem já é cliente você importa do sistema, do grupo/etiqueta Clientes ou colando a lista.</p></div>
     <div class="card"><h3>Chamada de volta pelo seu WhatsApp</h3><p class="muted">Campanhas geram a fila de envios com mensagem pronta. Você abre a conversa, envia e registra a resposta — QUERO, preço, dúvida, não agora ou SAIR.</p></div>
     <div class="card"><h3>Resultado sem relatório manual</h3><p class="muted">Envios, respostas, agendamentos/pedidos e receita ficam salvos na sua conta. O administrador do Retenly monitora o piloto pelo painel dele, e cada comerciante enxerga apenas os próprios dados.</p></div>
   </div>`;
 }
 async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify('Conta criada. Confirme o e-mail e depois entre.');return;}const {error:rpcError}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(rpcError)notify(rpcError.message);await load();}
+async function signup(e){e.preventDefault();const f=new FormData(e.target);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify('Conta criada. Confirme o e-mail e depois entre.');return;}const {data:merchantId,error:rpcError}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(rpcError)notify(rpcError.message);state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email);notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],tab:'painel',needsPassword:false,pendingAppointment:null};importPreview=null;render();}
+async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required></label><label>Segmento<input name="segment" value="Serviços"></label><label>WhatsApp<input name="whatsapp"></label><button>Criar negócio</button></form>`;
 }
-async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(error)return notify(error.message);await load();}
+async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const {data:merchantId,error}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(error)return notify(error.message);state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify('Negócio criado e aberto no Painel.');}
 function tabs(){
-  const items=[['painel','Painel'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte'],['ajustes','Ajustes']];
+  const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte'],['ajustes','Ajustes']];
   if(state.profile?.role==='admin') items.unshift(['admin','Admin Douglas']);
   return `<nav class="tabs">${items.map(([id,label])=>`<button class="${state.tab===id?'active':''}" onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
 }
-function setTab(tab){state.tab=tab;render();}
+async function setTab(tab){
+  state.tab=tab;
+  // Defesa contra estado antigo/cache: aba de comerciante nunca fica presa sem negócio aberto.
+  if(tab!=='admin' && !state.merchant && state.merchants.length){
+    state.merchant=preferredMerchant();
+    if(state.merchant) await loadMerchantData(state.merchant.id);
+  }
+  render();
+}
 function merchantSwitcher(){
   if(!state.merchants.length) return ''; if(state.merchants.length<2 && state.merchant) return '';
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
 async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);render();}
+function existingMerchantsList(){
+  if(!state.merchants.length) return '<p class="muted">Nenhum negócio cadastrado ainda.</p>';
+  return `<div class="grid">${state.merchants.map(m=>`<div class="card"><h3>${esc(m.business_name)}</h3><p class="muted">${esc(m.segment||'')} ${m.owner_id===state.user?.id?'· seu negócio':''}</p><button onclick="adminOpenMerchant('${m.id}')">Abrir</button></div>`).join('')}</div>`;
+}
+function noMerchantView(){
+  return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. A aba Admin Douglas continua disponível para monitorar todos.</p>
+  <h3>Negócios existentes</h3>${existingMerchantsList()}
+  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<input name="segment" value="Barbearia"></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
+}
 function renderApp(){
+  if(!state.merchant){
+    const adminBody = state.tab==='admin' ? adminView() : noMerchantView();
+    app.innerHTML=`<section class="hero"><h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>${merchantSwitcher()}</section>${tabs()}${adminBody}`;
+    return;
+  }
   const m=metrics();
   let body='';
   if(state.tab==='admin') body=adminView();
+  else if(state.tab==='captar') body=captureView();
   else if(state.tab==='contatos') body=contactsView();
   else if(state.tab==='campanhas') body=campaignsView();
   else if(state.tab==='envios') body=sendsView();
@@ -295,12 +395,11 @@ function renderApp(){
   else if(state.tab==='suporte') body=supportView();
   else if(state.tab==='ajustes') body=settingsView();
   else body=dashboardView(m);
-  if(!state.merchant){
-    const adminBody = state.tab==='admin' ? adminView() : `<div class="card"><h2>Escolha ou crie um negócio para abrir esta aba</h2><p class="muted">As abas Painel, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. No Admin Douglas você monitora todos; para testar como comerciante, crie/abre seu negócio abaixo.</p><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<input name="segment" value="Barbearia"></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
-    app.innerHTML=`<section class="hero"><h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>${merchantSwitcher()}</section>${tabs()}${adminBody}`;
-    return;
-  }
-  app.innerHTML=`<section class="hero"><h1>${esc(state.merchant.business_name)}</h1><p>Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.</p>${merchantSwitcher()}</section>${tabs()}${body}`;
+  const heroTitle = state.tab==='admin' ? 'Admin Douglas' : state.merchant.business_name;
+  const heroText = state.tab==='admin'
+    ? `Monitorando todos os comerciantes. Negócio aberto para as outras abas: ${state.merchant.business_name}.`
+    : 'Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.';
+  app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1><p>${esc(heroText)}</p>${merchantSwitcher()}</section>${tabs()}${body}`;
 }
 function dashboardView(m){
   const hot=state.replies.filter(r=>r.intent==='quer_agendar'&&r.status==='novo');
@@ -756,12 +855,63 @@ async function confirmImport(){
   await loadMerchantData(state.merchant.id); render();
   notify(`${rows.length} cliente(s) importado(s).`);
 }
+function captureView(){
+  const link=captureUrl(state.merchant.id);
+  const qr=`https://api.qrserver.com/v1/create-qr-code/?size=360x360&margin=12&data=${encodeURIComponent(link)}`;
+  const shareText=`Oi! Entra para a lista de clientes de ${state.merchant.business_name} e receba lembretes e novidades no WhatsApp. É só cadastrar seu nome e número aqui: ${link}`;
+  return `<div class="card">
+    <h2>Seu link de cadastro de cliente novo</h2>
+    <p>Sem sistema profissional? Sem problema. Todo cliente novo se cadastra neste link e já entra na sua lista do Retenly como <strong>autorizado</strong>, com etiqueta <span class="badge">novo-cliente</span>. Só você vê esses contatos.</p>
+    <label>Link do seu comércio</label>
+    <div class="capture-link"><input id="captureLink" readonly value="${esc(link)}" onclick="this.select()"><button type="button" onclick="copyText(document.getElementById('captureLink').value)">Copiar link</button></div>
+    <p>
+      <button type="button" onclick="shareCaptureLink()">Enviar/compartilhar</button>
+      <a class="btn secondary" target="_blank" rel="noopener" href="${waLink('',shareText).replace('https://wa.me/?','https://wa.me/?')}">Mandar no WhatsApp</a>
+      <button type="button" class="secondary" onclick="window.print()">Imprimir QR para o balcão</button>
+    </p>
+    <p class="muted">Coloque na bio do Instagram, no status/catálogo do WhatsApp, na nota/recibo e no balcão. No atendimento, diga: “Quer receber lembrete e novidade? Aponta a câmera aqui e cadastra seu WhatsApp.”</p>
+  </div>
+  <div class="split">
+    <div class="card capture-qr">
+      <h2>QR Code do balcão</h2>
+      <img src="${qr}" alt="QR Code de cadastro de clientes de ${esc(state.merchant.business_name)}" loading="lazy" onerror="this.outerHTML='<p class=&quot;muted&quot;>Não consegui carregar o QR agora. Use o link acima ou tente de novo com internet.</p>'">
+      <strong>${esc(state.merchant.business_name)}</strong>
+      <span class="muted">Aponte a câmera e cadastre seu WhatsApp</span>
+      <p class="no-print"><button type="button" onclick="downloadCaptureQr('${qr}')">Baixar QR</button></p>
+    </div>
+    <div class="card">
+      <h2>Como montar sua lista sem sistema</h2>
+      <ol>
+        <li><strong>Cliente novo:</strong> link/QR acima. Ele mesmo digita nome, WhatsApp e autoriza.</li>
+        <li><strong>Cliente que já atende:</strong> salve na agenda do celular com etiqueta/grupo <strong>Clientes</strong>. Depois importe só esse grupo/etiqueta na aba Clientes.</li>
+        <li><strong>Lista antiga:</strong> cole nomes e telefones só de clientes na aba Clientes e confira a prévia.</li>
+        <li><strong>Não misture:</strong> agenda inteira traz família/amigo/fornecedor. Na prévia, desmarque contato pessoal e salve só selecionados.</li>
+      </ol>
+      <button type="button" onclick="setTab('contatos')">Importar grupo/etiqueta ou colar lista</button>
+    </div>
+  </div>`;
+}
+async function shareCaptureLink(){
+  const link=captureUrl(state.merchant.id);
+  const text=`Entra para a lista de clientes de ${state.merchant.business_name}: ${link}`;
+  if(navigator.share){ try{ await navigator.share({title:'Cadastro de cliente',text,url:link}); return; }catch(e){ if(e?.name==='AbortError') return; } }
+  copyText(text);
+}
+async function downloadCaptureQr(url){
+  try{
+    const res=await fetch(url); if(!res.ok) throw new Error('download');
+    const blob=await res.blob(); const a=document.createElement('a');
+    a.href=URL.createObjectURL(blob); a.download='retenly-qr-cadastro-clientes.png'; a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  }catch(e){ window.open(url,'_blank'); }
+}
 function contactsView(){
   const pickerSupported = 'contacts' in navigator && 'ContactsManager' in window;
   return `<div class="card import-card">
     <h2>Trazer seus clientes de uma vez</h2>
     <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
     <div class="import-methods">
+      <div><strong>Sem sistema? Link/QR de cadastro</strong><p class="muted">Cliente novo entra sozinho pelo seu link/QR, já autorizado. <button type="button" class="secondary" onclick="setTab('captar')">Pegar meu link/QR</button></p></div>
       <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em Excel (.xlsx/.xls) ou CSV. Não precisa converter. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
       <div><strong>2. Google Contatos/agenda só de clientes</strong><p class="muted">Se seus clientes estão num grupo/etiqueta tipo “Clientes”, exporte só esse grupo/etiqueta em CSV ou .vcf. Evite exportar a agenda inteira, porque mistura família, amigos e fornecedores.</p></div>
       <div><strong>3. Colar lista de clientes</strong><p class="muted">Cole nomes e telefones só de clientes. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
@@ -802,7 +952,7 @@ function contactsView(){
   <div class="card"><h2>Como exportar rápido</h2>
     <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar Excel ou CSV e enviar direto aqui, sem converter. É a fonte mais limpa.</p>
     <p><strong>Google Contatos:</strong> abra a etiqueta/grupo de clientes → exportar só ela em Google CSV ou vCard. Não exporte “todos” se tiver contato pessoal misturado.</p>
-    <p><strong>Celular Android:</strong> Contatos → grupo/etiqueta de clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
+    <p><strong>Celular Android:</strong> salve cliente novo já com etiqueta/grupo <strong>Clientes</strong>; depois Contatos → grupo/etiqueta Clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
   </div></div>
   <div class="card" style="margin-top:16px"><h2>Clientes (${state.contacts.length})</h2><div class="table"><table><tr><th>Nome</th><th>Telefone</th><th>Última visita</th><th>Consentimento</th><th>Ações</th></tr>
@@ -894,7 +1044,7 @@ async function requestReview(id){
 function supportView(){
   const support=cfg.supportWhatsApp||'5581996971788';
   return `<div class="grid">
-  <div class="card"><h2>Começar em 5 passos</h2><ol><li>Cadastre/importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol><a class="btn" target="_blank" rel="noopener" href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
+  <div class="card"><h2>Começar em 5 passos</h2><ol><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol><a class="btn" target="_blank" rel="noopener" href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
   <div class="card"><h2>Não virar spam</h2><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div>
   <div class="card"><h2>Limite atual</h2><p>O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></div>
   <form class="card" onsubmit="supportTicket(event)"><h2>Abrir chamado</h2><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form>
@@ -916,15 +1066,20 @@ async function saveSettings(e){e.preventDefault();const f=new FormData(e.target)
   Object.assign(state.merchant,row);
   const {error}=await sb.from('merchants').update(row).eq('id',state.merchant.id);if(error)return notify(error.message);await load();}
 function adminView(){
-  return `<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco.</p>
-  <div class="table"><table><tr><th>Negócio</th><th>Dono</th><th>Status</th><th>Clientes</th><th>Autorizados</th><th>Enviados</th><th>Respostas</th><th>QUERO</th><th>Agend./pedidos</th><th>Atendidos</th><th>Receita</th><th>SAIR</th><th>Última atividade</th></tr>
-  ${state.adminMetrics.map(r=>`<tr><td><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">${esc(r.business_name)}</button><br><span class="muted">${esc(r.segment)}</span></td><td>${esc(r.owner_email||'')}</td><td>${esc(r.status)}</td><td>${r.contacts_count}</td><td>${r.authorized_contacts}</td><td>${r.sent_count}</td><td>${r.replies_count}</td><td>${r.quero_count}</td><td>${r.appointments_count}</td><td>${r.attended_count}</td><td>${money(r.revenue_cents)}</td><td>${r.optout_count}</td><td>${r.last_activity_at?new Date(r.last_activity_at).toLocaleString('pt-BR'):'-'}</td></tr>`).join('')}</table></div></div>`;
+  const warning = state.adminMetricsError
+    ? `<div class="notice" style="margin-bottom:16px"><strong>Métricas temporariamente indisponíveis.</strong> Isso não trava o app: abra um negócio abaixo ou use as outras abas normalmente. <span class="muted">Detalhe: ${esc(state.adminMetricsError)}</span></div>`
+    : '';
+  const metricsTable = state.adminMetrics.length
+    ? `<div class="table"><table><tr><th>Negócio</th><th>Dono</th><th>Status</th><th>Clientes</th><th>Autorizados</th><th>Enviados</th><th>Respostas</th><th>QUERO</th><th>Agend./pedidos</th><th>Atendidos</th><th>Receita</th><th>SAIR</th><th>Última atividade</th></tr>
+  ${state.adminMetrics.map(r=>`<tr><td><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">${esc(r.business_name)}</button><br><span class="muted">${esc(r.segment)}</span></td><td>${esc(r.owner_email||'')}</td><td>${esc(r.status)}</td><td>${r.contacts_count}</td><td>${r.authorized_contacts}</td><td>${r.sent_count}</td><td>${r.replies_count}</td><td>${r.quero_count}</td><td>${r.appointments_count}</td><td>${r.attended_count}</td><td>${money(r.revenue_cents)}</td><td>${r.optout_count}</td><td>${r.last_activity_at?new Date(r.last_activity_at).toLocaleString('pt-BR'):'-'}</td></tr>`).join('')}</table></div>`
+    : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
+  return `<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco.</p>${warning}${metricsTable}</div>`;
 }
-async function adminOpenMerchant(id){state.merchant=state.merchants.find(m=>m.id===id);await loadMerchantData(id);state.tab='painel';render();}
+async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);state.tab='painel';render();}
 function renderTerms(){
   app.innerHTML=`<section class="hero"><h1>Termos e privacidade básicos</h1><p>Texto inicial para piloto. Antes de vender em escala, revise com advogado/contador.</p></section>
   <div class="card"><h2>Uso do Retenly</h2><p>O Retenly ajuda o comerciante a chamar clientes existentes/autorizados pelo WhatsApp, registrar respostas e medir retorno/receita. O envio nesta fase é assistido pelo próprio comerciante.</p>
-  <h2>Dados e LGPD</h2><p>O comerciante é responsável por ter base legal/consentimento para contatar seus clientes, respeitar SAIR/opt-out e não enviar spam. O Retenly armazena dados necessários à operação: conta, negócio, clientes cadastrados pelo comerciante, campanhas, envios, respostas, agendamentos/pedidos e receita registrada.</p>
+  <h2>Dados e LGPD</h2><p>No link/QR de cadastro, o cliente informa nome e WhatsApp e marca autorização expressa para aquele comércio. O comerciante continua responsável por ter base legal/consentimento para contatar seus clientes, respeitar SAIR/opt-out e não enviar spam. O Retenly armazena dados necessários à operação: conta, negócio, clientes cadastrados pelo comerciante, campanhas, envios, respostas, agendamentos/pedidos e receita registrada.</p>
   <h2>Admin</h2><p>Para operar, suportar e medir o piloto, o administrador do Retenly pode acessar métricas e registros dos comerciantes cadastrados. Não venda nem compartilhe dados de clientes finais fora da operação sem base legal.</p>
   <h2>Limites</h2><p>Não há garantia de retorno ou receita. Automação oficial do WhatsApp, cobrança e integrações podem ter custos e regras próprias da Meta/provedores.</p>
   <button onclick="location.hash='';render()">Voltar</button></div>`;

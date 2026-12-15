@@ -117,6 +117,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .toast-close{position:absolute;top:6px;right:6px;width:36px;height:36px;min-height:36px;margin:0;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;font-size:1.35rem;line-height:1;pointer-events:auto}
 .loading{color:var(--muted);padding:44px 0;text-align:center;font-weight:600}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
+.checklist{display:grid;gap:8px;margin-top:12px}.check-step{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.check-step.done{opacity:.78}.check-mark{width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);font-weight:900}.check-step.done .check-mark{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.check-step strong{display:block;line-height:1.25}.check-step small{color:var(--muted)}.check-step button{margin:0;min-height:38px;padding:7px 11px}.funnel{display:grid;gap:8px;margin-top:12px}.funnel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.funnel-row strong{display:block}.funnel-row small{color:var(--muted)}.funnel-value{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}.funnel-rate{display:block;font-size:.78rem;color:var(--muted);font-weight:700}@media(max-width:760px){.check-step{grid-template-columns:34px minmax(0,1fr)}.check-step button{grid-column:2;width:100%}}
 </style>
 <script src="assets/supabase.js"></script>
 <script>
@@ -146,30 +147,50 @@ const app = document.getElementById('app');
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
 const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'' };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const digits = s => String(s||'').replace(/\D/g,'');
 const normWhats = s => { const d=digits(s); return (d.length===10||d.length===11) ? '55'+d : d; };
 const waFallback = (phone,text) => `https://wa.me/${digits(phone)}?text=${encodeURIComponent(text||'')}`;
-const waLink = (phone,text) => {
+function normalizeWhatsAppApp(value){return String(value||'').toLowerCase()==='personal'?'personal':'business';}
+function whatsAppAppPreference(){
+  const merchant=state?.merchant||null;
+  if(merchant&&['business','personal'].includes(String(merchant.whatsapp_app||'').toLowerCase()))return normalizeWhatsAppApp(merchant.whatsapp_app);
+  try{
+    const key=merchant?.id?'retenlyWhatsAppApp:'+merchant.id:'retenlyWhatsAppApp';
+    return normalizeWhatsAppApp(localStorage.getItem(key)||'business');
+  }catch(e){return 'business';}
+}
+function saveWhatsAppAppPreference(value){
+  const clean=normalizeWhatsAppApp(value);
+  try{
+    const key=state?.merchant?.id?'retenlyWhatsAppApp:'+state.merchant.id:'retenlyWhatsAppApp';
+    localStorage.setItem(key,clean);
+  }catch(e){}
+  return clean;
+}
+const waLink = (phone,text,appPreference) => {
   const number = digits(phone);
   const encodedText = encodeURIComponent(text||'');
   const fallback = waFallback(phone,text);
   const ua = navigator.userAgent || '';
+  const app=normalizeWhatsAppApp(appPreference||whatsAppAppPreference());
   if(/Android/i.test(ua)){
     const query = number ? `send?phone=${number}&text=${encodedText}` : `send?text=${encodedText}`;
-    return `intent://${query}#Intent;scheme=whatsapp;package=com.whatsapp;S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
+    const pkg=app==='business'?'com.whatsapp.w4b':'com.whatsapp';
+    return `intent://${query}#Intent;scheme=whatsapp;package=${pkg};S.browser_fallback_url=${encodeURIComponent(fallback)};end`;
   }
   if(/iPhone|iPad|iPod/i.test(ua)){
-    return number ? `whatsapp://send?phone=${number}&text=${encodedText}` : `whatsapp://send?text=${encodedText}`;
+    const scheme=app==='business'?'whatsapp-business':'whatsapp';
+    return number ? `${scheme}://send?phone=${number}&text=${encodedText}` : `${scheme}://send?text=${encodedText}`;
   }
   return fallback;
 };
 const waAttrs = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'') ? '' : 'target="_blank" rel="noopener"';
 document.addEventListener('click', event => {
-  const link = event.target.closest?.('a[href^="whatsapp://"]');
+  const link = event.target.closest?.('a[href^="whatsapp://"],a[href^="whatsapp-business://"]');
   if(!link) return;
   const direct = link.getAttribute('href') || '';
   const params = new URLSearchParams(direct.split('?')[1] || '');
@@ -407,24 +428,58 @@ async function loadMerchantData(mid){
   const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
     sb.from('contacts').select('*').eq('merchant_id',mid).order('last_visit_date',{ascending:true}),
     sb.from('campaigns').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}),
-    sb.from('sends').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500),
+    sb.from('sends').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(5000),
     sb.from('replies').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500),
     sb.from('appointments').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500)
   ]);
   state.contacts=contacts.data||[]; state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
 }
 function metrics(){
-  const revenue = state.appointments.reduce((a,x)=>a+Number(x.revenue_cents||0),0) + state.sends.reduce((a,x)=>a+Number(x.revenue_cents||0),0);
+  const funnel=funnelMetrics();
   return {
     contacts:state.contacts.length,
     authorized:state.contacts.filter(c=>c.consent_status==='autorizado').length,
-    sent:state.sends.filter(s=>['enviado','respondido'].includes(s.status)).length,
+    sent:funnel.sent,
     replies:state.replies.length,
-    quero:state.replies.filter(r=>r.intent==='quer_agendar').length,
-    appointments:state.appointments.length,
+    quero:state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').length,
+    appointments:state.appointments.filter(a=>!['cancelado'].includes(String(a.status||'').toLowerCase())).length,
     attended:state.appointments.filter(a=>a.status==='atendido').length,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
-    revenue
+    revenue:funnel.revenue,
+    funnel
+  };
+}
+function confirmedSales(){
+  const attended=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&Number(a.revenue_cents||0)>0);
+  const attendedContacts=new Set(attended.map(a=>a.contact_id));
+  // Legado: envio com returned_at + valor é venda confirmada; não soma se já há atendimento do mesmo cliente.
+  const returned=state.sends.filter(x=>x.returned_at&&Number(x.revenue_cents||0)>0&&!attendedContacts.has(x.contact_id));
+  return [...attended,...returned];
+}
+function funnelMetrics(){
+  const uniq=(rows,key='contact_id')=>new Set(rows.map(x=>x[key]).filter(Boolean)).size;
+  const selected=uniq(state.sends);
+  const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
+  const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
+  const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
+  const appointmentRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado');
+  const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido');
+  const sales=confirmedSales();
+  return {
+    selected,
+    sent:uniq(sentRows),
+    replies:uniq(state.replies),
+    repliesTotal:state.replies.length,
+    interested:uniq(interestedRows),
+    objections:uniq(objectionRows),
+    appointments:uniq(appointmentRows),
+    appointmentsTotal:appointmentRows.length,
+    attended:uniq(attendedRows),
+    attendedTotal:attendedRows.length,
+    sales:sales.length,
+    revenue:sales.reduce((a,x)=>a+Number(x.revenue_cents||0),0),
+    optout:uniq(state.replies.filter(r=>effectiveReplyIntent(r)==='sair')),
+    optoutTotal:state.contacts.filter(c=>c.consent_status==='optout').length
   };
 }
 function renderConnectionError(){
@@ -516,8 +571,9 @@ function renderAuth(){
   </div>`;
 }
 async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
-async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email);notify(error?error.message:'Link enviado para seu e-mail.');}
+function authRedirectUrl(){return `${location.origin}${location.pathname}${inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:''}`;}
+async function signup(e){e.preventDefault();const f=new FormData(e.target);const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
 async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
@@ -580,8 +636,61 @@ function renderApp(){
 }
 
 // ---------- Lista priorizada de sem retorno (20 por vez) ----------
-let returnListState = {query:'', minDays:0, limit:20};
+let returnListState = {query:'', minDays:0, limit:20, classification:'todas'};
+const LAST_VISIT_QUALITY={confirmada:'Data confirmada',estimada:'Data estimada',desconhecida:'Data desconhecida'};
+const REGISTRATION_SOURCE={manual:'Cadastro manual',importacao:'Importação',link:'Link/QR',outro:'Outra origem'};
+const RECOVERY_CLASS={inatividade_confirmada:'Inatividade confirmada',historico_desconhecido:'Histórico desconhecido',em_acompanhamento:'Em acompanhamento',recuperado:'Recuperado'};
+function lastVisitQuality(c){
+  const explicit=String(c?.last_visit_quality||'').toLowerCase();
+  if(LAST_VISIT_QUALITY[explicit])return explicit;
+  const tags=typeof contactTags==='function'?contactTags(c||{}):[];
+  if(tags.some(t=>/^sem-retorno-\d+$/i.test(t)))return 'estimada';
+  return c?.last_visit_date?'confirmada':'desconhecida';
+}
+function registrationSource(c){
+  const explicit=String(c?.registration_source||'').toLowerCase();
+  if(REGISTRATION_SOURCE[explicit])return explicit;
+  const text=[c?.consent_source,c?.tags,c?.notes].join(' ').toLowerCase();
+  if(/captacao-link|link\/qr|link de cadastro|novo-cliente/.test(text))return 'link';
+  if(/import|appbarber|trinks|excel|csv|planilha|agenda|google contatos|celular/.test(text))return 'importacao';
+  return 'manual';
+}
+function contactRecoveryClass(c){
+  const explicit=String(c?.recovery_status||'').toLowerCase();
+  const attended=state.appointments.some(a=>a.contact_id===c.id&&String(a.status||'').toLowerCase()==='atendido');
+  const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
+  const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
+  if(attended||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
+  const cutoff=Date.now()-30*86400000;
+  const activeSend=state.sends.some(x=>x.contact_id===c.id&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
+  const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase()));
+  const days=daysWithoutReturn(c);
+  if(activeSend||activeAppointment||(days!==null&&days<30))return 'em_acompanhamento';
+  if(days!==null&&days>=30)return 'inatividade_confirmada';
+  return 'historico_desconhecido';
+}
+function recoveryClassLabel(c){
+  const cls=contactRecoveryClass(c);
+  if(cls==='inatividade_confirmada'&&lastVisitQuality(c)==='estimada')return 'Inativo (data estimada)';
+  return RECOVERY_CLASS[cls];
+}
+function contactQualityMeta(c){
+  const q=lastVisitQuality(c), source=registrationSource(c);
+  const consentDate=c.consent_at?new Date(c.consent_at).toLocaleDateString('pt-BR'):'';
+  return `<span class="badge">${esc(recoveryClassLabel(c))}</span><span>${esc(LAST_VISIT_QUALITY[q])}</span><span>origem: ${esc(REGISTRATION_SOURCE[source])}</span>${c.consent_source?`<span>autorização: ${esc(c.consent_source)}${consentDate?' · '+consentDate:''}</span>`:''}`;
+}
+function hasContactColumn(name){return state.contacts.some(c=>Object.prototype.hasOwnProperty.call(c,name));}
+function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|schema cache|column/i.test(String(error?.message||''));}
+async function upsertContactsWithFallback(rows){
+  let result=await sb.from('contacts').upsert(rows,{onConflict:'merchant_id,phone'});
+  if(result.error&&isMissingColumnError(result.error)){
+    const clean=rows.map(r=>{const x={...r};delete x.last_visit_quality;delete x.registration_source;delete x.recovery_status;delete x.recovered_at;return x;});
+    result=await sb.from('contacts').upsert(clean,{onConflict:'merchant_id,phone'});
+  }
+  return result;
+}
 function daysWithoutReturn(c){
+  if(lastVisitQuality(c)==='desconhecida')return null;
   if(c.last_visit_date){
     const visit=new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00');
     if(!isNaN(visit)){
@@ -599,9 +708,10 @@ function prioritizedReturnContacts(){
     .filter(c=>c.consent_status!=='optout')
     .map(c=>({...c,_days:daysWithoutReturn(c)}))
     .filter(c=>!returnListState.minDays || (c._days!==null && c._days>=returnListState.minDays))
+    .filter(c=>returnListState.classification==='todas'||contactRecoveryClass(c)===returnListState.classification)
     .filter(c=>{
       if(!q && !qDigits) return true;
-      const haystack=normKey([c.name,c.last_service,c.tags,c.consent_status].join(' '));
+      const haystack=normKey([c.name,c.last_service,c.tags,c.consent_status,recoveryClassLabel(c),LAST_VISIT_QUALITY[lastVisitQuality(c)],REGISTRATION_SOURCE[registrationSource(c)],c.consent_source].join(' '));
       return (!!q && haystack.includes(q)) || (!!qDigits && digits(c.phone).includes(qDigits));
     })
     .sort((a,b)=>{
@@ -626,25 +736,32 @@ function returnListResultsHtml(){
         ${c.last_service?`<span>${esc(c.last_service)}</span>`:''}
         ${Number(c.expected_value_cents||0)?`<span>${money(c.expected_value_cents)}</span>`:''}
         <span class="badge ${c.consent_status==='autorizado'?'ok':''}">${esc(c.consent_status)}</span>
+        ${contactQualityMeta(c)}
       </div>
     </div>
     <div class="return-actions">
       <a class="btn" ${waAttrs()} href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a>
+      <button type="button" class="secondary" onclick="editContact('${c.id}')">Editar</button>
       <button type="button" class="secondary" onclick="setConsent('${c.id}','optout')">SAIR</button>
     </div>
   </div>`).join('');
-  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} cliente(s) no filtro · ${total} no total sem retorno</p>
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} cliente(s) no filtro · ${total} cliente(s) fora do SAIR</p>
   <div class="return-list">${rows||'<div class="return-empty">Nenhum cliente bate com essa busca/faixa. Limpe a busca ou escolha outra faixa de dias.</div>'}</div>
   ${visible.length<filtered.length?`<button type="button" class="secondary return-more" onclick="showMoreReturnContacts()">Mostrar mais 20 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function returnListHtml(){
   const filters=[[0,'Todos'],[30,'30+ dias'],[45,'45+ dias'],[60,'60+ dias'],[90,'90+ dias']];
+  const classes=[['todas','Todas as situações'],...Object.entries(RECOVERY_CLASS)];
+  const classCount=cls=>state.contacts.filter(c=>c.consent_status!=='optout'&&(cls==='todas'||contactRecoveryClass(c)===cls)).length;
   return `<div class="return-tools">
-    <label>Buscar cliente<input id="returnSearch" value="${esc(returnListState.query)}" placeholder="Nome, telefone ou serviço" oninput="setReturnQuery(this.value)"></label>
+    <label>Buscar cliente<input id="returnSearch" value="${esc(returnListState.query)}" placeholder="Nome, telefone, serviço, origem ou situação" oninput="setReturnQuery(this.value)"></label>
+    <div class="return-filters" aria-label="Filtrar por situação">${classes.map(([cls,label])=>`<button type="button" class="${returnListState.classification===cls?'active':''}" onclick="setReturnClassification('${cls}')">${label} (${classCount(cls)})</button>`).join('')}</div>
     <div class="return-filters" aria-label="Filtrar por dias sem retorno">${filters.map(([days,label])=>`<button type="button" class="${returnListState.minDays===days?'active':''}" onclick="setReturnMinDays(${days})">${label}</button>`).join('')}</div>
+    <p class="muted" style="margin:0">Sem data ou com data desconhecida fica em <strong>Histórico desconhecido</strong> e não entra nas faixas de inatividade.</p>
   </div>
   <div id="returnListResults">${returnListResultsHtml()}</div>`;
 }
+function setReturnClassification(cls){returnListState.classification=cls;returnListState.limit=20;render();}
 function refreshReturnResults(){
   const el=document.getElementById('returnListResults');
   if(el) el.innerHTML=returnListResultsHtml(); else render();
@@ -652,14 +769,26 @@ function refreshReturnResults(){
 function setReturnQuery(value){ returnListState.query=value; returnListState.limit=20; refreshReturnResults(); }
 function setReturnMinDays(days){ returnListState.minDays=Number(days)||0; returnListState.limit=20; render(); }
 function showMoreReturnContacts(){ returnListState.limit+=20; refreshReturnResults(); }
+function activationChecklistHtml(){
+  const inactive=state.contacts.filter(c=>c.consent_status!=='optout'&&contactRecoveryClass(c)==='inatividade_confirmada').length;
+  const steps=[
+    {done:state.contacts.length>0,title:'Trazer clientes',text:state.contacts.length?state.contacts.length+' cliente(s) na base.':'Importe, cadastre manualmente ou compartilhe seu link/QR.',tab:'contatos',label:state.contacts.length?'Ver clientes':'Importar/cadastrar'},
+    {done:inactive>0,title:'Identificar quem está inativo',text:inactive?inactive+' cliente(s) com inatividade identificada.':'Sem data confiável, o cliente fica como histórico desconhecido — não vira inativo no chute.',tab:'contatos',label:'Ver situações'},
+    {done:state.campaigns.length>0,title:'Criar campanha de retorno',text:state.campaigns.length?state.campaigns.length+' campanha(s) criada(s).':'Escolha faixa/etiqueta e limite do lote.',tab:'campanhas',label:'Criar campanha'},
+    {done:state.sends.some(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase())),title:'Enviar o primeiro lote',text:state.sends.some(x=>x.status==='pendente')?'Há cliente esperando na fila de envios.':'Gere a fila e envie pelo seu WhatsApp, em lote pequeno.',tab:state.sends.some(x=>x.status==='pendente')?'envios':'campanhas',label:state.sends.some(x=>x.status==='pendente')?'Abrir fila':'Gerar fila'},
+    {done:state.replies.length>0||state.appointments.length>0,title:'Registrar o resultado',text:(state.replies.length||state.appointments.length)?state.replies.length+' resposta(s) e '+state.appointments.length+' agendamento(s)/pedido(s) registrados.':'Registre resposta, objeção, agendamento e só confirme receita após atendimento/venda.',tab:'respostas',label:'Registrar resposta'}
+  ];
+  const done=steps.filter(x=>x.done).length;
+  return `<div class="card" style="margin-top:16px"><h2>Ativação do Retenly — ${done} de ${steps.length}</h2><p class="muted">Fluxo simples, sem virar CRM: trazer cliente, identificar inativo, chamar no WhatsApp e provar resultado.</p><div class="checklist">${steps.map((x,i)=>`<div class="check-step ${x.done?'done':''}"><span class="check-mark">${x.done?'✓':i+1}</span><div><strong>${esc(x.title)}</strong><small>${esc(x.text)}</small></div><button type="button" class="${x.done?'secondary':''}" onclick="setTab('${x.tab}')">${esc(x.label)}</button></div>`).join('')}</div></div>`;
+}
 function dashboardView(m){
-  const hot=state.replies.filter(r=>r.intent==='quer_agendar'&&r.status==='novo');
-
+  const hot=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&r.status==='novo');
   return `<div class="grid">
-    ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita registrada',money(m.revenue))}
+    ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita confirmada',money(m.revenue))}
   </div>
   ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
-  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Use busca/faixa de dias ou mostre mais 20.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
+  ${activationChecklistHtml()}
+  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
@@ -798,9 +927,10 @@ function rowsFromTable(table){
       const name=String(get('name') || [get('firstName'),get('lastName')].filter(Boolean).join(' ')).trim();
       const valueRaw=String(get('value')||'').replace(/[^\d,.-]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
       const daysRaw=parseInt(String(get('daysWithoutVisit')||'').replace(/[^\d-]/g,''),10);
-      const lastVisit=parseDateBR(get('lastVisit')) || (Number.isFinite(daysRaw)&&daysRaw>=0 ? new Date(Date.now()-daysRaw*86400000).toISOString().slice(0,10) : null);
+      const actualLastVisit=parseDateBR(get('lastVisit'));
+      const lastVisit=actualLastVisit || (Number.isFinite(daysRaw)&&daysRaw>=0 ? new Date(Date.now()-daysRaw*86400000).toISOString().slice(0,10) : null);
       const dayTag=Number.isFinite(daysRaw)&&daysRaw>=0 ? `sem-retorno-${daysRaw}` : '';
-      out.push({name, phoneRaw:String(phoneRaw||''), last_visit_date:lastVisit, last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
+      out.push({name, phoneRaw:String(phoneRaw||''), last_visit_date:lastVisit, last_visit_quality:actualLastVisit?'confirmada':(lastVisit?'estimada':'desconhecida'), last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
     } else {
       // Sem cabeçalho: acha a célula que é telefone; o nome é o texto mais longo restante.
       let phoneRaw='', phoneIdx=-1;
@@ -812,7 +942,7 @@ function rowsFromTable(table){
       const rest=cells.filter((c,idx)=>idx!==phoneIdx);
       const dateCell=rest.find(c=>parseDateBR(c));
       const name=rest.filter(c=>c!==dateCell).sort((a,b)=>b.length-a.length)[0]||'';
-      out.push({name:cleanImportedName(name,phoneRaw), phoneRaw, last_visit_date:parseDateBR(dateCell), last_service:'', tags:'', expected_value_cents:0});
+      out.push({name:cleanImportedName(name,phoneRaw), phoneRaw, last_visit_date:parseDateBR(dateCell), last_visit_quality:parseDateBR(dateCell)?'confirmada':'desconhecida', last_service:'', tags:'', expected_value_cents:0});
     }
   }
   return out;
@@ -828,8 +958,8 @@ function rowsFromPastedList(text){
   }
   return lines.map(line=>{
     const found=extractPhoneFromText(line);
-    if(!found) return {name:cleanImportedName(line,''), phoneRaw:'', last_visit_date:null, last_service:'', tags:'', expected_value_cents:0};
-    return {name:cleanImportedName(line,found.raw), phoneRaw:found.raw, last_visit_date:null, last_service:'', tags:'', expected_value_cents:0};
+    if(!found) return {name:cleanImportedName(line,''), phoneRaw:'', last_visit_date:null, last_visit_quality:'desconhecida', last_service:'', tags:'', expected_value_cents:0};
+    return {name:cleanImportedName(line,found.raw), phoneRaw:found.raw, last_visit_date:null, last_visit_quality:'desconhecida', last_service:'', tags:'', expected_value_cents:0};
   });
 }
 function decodeVCardValue(value){
@@ -939,7 +1069,7 @@ function importPreviewHtml(){
       <input class="import-check" type="checkbox" ${r.selected?'checked':''} ${r.blocked?'disabled':''} onchange="toggleImportRow(${i},this.checked)" aria-label="Importar ${esc(r.name)}">
       <div class="import-main">
         <div class="import-name" title="${esc(r.name)}">${esc(r.name)}</div>
-        <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag.replace(/^sem-retorno-/i,''))} dia(s) sem retorno</span>`:''}${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
+        <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag.replace(/^sem-retorno-/i,''))} dia(s) sem retorno</span>`:''}<span class="badge">${esc(LAST_VISIT_QUALITY[r.last_visit_quality||(r.last_visit_date?'confirmada':'desconhecida')])}</span>${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
       </div>
       <button type="button" class="import-remove" onclick="removeImportRow(${i})" aria-label="Remover ${esc(r.name)} da prévia" title="Remover da prévia">×</button>
     </div>`;
@@ -989,7 +1119,7 @@ function removeImportRow(i){ if(importPreview){importPreview.rows.splice(i,1); r
 function cancelImportPreview(){ importPreview=null; render(); }
 function editImportRow(i,field,value){
   if(!importPreview) return;
-  const raw=importPreview.rows.map(r=>({name:r.name,phoneRaw:r.valid?r.phone:r.phoneRaw,last_visit_date:r.last_visit_date,last_service:r.last_service,tags:r.tags,expected_value_cents:r.expected_value_cents}));
+  const raw=importPreview.rows.map(r=>({name:r.name,phoneRaw:r.valid?r.phone:r.phoneRaw,last_visit_date:r.last_visit_date,last_visit_quality:r.last_visit_quality,last_service:r.last_service,tags:r.tags,expected_value_cents:r.expected_value_cents}));
   raw[i][field]=value;
   const selectedBefore=importPreview.rows.map(r=>r.selected);
   const filterBefore={...importPreviewFilter};
@@ -1065,7 +1195,7 @@ async function pickPhoneContacts(){
     picked.forEach(c=>{
       const name=Array.isArray(c.name)?c.name[0]:c.name;
       const tels=Array.isArray(c.tel)?c.tel:[c.tel];
-      tels.filter(Boolean).forEach(t=>rows.push({name:name||'',phoneRaw:t,last_visit_date:null,last_service:'',tags:'',expected_value_cents:0}));
+      tels.filter(Boolean).forEach(t=>rows.push({name:name||'',phoneRaw:t,last_visit_date:null,last_visit_quality:'desconhecida',last_service:'',tags:'',expected_value_cents:0}));
     });
     buildImportPreview(rows,'contatos escolhidos do celular — confira se são só clientes');
   }catch(e){
@@ -1096,11 +1226,14 @@ async function confirmImport(){
       consent_status:consentStatus,
       consent_source:existing?.consent_source||source,
       consent_at:consentStatus==='autorizado'?(existing?.consent_at||new Date().toISOString()):(existing?.consent_at||null),
-      expected_value_cents:r.expected_value_cents||existing?.expected_value_cents||0
+      expected_value_cents:r.expected_value_cents||existing?.expected_value_cents||0,
+      last_visit_quality:r.last_visit_quality||(r.last_visit_date?'confirmada':(existing?lastVisitQuality(existing):'desconhecida')),
+      registration_source:existing?registrationSource(existing):'importacao',
+      recovery_status:existing?contactRecoveryClass(existing):(!r.last_visit_date?'historico_desconhecido':(new Date(r.last_visit_date).getTime()<=Date.now()-30*86400000?'inatividade_confirmada':'em_acompanhamento'))
     };
   });
   for(let i=0;i<rows.length;i+=200){
-    const {error}=await sb.from('contacts').upsert(rows.slice(i,i+200),{onConflict:'merchant_id,phone'});
+    const {error}=await upsertContactsWithFallback(rows.slice(i,i+200));
     if(error) return notify(`Erro ao importar: ${error.message}`);
   }
   importPreview=null;
@@ -1228,7 +1361,7 @@ function contactsView(){
   ${importPreviewHtml()}
   <details class="fold"><summary>Adicionar um cliente manualmente</summary><form style="margin-top:10px" onsubmit="addContact(event)">
   <label>Nome<input name="name" required></label><label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
-  <label>Última visita<input name="last_visit_date" type="date"></label><label>Último serviço<input name="last_service"></label>
+  <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><p class="muted">Sem data confiável, o cliente fica como histórico desconhecido e não entra como inativo nas faixas.</p><label>Último serviço/produto<input name="last_service"></label>
   <label>Etiquetas<input name="tags" placeholder="clientes, vip"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
@@ -1238,14 +1371,119 @@ function contactsView(){
     <p><strong>Celular Android:</strong> salve cliente novo já com etiqueta/grupo <strong>Clientes</strong>; depois Contatos → grupo/etiqueta Clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
     <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
   </div></details>
-  <div class="card" style="margin-top:16px"><h2>Clientes sem retorno (${state.contacts.length})</h2><p class="muted">Lista priorizada, 20 por vez, para não virar uma página infinita no celular. Quem pediu SAIR fica fora desta lista.</p>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
+  ${editContactHtml()}
+  <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">Lista priorizada, 20 por vez. Quem pediu SAIR fica fora da lista de retorno, mas continua na exportação para conferência.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
 }
-async function addContact(e){e.preventDefault();const f=new FormData(e.target);const n=normalizePhoneBR(f.get('phone'));if(!n.valid)return notify('Telefone inválido. Use DDD + número, ex.: (81) 99999-9999.');const row={merchant_id:state.merchant.id,name:f.get('name'),phone:n.phone,last_visit_date:f.get('last_visit_date')||null,last_service:f.get('last_service'),tags:f.get('tags'),consent_status:f.get('consent_status'),consent_source:f.get('consent_source'),consent_at:f.get('consent_status')==='autorizado'?new Date().toISOString():null,expected_value_cents:Math.round(Number(f.get('expected_value')||0)*100)};
-  const {error}=await sb.from('contacts').upsert(row,{onConflict:'merchant_id,phone'});if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();}
-
+function contactRowFromForm(f,existing){
+  const n=normalizePhoneBR(f.get('phone'));
+  if(!n.valid)return {error:'Telefone inválido. Use DDD + número, ex.: (81) 99999-9999.'};
+  const lastVisit=f.get('last_visit_date')||null;
+  let quality=String(f.get('last_visit_quality')||'desconhecida').toLowerCase();
+  if(!lastVisit)quality='desconhecida';
+  if(lastVisit&&quality==='desconhecida')quality='estimada';
+  const consentStatus=existing?.consent_status==='optout'?'optout':String(f.get('consent_status')||'pendente');
+  const row={
+    merchant_id:state.merchant.id,
+    name:String(f.get('name')||'').trim(),
+    phone:n.phone,
+    last_visit_date:lastVisit,
+    last_service:String(f.get('last_service')||''),
+    tags:String(f.get('tags')||''),
+    consent_status:consentStatus,
+    consent_source:String(f.get('consent_source')||existing?.consent_source||''),
+    consent_at:consentStatus==='autorizado'?(existing?.consent_at||new Date().toISOString()):(existing?.consent_at||null),
+    optout_at:consentStatus==='optout'?(existing?.optout_at||new Date().toISOString()):null,
+    expected_value_cents:Math.round(Number(f.get('expected_value')||0)*100),
+    notes:String(f.get('notes')||existing?.notes||''),
+    last_visit_quality:quality,
+    registration_source:existing?registrationSource(existing):'manual',
+    recovery_status:existing?contactRecoveryClass(existing):(lastVisit?'em_acompanhamento':'historico_desconhecido')
+  };
+  return {row};
+}
+async function addContact(e){
+  e.preventDefault();const f=new FormData(e.target);
+  const existing=state.contacts.find(c=>digits(c.phone)===digits(f.get('phone'))||digits(c.phone)===normalizePhoneBR(f.get('phone')).phone);
+  const built=contactRowFromForm(f,existing);
+  if(built.error)return notify(built.error);
+  if(existing?.consent_status==='optout')return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
+  const {error}=await upsertContactsWithFallback([built.row]);
+  if(error)return notify(error.message);
+  await loadMerchantData(state.merchant.id);render();notify('Cliente salvo com origem e qualidade da data registradas.');
+}
+function editContact(id){state.editingContactId=id;state.tab='contatos';render();setTimeout(()=>document.getElementById('editContactCard')?.scrollIntoView({behavior:'smooth',block:'start'}),50);}
+function cancelEditContact(){state.editingContactId='';render();}
+function editContactHtml(){
+  const c=state.contacts.find(x=>x.id===state.editingContactId);
+  if(!c)return '';
+  const q=lastVisitQuality(c);
+  return `<form id="editContactCard" class="card" style="margin-top:16px" onsubmit="saveContactEdit(event,'${c.id}')">
+    <h2>Corrigir cliente</h2>
+    <p class="muted">${esc(recoveryClassLabel(c))} · origem ${esc(REGISTRATION_SOURCE[registrationSource(c)])}${c.consent_source?` · autorização: ${esc(c.consent_source)}`:''}${c.consent_at?` · ${new Date(c.consent_at).toLocaleDateString('pt-BR')}`:''}${c.consent_status==='optout'?' · SAIR persistente: este cadastro não reativa o contato.':''}</p>
+    <label>Nome<input name="name" required value="${esc(c.name||'')}"></label>
+    <label>WhatsApp<input name="phone" required value="${esc(c.phone||'')}"></label>
+    <label>Última visita/compra (opcional)<input name="last_visit_date" type="date" value="${esc(String(c.last_visit_date||'').slice(0,10))}"></label>
+    <label>Qualidade dessa data<select name="last_visit_quality">${Object.entries(LAST_VISIT_QUALITY).map(([v,l])=>`<option value="${v}" ${q===v?'selected':''}>${l}</option>`).join('')}</select></label>
+    <label>Último serviço/produto<input name="last_service" value="${esc(c.last_service||'')}"></label>
+    <label>Etiquetas<input name="tags" value="${esc(realContactTags(c).join(', '))}"></label>
+    <label>Consentimento<select name="consent_status" ${c.consent_status==='optout'?'disabled':''}>${[['autorizado','Autorizado'],['pendente','Pendente'],['optout','SAIR / opt-out']].map(([v,l])=>`<option value="${v}" ${c.consent_status===v?'selected':''}>${l}</option>`).join('')}</select></label>
+    <label>Fonte da autorização<input name="consent_source" value="${esc(c.consent_source||'')}"></label>
+    <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0" value="${Number(c.expected_value_cents||0)/100}"></label>
+    <label>Observações<textarea name="notes">${esc(c.notes||'')}</textarea></label>
+    <div class="row"><button>Salvar correção</button><button type="button" class="secondary" onclick="cancelEditContact()">Cancelar</button><button type="button" class="danger" onclick="deleteContact('${c.id}')">Excluir contato</button></div>
+  </form>`;
+}
+async function saveContactEdit(e,id){
+  e.preventDefault();
+  const existing=state.contacts.find(c=>c.id===id); if(!existing)return;
+  const f=new FormData(e.target);
+  if(existing.consent_status==='optout'&&!f.get('consent_status'))f.set('consent_status','optout');
+  const built=contactRowFromForm(f,existing);
+  if(built.error)return notify(built.error);
+  const duplicate=state.contacts.find(c=>c.id!==id&&digits(c.phone)===built.row.phone);
+  if(duplicate)return notify('Já existe outro cliente com esse WhatsApp: '+duplicate.name+'. Corrija para um número diferente ou exclua o duplicado.');
+  let {error}=await sb.from('contacts').update(built.row).eq('id',id).eq('merchant_id',state.merchant.id);
+  if(error&&isMissingColumnError(error)){
+    const clean={...built.row};delete clean.last_visit_quality;delete clean.registration_source;delete clean.recovery_status;delete clean.recovered_at;
+    ({error}=await sb.from('contacts').update(clean).eq('id',id).eq('merchant_id',state.merchant.id));
+  }
+  if(error)return notify(error.message);
+  state.editingContactId='';
+  await loadMerchantData(state.merchant.id);render();notify('Cliente corrigido.');
+}
+async function deleteContact(id){
+  const c=state.contacts.find(x=>x.id===id); if(!c)return;
+  const ok=confirm('Excluir definitivamente '+c.name+' ('+formatPhoneBR(c.phone)+')?\n\nIsso apaga o contato e o histórico ligado a ele neste negócio. Para só parar mensagens, use SAIR em vez de excluir.');
+  if(!ok)return;
+  const {error}=await sb.from('contacts').delete().eq('id',id).eq('merchant_id',state.merchant.id);
+  if(error)return notify(error.message);
+  state.editingContactId='';
+  await loadMerchantData(state.merchant.id);render();notify('Contato excluído.');
+}
+function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"';}
+function exportContactsCsv(){
+  if(!state.contacts.length)return notify('Nenhum contato para exportar.');
+  const headers=['nome','whatsapp','ultima_visita','qualidade_data','situacao_retorno','ultimo_servico_produto','etiquetas','origem_cadastro','consentimento','fonte_autorizacao','data_autorizacao','data_sair','valor_provavel_reais','observacoes','criado_em','atualizado_em'];
+  const rows=state.contacts.map(c=>[c.name,c.phone,c.last_visit_date||'',lastVisitQuality(c),contactRecoveryClass(c),c.last_service||'',realContactTags(c).join(', '),registrationSource(c),c.consent_status,c.consent_source||'',c.consent_at||'',c.optout_at||'',(Number(c.expected_value_cents||0)/100).toFixed(2).replace('.',','),c.notes||'',c.created_at||'',c.updated_at||'']);
+  const csv='\uFEFF'+[headers,...rows].map(r=>r.map(csvCell).join(';')).join('\r\n');
+  const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='retenly-contatos-'+String(state.merchant.business_name||'negocio').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-')+'.csv';
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  notify(state.contacts.length+' contato(s) exportado(s) em CSV.');
+}
 async function setConsent(id,status){
-  const {error}=await sb.from('contacts').update({consent_status:status,optout_at:status==='optout'?new Date().toISOString():null}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
+  const current=state.contacts.find(c=>c.id===id);
+  if(current?.consent_status==='optout'&&status!=='optout')return notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');
+  const patch={consent_status:status,optout_at:status==='optout'?new Date().toISOString():null};
+  if(status==='autorizado'){patch.consent_at=current?.consent_at||new Date().toISOString();patch.consent_source=current?.consent_source||'Autorização confirmada pelo comerciante';}
+  const {error}=await sb.from('contacts').update(patch).eq('id',id).eq('merchant_id',state.merchant.id);
+  if(error)return notify(error.message);
+  await loadMerchantData(state.merchant.id);render();
 }
+
 let campaignSegmentTag='';
 let campaignSegmentDays=0;
 function contactTags(c){return String(c.tags||'').split(/[,;|]/).map(t=>t.trim()).filter(Boolean)}
@@ -1302,29 +1540,39 @@ function prioritizedAuthorizedSegment(tag,days){
     .map(c=>({...c,_days:daysWithoutReturn(c)}))
     .sort((a,b)=>(b._days??-1)-(a._days??-1)||Number(b.expected_value_cents||0)-Number(a.expected_value_cents||0)||String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
 }
-function recentCampaignContactIds(campaignId){
+function recentMerchantContactIds(){
   const cutoff=Date.now()-30*86400000;
   const ids=new Set();
-  state.sends.filter(x=>x.campaign_id===campaignId).forEach(x=>{
+  // Vale para o negócio inteiro: outra campanha não pode repetir quem já foi tratado.
+  state.sends.forEach(x=>{
+    if(state.merchant?.id&&x.merchant_id&&x.merchant_id!==state.merchant.id)return;
     const status=String(x.status||'').toLowerCase();
     if(status==='pendente'){ids.add(x.contact_id);return;}
-    if(status!=='enviado'&&status!=='respondido')return;
-    const when=new Date(x.sent_at||x.responded_at||x.created_at||x.scheduled_for||0).getTime();
+    if(!['enviado','respondido','cancelado'].includes(status))return;
+    const rawDate=status==='respondido'
+      ? (x.responded_at||x.sent_at||x.updated_at||x.created_at||x.scheduled_for)
+      : status==='cancelado'
+        ? (x.updated_at||x.created_at||x.scheduled_for)
+        : (x.sent_at||x.updated_at||x.created_at||x.scheduled_for);
+    const when=new Date(rawDate||0).getTime();
     if(Number.isFinite(when)&&when>=cutoff)ids.add(x.contact_id);
   });
   return ids;
 }
-function queuePlan(campaign){
-  const authorized=prioritizedAuthorizedSegment(campaign.segment_tag,campaign.segment_days);
-  const excludedIds=recentCampaignContactIds(campaign.id);
+function queuePlanForSegment(tag,days,limit){
+  const authorized=prioritizedAuthorizedSegment(tag,days);
+  const excludedIds=recentMerchantContactIds();
   const available=authorized.filter(c=>!excludedIds.has(c.id));
-  const limit=campaignBatchLimitFor(campaign);
-  return {authorized,available,batch:available.slice(0,limit),excluded:authorized.length-available.length,limit};
+  const cleanLimit=normalizeBatchLimit(limit);
+  return {authorized,available,batch:available.slice(0,cleanLimit),excluded:authorized.length-available.length,limit:cleanLimit};
+}
+function queuePlan(campaign){
+  return queuePlanForSegment(campaign.segment_tag,campaign.segment_days,campaignBatchLimitFor(campaign));
 }
 function queuePlanText(campaign){
   const plan=queuePlan(campaign);
   let text='Vai gerar fila para '+plan.batch.length+' de '+plan.authorized.length+' autorizados';
-  if(plan.excluded>0)text+=' · '+plan.excluded+' já na fila ou enviado(s) nos últimos 30 dias ficam fora deste lote';
+  if(plan.excluded>0)text+=' · '+plan.excluded+' já tratado(s) ou na fila nos últimos 30 dias ficam fora deste lote';
   if(plan.available.length>plan.batch.length)text+=' · depois dá para gerar o próximo lote';
   return text;
 }
@@ -1358,7 +1606,7 @@ function setExistingCampaignBatchLimit(campaignId,value,rerender=true){
   const count=document.getElementById('batchCount-'+campaignId);
   if(count)count.textContent=queuePlanText(campaign);
   const btn=document.getElementById('queueBtn-'+campaignId);
-  if(btn){btn.disabled=!plan.batch.length;btn.textContent=(state.sends.some(x=>x.campaign_id===campaignId)?'Gerar próximo lote':'Gerar fila')+' ('+plan.batch.length+')';}
+  if(btn){btn.disabled=!plan.batch.length;btn.textContent=(state.sends.length?'Gerar próximo lote':'Gerar fila')+' ('+plan.batch.length+')';}
 }
 function segmentLabel(tag,days){
   const seg=parseSegment(tag,days);
@@ -1369,9 +1617,12 @@ function segmentLabel(tag,days){
 }
 function segmentCountText(tag,days){
   const st=segmentStats(tag,days);
+  const plan=queuePlanForSegment(tag,days,campaignBatchLimit);
   let text=st.total+' cliente(s) no segmento · '+st.authorized+' autorizado(s) para envio';
   if(st.pending>0)text+=' · '+st.pending+' pendente(s) de autorização (não entram na fila)';
-  text+='. Vai gerar fila para '+Math.min(campaignBatchLimit,st.authorized)+' de '+st.authorized+' autorizados.';
+  text+='. Vai gerar fila para '+plan.batch.length+' de '+st.authorized+' autorizados.';
+  if(plan.excluded>0)text+=' '+plan.excluded+' já tratado(s) ou na fila nos últimos 30 dias ficam fora deste lote.';
+  if(plan.available.length>plan.batch.length)text+=' Depois dá para gerar o próximo lote com os próximos clientes.';
   if(st.total>0&&st.authorized===0)text+=' Autorize os clientes para poder enviar.';
   return text;
 }
@@ -1414,7 +1665,7 @@ function campaignResultsHtml(){
   const filtered=state.campaigns.filter(c=>(campaignListState.status==='todas'||String(c.status||'').toLowerCase()===campaignListState.status)&&(!q||[c.name,segmentLabel(c.segment_tag,c.segment_days),c.status,c.message_template].join(' ').toLowerCase().includes(q)));
   const visible=filtered.slice(0,campaignListState.limit);
   if(!visible.length)return '<div class="campaign-empty">Nenhuma campanha encontrada.</div>';
-  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.campaigns.length} no total</p><div class="campaign-list">${visible.map(c=>{const st=segmentStats(c.segment_tag,c.segment_days);const plan=queuePlan(c);const hasQueue=state.sends.some(x=>x.campaign_id===c.id);return `<div class="campaign-row"><div class="campaign-main"><div class="campaign-name">${esc(c.name)}</div><div class="campaign-meta"><span class="badge">${esc(c.status||'ativa')}</span><span>${esc(segmentLabel(c.segment_tag,c.segment_days))}</span><span>${st.total} no segmento</span><span>${st.authorized} autorizado(s) p/ envio</span></div>${batchSelectorHtml(c)}</div><div class="campaign-actions"><button id="queueBtn-${c.id}" ${plan.batch.length?'':'disabled'} onclick="buildQueue('${c.id}')">${hasQueue?'Gerar próximo lote':'Gerar fila'} (${plan.batch.length})</button><button class="secondary" onclick="toggleCampaignStatus('${c.id}')">${String(c.status).toLowerCase()==='pausada'?'Ativar':'Pausar'}</button></div></div>`}).join('')}</div>${visible.length<filtered.length?`<button type="button" class="secondary campaign-more" onclick="showMoreCampaigns()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.campaigns.length} no total</p><div class="campaign-list">${visible.map(c=>{const st=segmentStats(c.segment_tag,c.segment_days);const plan=queuePlan(c);const hasQueue=state.sends.length>0;return `<div class="campaign-row"><div class="campaign-main"><div class="campaign-name">${esc(c.name)}</div><div class="campaign-meta"><span class="badge">${esc(c.status||'ativa')}</span><span>${esc(segmentLabel(c.segment_tag,c.segment_days))}</span><span>${st.total} no segmento</span><span>${st.authorized} autorizado(s) p/ envio</span></div>${batchSelectorHtml(c)}</div><div class="campaign-actions"><button id="queueBtn-${c.id}" ${plan.batch.length?'':'disabled'} onclick="buildQueue('${c.id}')">${hasQueue?'Gerar próximo lote':'Gerar fila'} (${plan.batch.length})</button><button class="secondary" onclick="toggleCampaignStatus('${c.id}')">${String(c.status).toLowerCase()==='pausada'?'Ativar':'Pausar'}</button></div></div>`}).join('')}</div>${visible.length<filtered.length?`<button type="button" class="secondary campaign-more" onclick="showMoreCampaigns()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshCampaignResults(){const el=document.getElementById('campaignResults');if(el)el.innerHTML=campaignResultsHtml();else render();}
 function setCampaignQuery(value){campaignListState.query=value;campaignListState.limit=10;refreshCampaignResults();}
@@ -1487,7 +1738,7 @@ async function buildQueue(campaignId){
   if(!campaign)return notify('Campanha não encontrada.');
   const plan=queuePlan(campaign);
   if(!plan.authorized.length){const st=segmentStats(campaign.segment_tag,campaign.segment_days);return notify(st.total?('Nenhum cliente autorizado nesse segmento ainda: '+st.total+' no segmento, '+st.pending+' pendente(s) de autorização.'):'Nenhum cliente nesse segmento.');}
-  if(!plan.batch.length)return notify('Todos os '+plan.authorized.length+' autorizados já estão na fila ou foram enviados nos últimos 30 dias nesta campanha. Gere o próximo lote depois.');
+  if(!plan.batch.length)return notify('Todos os '+plan.authorized.length+' autorizados já estão na fila ou foram tratados nos últimos 30 dias neste negócio. Gere o próximo lote depois.');
   const rows=plan.batch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);
   await loadMerchantData(state.merchant.id);state.tab='envios';sendListState={query:'',status:'pendente',limit:10};render();
@@ -1520,7 +1771,8 @@ function sendsView(){
 }
 async function updateSendStatus(id,status,btn){
   if(btn){btn.disabled=true;btn.textContent=status==='enviado'?'Marcando...':'Cancelando...';}
-  const patch=status==='enviado'?{status:'enviado',sent_at:new Date().toISOString()}:{status:'cancelado'};
+  const nowIso=new Date().toISOString();
+  const patch=status==='enviado'?{status:'enviado',sent_at:nowIso,updated_at:nowIso}:{status:'cancelado',updated_at:nowIso};
   const {error}=await sb.from('sends').update(patch).eq('id',id);
   if(error){if(btn){btn.disabled=false;btn.textContent=status==='enviado'?'Enviado':'Cancelar';}return notify(error.message);}
   const item=state.sends.find(x=>x.id===id); if(item)Object.assign(item,patch);
@@ -1558,7 +1810,7 @@ function pickReplyContact(value){
 function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Informe quanto entrou ou vai entrar (pode deixar 0 e ajustar depois no resultado).</p><label>Valor do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Informe o valor previsto. Isso ainda não é receita: só conta quando o atendimento/venda for confirmado.</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -1609,7 +1861,7 @@ async function confirmAppointment(e){
   const {error}=await sb.from('appointments').insert(row);if(error)return notify(error.message);
   await sb.from('replies').update({status:'agendado',handled_at:new Date().toISOString()}).eq('id',reply.id);
   state.pendingAppointment=null;
-  await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado com receita.');
+  await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado. Receita só entra após atendimento/venda confirmado.');
 }
 let appointmentListState={query:'',status:'todos',limit:10};
 function appointmentResultsHtml(){
@@ -1617,22 +1869,70 @@ function appointmentResultsHtml(){
   const q=appointmentListState.query.trim().toLowerCase();
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,appointmentListState.limit);
-  const rows=visible.map(a=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge">${esc(a.status)}</span><span>${money(a.revenue_cents)}</span></div></div><div class="compact-actions"><button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido</button><button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`).join('');
+  const rows=visible.map(a=>{const confirmed=String(a.status||'').toLowerCase()==='atendido';
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed?'ok':''}">${esc(a.status)}</span><span>${confirmed?'receita confirmada':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
+function funnelHtml(m){
+  const f=m.funnel||funnelMetrics();
+  const pct=(a,b)=>b?Math.round(a/b*100)+'% da etapa anterior':'—';
+  const rows=[
+    ['Clientes selecionados',f.selected,'Entraram em alguma fila de campanha (clientes únicos).',''],
+    ['Mensagens enviadas',f.sent,'Marcadas como enviadas/respondidas pelo comerciante.',pct(f.sent,f.selected)],
+    ['Respostas recebidas',f.replies,f.repliesTotal+' resposta(s) registrada(s), contando clientes únicos aqui.',pct(f.replies,f.sent)],
+    ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.replies)],
+    ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.replies)],
+    ['Agendamentos/pedidos',f.appointments,f.appointmentsTotal+' registro(s), contando clientes únicos aqui.',pct(f.appointments,f.interested)],
+    ['Atendimentos concluídos',f.attended,f.attendedTotal+' atendimento(s) marcados como atendidos.',pct(f.attended,f.appointments)],
+    ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.',pct(f.sales,f.attended)],
+    ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima.',''],
+    ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sent)]
+  ];
+  return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2>
+  <p class="muted">Intenção não é faturamento. Resposta, interesse e agendamento mostram avanço, mas <strong>receita só entra quando o atendimento ou a venda é confirmado com valor</strong>.</p>
+  <div class="funnel">${rows.map(([label,value,text,rate])=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}${rate?`<span class="funnel-rate">${esc(rate)}</span>`:''}</div></div>`).join('')}</div>
+  <details class="fold"><summary>Como a receita é atribuída</summary><p style="margin-top:10px">A receita é atribuída quando o agendamento/pedido criado a partir da resposta registrada é marcado como <strong>atendido/venda</strong> e o valor final é confirmado. Venda de cliente que respondeu, mas foi registrada fora desse fluxo, não é atribuída automaticamente à campanha. Valor previsto de agendamento não entra no total.</p></details></div>`;
+}
 function resultsView(m){
-  const summary=`Retenly — ${state.merchant.business_name}\nClientes autorizados: ${m.authorized}\nEnviados: ${m.sent}\nRespostas: ${m.replies}\nQUERO/quer agendar: ${m.quero}\nAgendamentos/pedidos: ${m.appointments}\nAtendidos: ${m.attended}\nReceita: ${money(m.revenue)}\nSAIR: ${m.optout}`;
+  const f=m.funnel||funnelMetrics();
+  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent}\nRespostas: ${f.replies} cliente(s) (${f.repliesTotal} registro(s))\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos/pedidos: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nSAIR: ${f.optout}`;
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
-  return `<div class="grid">${metricCard('Taxa de resposta',m.sent?Math.round(m.replies/m.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',m.appointments)}${metricCard('Atendidos',m.attended)}${metricCard('Receita recuperada',money(m.revenue))}</div>
+  return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita confirmada',money(f.revenue))}</div>
+  ${funnelHtml(m)}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
-  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2>
+  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Valor de agendamento é previsto. Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor final — só então ele vira receita recuperada.</p>
   <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>
   <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
   <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
 }
 async function updateAppointment(id,status){
-  const {error}=await sb.from('appointments').update({status}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
+  const appointment=state.appointments.find(a=>a.id===id);
+  if(!appointment)return;
+  const patch={status};
+  if(status==='atendido'){
+    const current=(Number(appointment.revenue_cents||0)/100).toFixed(2).replace('.',',');
+    const answer=prompt('Atendimento concluído. Qual foi o valor final da venda? Use 0 se atendeu sem venda.',current);
+    if(answer===null)return;
+    const value=Number(String(answer).replace(/\./g,'').replace(',','.'));
+    if(!Number.isFinite(value)||value<0)return notify('Informe um valor válido para confirmar o atendimento/venda.');
+    patch.revenue_cents=Math.round(value*100);
+    patch.completed_at=new Date().toISOString();
+    patch.sale_confirmed_at=value>0?new Date().toISOString():null;
+    patch.attribution_source=appointment.reply_id?'resposta_registrada':'registro_manual';
+  }
+  let {error}=await sb.from('appointments').update(patch).eq('id',id).eq('merchant_id',state.merchant.id);
+  if(error&&isMissingColumnError(error)){
+    const clean={status:patch.status};
+    if(Object.prototype.hasOwnProperty.call(patch,'revenue_cents'))clean.revenue_cents=patch.revenue_cents;
+    ({error}=await sb.from('appointments').update(clean).eq('id',id).eq('merchant_id',state.merchant.id));
+  }
+  if(error)return notify(error.message);
+  if(status==='atendido'&&hasContactColumn('recovery_status')){
+    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:new Date().toISOString(),last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',appointment.contact_id).eq('merchant_id',state.merchant.id);
+  }
+  await loadMerchantData(state.merchant.id);render();
+  notify(status==='atendido'?(patch.revenue_cents>0?'Atendimento e venda confirmados. Receita entrou no funil.':'Atendimento concluído sem venda. Nenhuma receita foi contada.'):'Agendamento atualizado.');
 }
 async function requestReview(id){
   const a=state.appointments.find(x=>x.id===id);const c=state.contacts.find(x=>x.id===a.contact_id);
@@ -1645,6 +1945,7 @@ function supportView(){
   return `<div class="card"><h2>Suporte</h2><p class="muted">Precisa de ajuda? Chame no WhatsApp ou abra as orientações abaixo.</p><a class="btn" ${waAttrs()} href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
   <details class="fold"><summary>Começar em 5 passos</summary><ol style="margin-top:10px"><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol></details>
   <details class="fold"><summary>Não virar spam</summary><div style="margin-top:10px"><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div></details>
+  <details class="fold"><summary>Dados, privacidade e SAIR</summary><div style="margin-top:10px"><p>Em Clientes você pode corrigir cadastro, exportar CSV e excluir contato com confirmação. Origem, fonte/data da autorização, qualidade da data e situação de retorno ficam visíveis.</p><p>Quem pede SAIR fica em opt-out persistente: importação e novo cadastro não reativam esse número. Sem data confiável, o cliente é histórico desconhecido, não inativo confirmado.</p></div></details>
   <details class="fold"><summary>Limite atual do envio</summary><p style="margin-top:10px">O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></details>
   <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details>`;
 }
@@ -1789,6 +2090,8 @@ function settingsView(){
   return `${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
+  <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>
+  <p class="muted">No celular, o Retenly tenta abrir direto no aplicativo escolhido. Se ele não estiver instalado, usa o link seguro do WhatsApp como reserva.</p>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
@@ -1796,7 +2099,9 @@ function settingsView(){
   <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
   <button style="margin-top:14px">Salvar ajustes</button></form>`;
 }
-async function saveSettings(e){e.preventDefault();const f=new FormData(e.target);const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
+async function saveSettings(e){e.preventDefault();const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
+  // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'whatsapp_app'))row.whatsapp_app=whatsappApp;
   Object.assign(state.merchant,row);
   const {error}=await sb.from('merchants').update(row).eq('id',state.merchant.id);if(error)return notify(error.message);await load();}
 let adminListState={query:'',status:'todos',limit:10};
@@ -1822,7 +2127,7 @@ async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id
 function renderTerms(){
   app.innerHTML=`<section class="hero"><h1>Termos e privacidade básicos</h1><p>Texto inicial para piloto. Antes de vender em escala, revise com advogado/contador.</p></section>
   <div class="card"><h2>Uso do Retenly</h2><p>O Retenly ajuda o comerciante a chamar clientes existentes/autorizados pelo WhatsApp, registrar respostas e medir retorno/receita. O envio nesta fase é assistido pelo próprio comerciante.</p>
-  <h2>Dados e LGPD</h2><p>No link/QR de cadastro, o cliente informa nome e WhatsApp e marca autorização expressa para aquele comércio. O comerciante continua responsável por ter base legal/consentimento para contatar seus clientes, respeitar SAIR/opt-out e não enviar spam. O Retenly armazena dados necessários à operação: conta, negócio, clientes cadastrados pelo comerciante, campanhas, envios, respostas, agendamentos/pedidos e receita registrada.</p>
+  <h2>Dados e LGPD</h2><p>No link/QR de cadastro, o cliente informa nome e WhatsApp e marca autorização expressa para aquele comércio. O comerciante continua responsável por ter base legal/consentimento para contatar seus clientes, respeitar SAIR/opt-out e não enviar spam. O Retenly armazena dados necessários à operação: conta, negócio, clientes cadastrados pelo comerciante, origem/autorização, qualidade da data da última visita, campanhas, envios, respostas, agendamentos/pedidos e receita confirmada. O comerciante pode corrigir, exportar e excluir contatos no app; quem pede SAIR permanece em opt-out e não é reativado por importação/novo cadastro.</p>
   <h2>Admin</h2><p>Para operar, suportar e medir o piloto, o administrador do Retenly pode acessar métricas e registros dos comerciantes cadastrados. Não venda nem compartilhe dados de clientes finais fora da operação sem base legal.</p>
   <h2>Limites</h2><p>Não há garantia de retorno ou receita. Automação oficial do WhatsApp, cobrança e integrações podem ter custos e regras próprias da Meta/provedores.</p>
   <button onclick="location.hash='';render()">Voltar</button></div>`;

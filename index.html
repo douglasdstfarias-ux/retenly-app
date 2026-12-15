@@ -145,7 +145,8 @@ const sb = hasSupabase ? window.supabase.createClient(cfg.supabaseUrl, cfg.supab
 const app = document.getElementById('app');
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false };
+const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -313,6 +314,10 @@ async function load(preferredMerchantId){
     state.captureError = error ? error.message : '';
     render(); return;
   }
+  if(inviteCode && !state.inviteInfo){
+    const {data:inv} = await sb.rpc('public_invite_info',{p_code:inviteCode});
+    state.inviteInfo = Array.isArray(inv) ? (inv[0]||null) : inv;
+  }
   const {data:{session}} = await sb.auth.getSession();
   state.user = session?.user || null;
   if(!state.user){ render(); return; }
@@ -322,6 +327,13 @@ async function load(preferredMerchantId){
   const {data:merchants, error:merchantsError} = await sb.from('merchants').select('*').order('created_at',{ascending:false});
   if(merchantsError) notify('Erro ao carregar negócios: '+merchantsError.message);
   state.merchants = merchants || [];
+  // Se confirmou e-mail depois do cadastro pelo convite, conclui a criação aqui.
+  const pending = pendingSignup();
+  if(pending && !state.merchants.length && String(pending.email||'').toLowerCase()===String(state.user.email||'').toLowerCase() && !state._pendingSignupDone){
+    state._pendingSignupDone=true;
+    const created = await createMerchantFromPending(pending);
+    if(created){ clearPendingSignup(); return load(created); }
+  }
   if(state.merchant && !state.merchants.some(m=>m.id===state.merchant.id)) state.merchant = null;
   // Admin também precisa de um negócio aberto para as outras abas funcionarem.
   // Abre o negócio criado/indicado, senão o primeiro negócio próprio (ou o primeiro visível),
@@ -346,7 +358,50 @@ async function load(preferredMerchantId){
     if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
   }
   if(state.merchant) await loadMerchantData(state.merchant.id);
+  await loadBillingData();
   render();
+}
+function pendingSignup(){ try{return JSON.parse(localStorage.getItem('retenly_pending_signup')||'null');}catch(e){return null;} }
+function savePendingSignup(data){ try{localStorage.setItem('retenly_pending_signup',JSON.stringify(data));}catch(e){} }
+function clearPendingSignup(){ try{localStorage.removeItem('retenly_pending_signup');}catch(e){} }
+async function createMerchantFromPending(pending){
+  const args={p_business_name:pending.business_name,p_segment:pending.segment,p_whatsapp_number:pending.whatsapp};
+  const {data,error}=pending.invite_code
+    ? await sb.rpc('create_merchant_with_invite',{p_code:pending.invite_code,...args})
+    : await sb.rpc('create_merchant_for_current_user',args);
+  if(error){ notify(error.message); return null; }
+  return data;
+}
+async function loadBillingData(){
+  state.billingError='';
+  try{
+    if(state.profile?.role==='admin'){
+      const [invites,subs,payments,settings,instructions]=await Promise.all([
+        sb.from('merchant_invites').select('*').order('created_at',{ascending:false}).limit(30),
+        sb.from('subscriptions').select('*').order('next_due_date',{ascending:true,nullsFirst:false}),
+        sb.from('subscription_payments').select('*').order('paid_on',{ascending:false}).limit(300),
+        sb.from('billing_settings').select('*').eq('id',true).maybeSingle(),
+        sb.rpc('get_billing_instructions')
+      ]);
+      const firstError=[invites,subs,payments,settings].find(r=>r.error)?.error;
+      if(firstError) throw firstError;
+      state.invites=invites.data||[]; state.subscriptions=subs.data||[]; state.subscriptionPayments=payments.data||[];
+      state.billingSettings=settings.data||null;
+      state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
+    }else if(state.merchant){
+      const [sub,instructions]=await Promise.all([
+        sb.from('subscriptions').select('*').eq('merchant_id',state.merchant.id).maybeSingle(),
+        sb.rpc('get_billing_instructions')
+      ]);
+      if(sub.error) throw sub.error;
+      state.subscriptions=sub.data?[sub.data]:[];
+      state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
+    }
+    state.mySubscription=state.subscriptions.find(x=>x.merchant_id===state.merchant?.id)||null;
+  }catch(e){
+    state.billingError=e.message||'cobrança indisponível';
+    state.invites=[]; state.subscriptions=[]; state.subscriptionPayments=[]; state.mySubscription=null;
+  }
 }
 async function loadMerchantData(mid){
   const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
@@ -445,7 +500,11 @@ async function setPassword(e){
   await load();
 }
 function renderAuth(){
+  const inviteBanner = inviteCode ? (state.inviteInfo?.valid
+    ? `<div class="notice success" style="margin-top:16px"><strong>Convite do Retenly reconhecido.</strong> Crie a conta do seu negócio e comece com <strong>${state.inviteInfo.pilot_days||30} dias de piloto grátis</strong>. Depois, o plano ${esc(state.inviteInfo.plan_name||'Essencial')} fica ${money(state.inviteInfo.amount_cents??4990)}/mês, pago por Pix manual nesta fase.</div>`
+    : `<div class="notice" style="margin-top:16px"><strong>Este convite não está válido</strong> ou já foi usado/venceu. Peça um link novo para quem te convidou.</div>`) : '';
   app.innerHTML = `<section class="hero"><h1>Cliente sumido não é cliente perdido.</h1><p>Entre para chamar de volta quem já comprou, responder cliente quente e medir receita. Cada comerciante vê só os próprios dados; o administrador acompanha todos os pilotos direto no sistema, sem depender de relatório manual.</p><div class="hero-points"><span>Importe clientes em lote</span><span>Envio assistido pelo seu WhatsApp</span><span>Receita medida no painel</span></div></section>
+  ${inviteBanner}
   <div class="split">
     <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment"><option>Barbearia/Salão</option><option>Estética</option><option>Restaurante</option><option>Pet shop</option><option>Oficina/Lava-jato</option><option>Loja</option><option>Serviços</option></select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
@@ -457,14 +516,14 @@ function renderAuth(){
   </div>`;
 }
 async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify('Conta criada. Confirme o e-mail e depois entre.');return;}const {data:merchantId,error:rpcError}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(rpcError)notify(rpcError.message);state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();}
+async function signup(e){e.preventDefault();const f=new FormData(e.target);const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email);notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null};importPreview=null;render();}
+async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment">${segmentOptionsHtml('Serviços')}</select></label><label>WhatsApp<input name="whatsapp"></label><button>Criar negócio</button></form>`;
 }
-async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const {data:merchantId,error}=await sb.rpc('create_merchant_for_current_user',{p_business_name:f.get('business_name'),p_segment:f.get('segment'),p_whatsapp_number:normWhats(f.get('whatsapp'))});if(error)return notify(error.message);state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify('Negócio criado e aberto no Painel.');}
+async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte'],['ajustes','Ajustes']];
   if(state.profile?.role==='admin') items.unshift(['admin','Admin Douglas']);
@@ -483,7 +542,7 @@ function merchantSwitcher(){
   if(!state.merchants.length) return ''; if(state.merchants.length<2 && state.merchant) return '';
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
-async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);render();}
+async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);await loadBillingData();render();}
 let merchantListLimit=10;
 function existingMerchantsList(){
   if(!state.merchants.length) return '<p class="muted">Nenhum negócio cadastrado ainda.</p>';
@@ -1590,9 +1649,144 @@ function supportView(){
   <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details>`;
 }
 async function supportTicket(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.from('support_tickets').insert({merchant_id:state.merchant.id,user_id:state.user.id,subject:f.get('subject'),message:f.get('message')});notify(error?error.message:'Chamado enviado.');}
+// ---------- Convites + assinaturas/mensalidades (Pix manual) ----------
+const SUB_STATUS={pilot:'Piloto',active:'Ativo',overdue:'Vencido',cancelled:'Cancelado'};
+function fmtDate(value){ if(!value) return '—'; const d=new Date(String(value).slice(0,10)+'T12:00:00'); return isNaN(d)?String(value):d.toLocaleDateString('pt-BR'); }
+function effectiveSubStatus(sub){
+  if(!sub) return 'pilot';
+  if(sub.status==='cancelled') return 'cancelled';
+  const due=sub.status==='pilot' ? (sub.pilot_ends_at||sub.next_due_date) : sub.next_due_date;
+  if(due && String(due).slice(0,10)<today() && Number(sub.amount_cents||0)>0) return 'overdue';
+  return sub.status||'pilot';
+}
+function subStatusLabel(sub){ return SUB_STATUS[effectiveSubStatus(sub)]||effectiveSubStatus(sub); }
+function inviteUrl(code){ return `${location.origin}${location.pathname}?convite=${encodeURIComponent(code)}`; }
+function inviteMessage(inv){
+  const code=typeof inv==='string'?inv:inv.code;
+  const days=typeof inv==='string'?30:(inv.pilot_days||30);
+  const amount=typeof inv==='string'?4990:(inv.amount_cents??4990);
+  return `Oi! Quero te convidar para testar o Retenly por ${days} dias grátis no seu negócio.\n\nEle ajuda a chamar de volta clientes que já compraram e sumiram, usando seu próprio WhatsApp, registrar quem respondeu e medir quanto voltou de receita.\n\nCria sua conta por este link de convite:\n${inviteUrl(code)}\n\nDepois do piloto, se fizer sentido continuar, o plano fica ${money(amount)}/mês no Pix. Se não fizer sentido, para por aí.`;
+}
+function billingSetupNotice(){
+  return state.billingError ? `<div class="notice" style="margin-bottom:16px"><strong>Convites e mensalidades ainda não ativados no banco.</strong> Rode o arquivo <strong>004_invites_billing.sql</strong> no Supabase uma vez. Detalhe: ${esc(state.billingError)}</div>` : '';
+}
+function inviteAdminHtml(){
+  const last=state.lastInvite;
+  const recent=state.invites.slice(0,5).map(inv=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(inv.label||'Convite sem nome')} <span class="badge">${esc(inv.status)}</span></div><div class="compact-meta"><span>código ${esc(inv.code)}</span><span>${inv.uses_count}/${inv.max_uses} uso(s)</span><span>piloto ${inv.pilot_days} dias</span><span>${money(inv.amount_cents)}/mês</span>${inv.expires_at?`<span>vence ${fmtDate(inv.expires_at)}</span>`:''}</div></div><div class="compact-actions"><button type="button" class="secondary" onclick="copyText(inviteUrl('${esc(inv.code)}'))">Copiar link</button><button type="button" class="secondary" onclick="copyText(inviteMessage(state.invites.find(x=>x.code==='${esc(inv.code)}')))">Copiar convite</button>${inv.status==='active'?`<button type="button" class="warn" onclick="disableInvite('${inv.id}')">Desativar</button>`:''}</div></div>`).join('');
+  return `<div class="card" style="margin-bottom:16px"><div class="campaign-head"><div><h2>Convidar comerciante</h2><p class="muted" style="margin:4px 0 0">Gere um link rastreável: quem cadastrar por ele entra no piloto de 30 dias e você sabe de qual convite veio.</p></div><button type="button" onclick="state.invitePanelOpen=!state.invitePanelOpen;render()">${state.invitePanelOpen?'Fechar':'Convidar comerciante'}</button></div>
+  ${state.invitePanelOpen?`<form onsubmit="createInvite(event)" style="margin-top:14px"><label>Nome/apelido do convidado (opcional)<input name="label" placeholder="Ex.: Monica — Oxente"></label><div class="split"><label>Plano<input name="plan_name" value="Essencial"></label><label>Mensalidade depois do piloto (R$)<input name="amount" type="number" step="0.01" min="0" value="49.90"></label></div><div class="split"><label>Dias de piloto<input name="pilot_days" type="number" min="1" max="365" value="30"></label><label>Validade do link (dias)<input name="expires_days" type="number" min="1" max="365" value="30"></label></div><button>Gerar link de convite</button></form>`:''}
+  ${last?`<div class="notice success" style="margin-top:14px"><strong>Convite criado.</strong><label style="margin-top:10px">Link rastreável<input readonly value="${esc(inviteUrl(last.code))}" onclick="this.select()"></label><div class="row"><button type="button" onclick="copyText(inviteMessage(state.lastInvite))">Copiar mensagem pronta</button><button type="button" class="secondary" onclick="copyText(inviteUrl(state.lastInvite.code))">Copiar só o link</button><a class="btn secondary" ${waAttrs()} href="${waLink('',inviteMessage(last))}">Enviar pelo WhatsApp</a><button type="button" class="secondary" onclick="shareInvite()">Compartilhar</button></div></div>`:''}
+  ${recent?`<h3 style="margin-top:18px">Convites recentes</h3><div class="compact-list">${recent}</div>`:''}
+  </div>`;
+}
+async function createInvite(e){
+  e.preventDefault(); const f=new FormData(e.target);
+  const {data,error}=await sb.rpc('admin_create_merchant_invite',{
+    p_label:f.get('label')||null,p_plan_name:f.get('plan_name')||'Essencial',
+    p_amount_cents:Math.round(Number(f.get('amount')||49.9)*100),
+    p_pilot_days:Number(f.get('pilot_days')||30),p_max_uses:1,p_expires_days:Number(f.get('expires_days')||30)
+  });
+  if(error)return notify('Não consegui criar o convite: '+error.message);
+  const created=Array.isArray(data)?data[0]:data;
+  await loadBillingData();
+  state.lastInvite=state.invites.find(x=>x.code===created.code)||{...created,label:f.get('label')};
+  state.invitePanelOpen=true; render(); notify('Convite criado. Copie a mensagem pronta e envie.');
+}
+async function disableInvite(id){
+  const {error}=await sb.from('merchant_invites').update({status:'disabled'}).eq('id',id);
+  if(error)return notify(error.message);
+  if(state.lastInvite?.id===id)state.lastInvite=null;
+  await loadBillingData(); render(); notify('Convite desativado.');
+}
+async function shareInvite(){
+  const text=inviteMessage(state.lastInvite);
+  if(navigator.share){ try{await navigator.share({title:'Convite Retenly',text,url:inviteUrl(state.lastInvite.code)});return;}catch(e){ if(e.name==='AbortError')return; } }
+  copyText(text);
+}
+function chargeMessage(merchant,sub){
+  const pix=state.billingSettings||state.billingInstructions||{};
+  const due=sub.next_due_date||sub.pilot_ends_at;
+  return `Oi, ${merchant.business_name}! Aqui é o Douglas, do Retenly.\n\nSua mensalidade do plano ${sub.plan_name||'Essencial'} é ${money(sub.amount_cents)}${due?`, com vencimento em ${fmtDate(due)}`:''}.\n\nPagamento por Pix nesta fase:\nChave Pix: ${pix.pix_key||'(cadastrar no Admin)'}\n${pix.pix_receiver_name?`Recebedor: ${pix.pix_receiver_name}\n`:''}${pix.instructions?`${pix.instructions}\n`:''}\nDepois de pagar, me manda o comprovante por aqui que eu confirmo e renovo seu acesso por mais 30 dias. Obrigado!`;
+}
+function subscriptionFor(merchantId){ return state.subscriptions.find(s=>s.merchant_id===merchantId)||null; }
+function billingAdminHtml(){
+  const month=today().slice(0,7);
+  const receivedMonth=state.subscriptionPayments.filter(p=>p.status==='confirmed'&&String(p.paid_on).startsWith(month)).reduce((a,p)=>a+Number(p.amount_cents||0),0);
+  const counts={pilot:0,active:0,overdue:0,cancelled:0};
+  state.subscriptions.forEach(s=>counts[effectiveSubStatus(s)]++);
+  const pix=state.billingSettings||{};
+  const merchantById=Object.fromEntries(state.merchants.map(m=>[m.id,m]));
+  const rows=state.subscriptions.slice(0,window.__billingListLimit||10).map(sub=>{
+    const merchant=merchantById[sub.merchant_id]||{business_name:'Negócio',whatsapp_number:''};
+    const history=state.subscriptionPayments.filter(p=>p.merchant_id===sub.merchant_id).slice(0,5);
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(merchant.business_name)} <span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span></div>
+    <div class="compact-meta"><span>${esc(sub.plan_name||'Essencial')} · ${money(sub.amount_cents)}/mês</span><span>origem ${esc(sub.origin||'direto')}</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span>${sub.last_paid_at?`<span>último pagamento ${fmtDate(sub.last_paid_at)}</span>`:''}</div>
+    <details class="inline-fold"><summary>Editar plano, registrar pagamento e histórico</summary>
+      <form onsubmit="saveSubscription(event,'${sub.id}')" style="margin-top:10px"><div class="split"><label>Plano<input name="plan_name" value="${esc(sub.plan_name||'Essencial')}"></label><label>Valor mensal (R$)<input name="amount" type="number" step="0.01" min="0" value="${Number(sub.amount_cents||0)/100}"></label></div><div class="split"><label>Status<select name="status">${Object.entries(SUB_STATUS).map(([v,l])=>`<option value="${v}" ${sub.status===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Próximo vencimento<input name="next_due_date" type="date" value="${esc(String(sub.next_due_date||'').slice(0,10))}"></label></div><button class="secondary">Salvar assinatura</button></form>
+      <form onsubmit="registerPayment(event,'${sub.merchant_id}')" style="margin-top:12px"><h3>Registrar pagamento recebido</h3><div class="split"><label>Valor recebido (R$)<input name="amount" type="number" step="0.01" min="0" value="${Number(sub.amount_cents||0)/100}"></label><label>Data<input name="paid_on" type="date" value="${today()}"></label></div><label>Método<select name="method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="transferencia">Transferência</option><option value="outro">Outro</option></select></label><label>Observação<input name="notes" placeholder="Ex.: comprovante recebido no WhatsApp"></label><button>Confirmar recebimento e renovar +30 dias</button></form>
+      <h3 style="margin-top:14px">Histórico</h3>${history.length?history.map(p=>`<p class="muted" style="margin:4px 0">${fmtDate(p.paid_on)} · ${money(p.amount_cents)} · ${esc(p.method)}${p.notes?` · ${esc(p.notes)}`:''}</p>`).join(''):'<p class="muted">Nenhum pagamento registrado.</p>'}
+    </details></div>
+    <div class="compact-actions"><button type="button" onclick="chargeMerchant('${sub.merchant_id}')">Cobrar no WhatsApp</button><button type="button" class="secondary" onclick="copyText(chargeMessage(state.merchants.find(m=>m.id==='${sub.merchant_id}'),subscriptionFor('${sub.merchant_id}')))">Copiar cobrança</button>${effectiveSubStatus(sub)!=='overdue'?`<button type="button" class="warn" onclick="setSubscriptionStatus('${sub.id}','overdue')">Marcar vencido</button>`:''}${sub.status!=='cancelled'?`<button type="button" class="danger" onclick="setSubscriptionStatus('${sub.id}','cancelled')">Cancelar</button>`:`<button type="button" onclick="setSubscriptionStatus('${sub.id}','active')">Reativar</button>`}</div></div>`;
+  }).join('');
+  return `<div class="card" style="margin-bottom:16px"><h2>Assinaturas e mensalidades</h2>
+  <p class="muted">Cobrança <strong>manual por Pix</strong> nesta fase — sem gateway pago e sem fingir débito automático. Você cobra no WhatsApp, recebe o comprovante e registra aqui; o vencimento renova +30 dias. A estrutura já guarda plano, origem e histórico para ligar um gateway depois.</p>
+  <div class="grid"><div><div class="label">Recebido neste mês</div><div class="metric">${money(receivedMonth)}</div></div><div><div class="label">Piloto</div><div class="metric">${counts.pilot}</div></div><div><div class="label">Ativos</div><div class="metric">${counts.active}</div></div><div><div class="label">Vencidos</div><div class="metric">${counts.overdue}</div></div></div>
+  <details class="fold" ${pix.pix_key?'':'open'}><summary>Minha chave Pix para receber mensalidades</summary><form onsubmit="saveBillingSettings(event)" style="margin-top:10px"><label>Chave Pix<input name="pix_key" value="${esc(pix.pix_key||'')}" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></label><label>Nome do recebedor<input name="pix_receiver_name" value="${esc(pix.pix_receiver_name||'')}" placeholder="Nome que aparece no Pix"></label><label>Instruções para o comerciante<textarea name="instructions" placeholder="Ex.: envie o comprovante neste WhatsApp após pagar.">${esc(pix.instructions||'')}</textarea></label><button>Salvar chave Pix</button><p class="muted">Só o Admin altera. O comerciante vê a chave e as instruções na assinatura dele.</p></form></details>
+  <h3 style="margin-top:18px">Comerciantes</h3><div class="compact-list">${rows||'<div class="list-empty">Nenhuma assinatura ainda. Convide um comerciante para começar.</div>'}</div>
+  ${state.subscriptions.length>(window.__billingListLimit||10)?`<button type="button" class="secondary list-more" onclick="window.__billingListLimit=(window.__billingListLimit||10)+10;render()">Mostrar mais 10 (${state.subscriptions.length-(window.__billingListLimit||10)} restante(s))</button>`:''}
+  </div>`;
+}
+async function saveBillingSettings(e){
+  e.preventDefault(); const f=new FormData(e.target);
+  const row={id:true,pix_key:String(f.get('pix_key')||'').trim()||null,pix_receiver_name:String(f.get('pix_receiver_name')||'').trim()||null,instructions:String(f.get('instructions')||'').trim()||null,updated_by:state.user.id};
+  const {error}=await sb.from('billing_settings').upsert(row,{onConflict:'id'});
+  if(error)return notify('Não consegui salvar a chave Pix: '+error.message);
+  await loadBillingData(); render(); notify('Chave Pix salva. Ela já entra na mensagem de cobrança.');
+}
+async function saveSubscription(e,id){
+  e.preventDefault(); const f=new FormData(e.target);
+  const row={plan_name:f.get('plan_name'),amount_cents:Math.round(Number(f.get('amount')||0)*100),status:f.get('status'),next_due_date:f.get('next_due_date')||null,cancelled_at:f.get('status')==='cancelled'?new Date().toISOString():null};
+  const {error}=await sb.from('subscriptions').update(row).eq('id',id);
+  if(error)return notify(error.message);
+  await loadBillingData(); render(); notify('Assinatura atualizada.');
+}
+async function setSubscriptionStatus(id,status){
+  const {error}=await sb.from('subscriptions').update({status,cancelled_at:status==='cancelled'?new Date().toISOString():null}).eq('id',id);
+  if(error)return notify(error.message);
+  await loadBillingData(); render(); notify(status==='cancelled'?'Assinatura cancelada.':status==='overdue'?'Assinatura marcada como vencida.':'Assinatura reativada.');
+}
+async function registerPayment(e,merchantId){
+  e.preventDefault(); const f=new FormData(e.target);
+  const {data,error}=await sb.rpc('admin_register_subscription_payment',{
+    p_merchant_id:merchantId,p_amount_cents:Math.round(Number(f.get('amount')||0)*100),
+    p_paid_on:f.get('paid_on')||today(),p_method:f.get('method')||'pix',p_notes:f.get('notes')||null
+  });
+  if(error)return notify('Não consegui registrar o pagamento: '+error.message);
+  await loadBillingData(); render();
+  const result=Array.isArray(data)?data[0]:data;
+  notify(`Pagamento registrado. Novo vencimento: ${fmtDate(result?.next_due_date)}.`);
+}
+function chargeMerchant(merchantId){
+  const merchant=state.merchants.find(m=>m.id===merchantId); const sub=subscriptionFor(merchantId);
+  if(!merchant||!sub)return notify('Não encontrei esse comerciante.');
+  if(!(state.billingSettings?.pix_key))return notify('Cadastre sua chave Pix em “Minha chave Pix” antes de cobrar.');
+  if(!merchant.whatsapp_number)return notify('Esse comerciante ainda não cadastrou o WhatsApp do negócio. Use “Copiar cobrança”.');
+  window.location.href=waLink(merchant.whatsapp_number,chargeMessage(merchant,sub));
+}
+function subscriptionSettingsHtml(){
+  const sub=state.mySubscription;
+  const pix=state.billingInstructions||{};
+  if(!sub){
+    return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, plano Essencial ${money(4990)}/mês por Pix manual.`}</p></div>`;
+  }
+  return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2>
+  <div class="compact-meta"><span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span><span>Plano ${esc(sub.plan_name||'Essencial')}</span><span>${money(sub.amount_cents)}/mês</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span></div>
+  ${Number(sub.amount_cents||0)>0&&sub.status!=='cancelled'?`<h3 style="margin-top:14px">Como pagar</h3><p class="muted">Nesta fase o pagamento é <strong>Pix manual</strong>: pague na chave abaixo e envie o comprovante no WhatsApp do Retenly para confirmar e renovar por mais 30 dias.</p>${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}<div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}). Segue o comprovante.`)}">Enviar comprovante</a></div>`:'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar.</p>'}`:''}
+  </div>`;
+}
 function settingsView(){
   const m=state.merchant;
-  return `<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
+  return `${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
@@ -1622,9 +1816,9 @@ function adminView(){
   const metricsTable = state.adminMetrics.length
     ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
+  return `${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
-async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);state.tab='painel';render();}
+async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
 function renderTerms(){
   app.innerHTML=`<section class="hero"><h1>Termos e privacidade básicos</h1><p>Texto inicial para piloto. Antes de vender em escala, revise com advogado/contador.</p></section>
   <div class="card"><h2>Uso do Retenly</h2><p>O Retenly ajuda o comerciante a chamar clientes existentes/autorizados pelo WhatsApp, registrar respostas e medir retorno/receita. O envio nesta fase é assistido pelo próprio comerciante.</p>

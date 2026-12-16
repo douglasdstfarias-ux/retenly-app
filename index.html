@@ -98,6 +98,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .antiban-box{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:14px;padding:12px 14px;margin:12px 0}.antiban-box strong{display:block;margin-bottom:4px}.antiban-box ul{margin:6px 0 0;padding-left:18px}.antiban-box li{margin:2px 0}.notice{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:var(--radius);padding:16px 18px;font-size:.96rem}
 .notice.success{border-color:var(--brand);background:var(--surface2);color:var(--ink)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.pay-code{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:2px dashed var(--brand);border-radius:14px;padding:12px 14px;margin:10px 0;background:var(--surface2)}.pay-code strong{font-size:1.35rem;letter-spacing:.06em}.pay-pending{border:2px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:var(--radius);padding:16px 18px;margin-bottom:16px}.pay-pending h2{margin:0 0 6px}
 .foot{color:var(--muted);font-size:.9rem;text-align:center;padding:28px 16px 34px}
 .import-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:12px;margin:14px 0}
 .import-methods>div{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -248,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.19";
+window.RETENLY_VERSION = "20261216.20";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -949,12 +950,17 @@ async function loadBillingData(){
       state.billingSettings=settings.data||null;
       state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
     }else if(state.merchant){
-      const [sub,instructions]=await Promise.all([
+      const [sub,instructions,payments]=await Promise.all([
         sb.from('subscriptions').select('*').eq('merchant_id',state.merchant.id).maybeSingle(),
-        sb.rpc('get_billing_instructions')
+        sb.rpc('get_billing_instructions'),
+        sb.from('subscription_payments').select('*').eq('merchant_id',state.merchant.id).order('paid_on',{ascending:false}).limit(50)
       ]);
       if(sub.error) throw sub.error;
       state.subscriptions=sub.data?[sub.data]:[];
+      // Declarações "Já paguei" do próprio negócio (pendente/confirmada/
+      // recusada). Se a leitura falhar, o registro local deste aparelho
+      // continua valendo — não derruba a assinatura por isso.
+      state.subscriptionPayments=(payments&&!payments.error)?(payments.data||[]):[];
       state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
     }
     state.mySubscription=state.subscriptions.find(x=>x.merchant_id===state.merchant?.id)||null;
@@ -1223,7 +1229,7 @@ function renderCreateMerchant(){
 async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
-  if(isAdminView()) items.unshift(['admin','Admin Douglas']);
+  if(isAdminView()){const pend=typeof pendingPaymentDeclarations==='function'?pendingPaymentDeclarations().length:0;items.unshift(['admin','Admin Douglas'+(pend?` 💸${pend}`:'')]);}
   return `<nav class="tabs" aria-label="Abas do Retenly">${items.map(([id,label])=>`<button type="button" data-tab="${id}" class="${state.tab===id?'active':''}" ${state.tab===id?'aria-current="page"':''} onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
 }
 // A barra de abas rola na horizontal no celular. Como cada render recria a
@@ -1468,6 +1474,15 @@ function renderApp(){
   }
   const m=metrics();
   let body='';
+  // Mensalidade vencida sem pagamento confirmado nem provisório ativo:
+  // tela acolhedora de pagamento em vez de tela morta (Tutorial e
+  // Configurações continuam acessíveis). Admin na própria visão não trava;
+  // na prévia, a trava aparece como o comerciante vê.
+  if(typeof subscriptionAccessBlocked==='function'&&subscriptionAccessBlocked()&&!['tutorial','ajustes'].includes(state.tab)){
+    app.innerHTML=`<section class="hero">${state.tab==='painel'&&!isAdminView()?merchantCoverHtml():`<h1>${esc(state.merchant.business_name)}</h1>`}${merchantSwitcher()}</section>${tabs()}${paymentBlockedHtml()}`;
+    anchorActiveTabSoon();
+    return;
+  }
   if(state.tab==='admin'&&isAdminView()) body=adminView();
   else if(state.tab==='captar') body=captureView();
   else if(state.tab==='contatos') body=contactsView();
@@ -1484,7 +1499,7 @@ function renderApp(){
   const heroInner = (state.tab==='painel'&&!isAdminView())
     ? merchantCoverHtml()
     : `<h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}`;
-  app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${body}`;
+  app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${typeof provisionalAccessBannerHtml==='function'?provisionalAccessBannerHtml():''}${body}`;
   anchorActiveTabSoon();
 }
 
@@ -4484,6 +4499,9 @@ function tutorialHtml(){
     <li><strong>Colar lista:</strong> nomes e telefones só de clientes, um por linha.</li>
     <li>Na prévia da importação, desmarque quem não é cliente e salve só os selecionados. Quem pediu SAIR nunca é reativado por importação.</li></ul>
   <p>O WhatsApp não exporta sua lista de clientes nem etiquetas para outro sistema; por isso usamos essas fontes.</p>`)}
+  ${topic('💳 Mensalidade, código de pagamento e “Já paguei”',`<p>Sua assinatura fica em <strong>⚙️ → Assinatura</strong>, com um <strong>código de pagamento</strong> só do seu negócio (ex.: RTN-AB12CD). Ao pagar a mensalidade por Pix, coloque esse código na <strong>descrição/mensagem do Pix</strong> — é ele que mostra que o pagamento é seu.</p>
+  <p>Pagou? Toque em <strong>“✅ Já paguei — liberar meu acesso”</strong>, informe valor e data do Pix e seu acesso libera <strong>na hora, provisoriamente por 48h</strong>, enquanto confirmamos o pagamento. Você não fica bloqueado esperando alguém ver o comprovante.</p>
+  <p>Se o provisório vencer sem confirmação ou o pagamento for recusado, o próximo “Já paguei” só registra e o acesso libera após a confirmação — por isso o código no Pix e o comprovante continuam importantes. Em breve, com gateway Pix, a confirmação passa a ser automática.</p>`)}
   ${topic('🔒 Dados, privacidade e SAIR',`<p>Em Clientes você corrige cadastro, exporta CSV e exclui contato com confirmação. Origem, autorização e qualidade da data da última visita ficam visíveis. Quem pede SAIR fica em opt-out persistente. Sem data confiável, o cliente é “histórico desconhecido”, não inativo confirmado.</p>
   <p>O envio nesta fase é assistido pelo seu WhatsApp. Leitura automática das respostas e aviso com o app fechado chegam com a automação oficial, em fase seguinte.</p>`)}`;
 }
@@ -4569,7 +4587,7 @@ async function shareInvite(){
 function chargeMessage(merchant,sub){
   const pix=state.billingSettings||state.billingInstructions||{};
   const due=sub.next_due_date||sub.pilot_ends_at;
-  return `Oi, ${merchant.business_name}! Aqui é o Douglas, do Retenly.\n\nSua mensalidade do plano ${sub.plan_name||'Essencial'} é ${money(sub.amount_cents)}${due?`, com vencimento em ${fmtDate(due)}`:''}.\n\nPagamento por Pix nesta fase:\nChave Pix: ${pix.pix_key||'(cadastrar no Admin)'}\n${pix.pix_receiver_name?`Recebedor: ${pix.pix_receiver_name}\n`:''}${pix.instructions?`${pix.instructions}\n`:''}\nDepois de pagar, me manda o comprovante por aqui que eu confirmo e renovo seu acesso por mais 30 dias. Obrigado!`;
+  return `Oi, ${merchant.business_name}! Aqui é o Douglas, do Retenly.\n\nSua mensalidade do plano ${sub.plan_name||'Essencial'} é ${money(sub.amount_cents)}${due?`, com vencimento em ${fmtDate(due)}`:''}.\n\nPagamento por Pix nesta fase:\nChave Pix: ${pix.pix_key||'(cadastrar no Admin)'}\n${pix.pix_receiver_name?`Recebedor: ${pix.pix_receiver_name}\n`:''}IMPORTANTE: coloque o código ${merchantPaymentCode(merchant.id)} na descrição/mensagem do Pix — é ele que identifica que o pagamento é do seu negócio.\n${pix.instructions?`${pix.instructions}\n`:''}\nDepois de pagar, toque em “Já paguei” na tela de Assinatura do Retenly: seu acesso libera na hora enquanto eu confirmo. Obrigado!`;
 }
 function subscriptionFor(merchantId){ return state.subscriptions.find(s=>s.merchant_id===merchantId)||null; }
 function billingAdminHtml(){
@@ -4583,15 +4601,15 @@ function billingAdminHtml(){
     const merchant=merchantById[sub.merchant_id]||{business_name:'Negócio',whatsapp_number:''};
     const history=state.subscriptionPayments.filter(p=>p.merchant_id===sub.merchant_id).slice(0,5);
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(merchant.business_name)} <span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span></div>
-    <div class="compact-meta"><span>${esc(sub.plan_name||'Essencial')} · ${money(sub.amount_cents)}/mês</span><span>origem ${esc(sub.origin||'direto')}</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span>${sub.last_paid_at?`<span>último pagamento ${fmtDate(sub.last_paid_at)}</span>`:''}</div>
+    <div class="compact-meta"><span>${esc(sub.plan_name||'Essencial')} · ${money(sub.amount_cents)}/mês</span><span>código ${esc(merchantPaymentCode(sub.merchant_id))}</span><span>origem ${esc(sub.origin||'direto')}</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span>${sub.last_paid_at?`<span>último pagamento ${fmtDate(sub.last_paid_at)}</span>`:''}</div>
     <details class="inline-fold"><summary>Editar plano, registrar pagamento e histórico</summary>
       <form onsubmit="saveSubscription(event,'${sub.id}')" style="margin-top:10px"><div class="split"><label>Plano<input name="plan_name" value="${esc(sub.plan_name||'Essencial')}"></label><label>Valor mensal (R$)<input name="amount" type="number" step="0.01" min="0" value="${Number(sub.amount_cents||0)/100}"></label></div><div class="split"><label>Status<select name="status">${Object.entries(SUB_STATUS).map(([v,l])=>`<option value="${v}" ${sub.status===v?'selected':''}>${l}</option>`).join('')}</select></label><label>Próximo vencimento<input name="next_due_date" type="date" value="${esc(String(sub.next_due_date||'').slice(0,10))}"></label></div><button class="secondary">Salvar assinatura</button></form>
       <form onsubmit="registerPayment(event,'${sub.merchant_id}')" style="margin-top:12px"><h3>Registrar pagamento recebido</h3><div class="split"><label>Valor recebido (R$)<input name="amount" type="number" step="0.01" min="0" value="${Number(sub.amount_cents||0)/100}"></label><label>Data<input name="paid_on" type="date" value="${today()}"></label></div><label>Método<select name="method"><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="cartao">Cartão</option><option value="transferencia">Transferência</option><option value="outro">Outro</option></select></label><label>Observação<input name="notes" placeholder="Ex.: comprovante recebido no WhatsApp"></label><button>Confirmar recebimento e renovar +30 dias</button></form>
-      <h3 style="margin-top:14px">Histórico</h3>${history.length?history.map(p=>`<p class="muted" style="margin:4px 0">${fmtDate(p.paid_on)} · ${money(p.amount_cents)} · ${esc(p.method)}${p.notes?` · ${esc(p.notes)}`:''}</p>`).join(''):'<p class="muted">Nenhum pagamento registrado.</p>'}
+      <h3 style="margin-top:14px">Histórico</h3>${history.length?history.map(p=>`<p class="muted" style="margin:4px 0">${fmtDate(p.paid_on)} · ${money(p.amount_cents)} · ${esc(p.method)} · ${isPendingPayment(p)?'⏳ aguardando confirmação':isRejectedPayment(p)?'recusado':'confirmado'}${p.notes?` · ${esc(p.notes)}`:''}</p>`).join(''):'<p class="muted">Nenhum pagamento registrado.</p>'}
     </details></div>
     <div class="compact-actions"><button type="button" onclick="chargeMerchant('${sub.merchant_id}')">Cobrar no WhatsApp</button><button type="button" class="secondary" onclick="copyText(chargeMessage(state.merchants.find(m=>m.id==='${sub.merchant_id}'),subscriptionFor('${sub.merchant_id}')))">Copiar cobrança</button>${effectiveSubStatus(sub)!=='overdue'?`<button type="button" class="warn" onclick="setSubscriptionStatus('${sub.id}','overdue')">Marcar vencido</button>`:''}${sub.status!=='cancelled'?`<button type="button" class="danger" onclick="setSubscriptionStatus('${sub.id}','cancelled')">Cancelar</button>`:`<button type="button" onclick="setSubscriptionStatus('${sub.id}','active')">Reativar</button>`}</div></div>`;
   }).join('');
-  return `<div class="card" style="margin-bottom:16px"><h2>Assinaturas e mensalidades</h2>
+  return `${pendingPaymentsAdminHtml()}<div class="card" style="margin-bottom:16px"><h2>Assinaturas e mensalidades</h2>
   <p class="muted">Cobrança <strong>manual por Pix</strong> nesta fase — sem gateway pago e sem fingir débito automático. Você cobra no WhatsApp, recebe o comprovante e registra aqui; o vencimento renova +30 dias. A estrutura já guarda plano, origem e histórico para ligar um gateway depois.</p>
   <div class="grid"><div><div class="label">Recebido neste mês</div><div class="metric">${money(receivedMonth)}</div></div><div><div class="label">Piloto</div><div class="metric">${counts.pilot}</div></div><div><div class="label">Ativos</div><div class="metric">${counts.active}</div></div><div><div class="label">Vencidos</div><div class="metric">${counts.overdue}</div></div></div>
   <details class="fold" ${pix.pix_key?'':'open'}><summary>Minha chave Pix para receber mensalidades</summary><form onsubmit="saveBillingSettings(event)" style="margin-top:10px"><label>Chave Pix<input name="pix_key" value="${esc(pix.pix_key||'')}" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></label><label>Nome do recebedor<input name="pix_receiver_name" value="${esc(pix.pix_receiver_name||'')}" placeholder="Nome que aparece no Pix"></label><label>Instruções para o comerciante<textarea name="instructions" placeholder="Ex.: envie o comprovante neste WhatsApp após pagar.">${esc(pix.instructions||'')}</textarea></label><button>Salvar chave Pix</button><p class="muted">Só o Admin altera. O comerciante vê a chave e as instruções na assinatura dele.</p></form></details>
@@ -4636,15 +4654,244 @@ function chargeMerchant(merchantId){
   if(!merchant.whatsapp_number)return notify('Esse comerciante ainda não cadastrou o WhatsApp do negócio. Use “Copiar cobrança”.');
   window.location.href=waLink(merchant.whatsapp_number,chargeMessage(merchant,sub));
 }
+// ---------- Pagamento identificado + desbloqueio provisório ----------
+// Problema real: o comerciante paga o Pix manual, corre ansioso para usar
+// e, se o dono não viu o pagamento (celular fechado), o app continua
+// bloqueado. Solução desta fase, sem gateway:
+// 1) código curto e único por negócio (RTN-XXXXXX) para ir na descrição
+//    do Pix — o dono sabe de qual conta veio o dinheiro;
+// 2) botão "Já paguei": o comerciante declara valor/data e o acesso
+//    DESBLOQUEIA PROVISORIAMENTE por 48h enquanto o admin confirma;
+// 3) o admin vê "💸 Pagamentos aguardando confirmação" e confirma
+//    (renova 30 dias) ou recusa (volta o bloqueio).
+// Anti-abuso: uma declaração pendente por vez; se o provisório expirar
+// sem confirmação ou for recusado, o próximo "Já paguei" só registra —
+// o desbloqueio passa a exigir a confirmação do admin.
+// Persistência: tenta subscription_payments com status
+// 'pending_confirmation'; se o banco/RLS recusar, guarda neste aparelho
+// (localStorage por negócio) — limitação honesta do piloto: declaração
+// só-local não aparece no aparelho do admin, por isso o código no Pix e
+// o comprovante continuam importantes.
+// FUTURO (quando houver CNPJ/conta): gateway Pix com webhook
+// (Mercado Pago/Asaas) confirma na hora e aposenta o provisório —
+// a declaração vira só contingência. Não implementar gateway agora.
+const PROVISIONAL_HOURS=48;
+function merchantPaymentCode(merchantId){
+  const raw=String(merchantId||'');
+  let h1=0x811c9dc5,h2=0x01000193;
+  for(let i=0;i<raw.length;i++){const c=raw.charCodeAt(i);h1=Math.imul(h1^c,0x01000193)>>>0;h2=Math.imul(h2+c,0x85ebca6b)>>>0;}
+  const alphabet='ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  let code='';let x=h1^h2;
+  for(let i=0;i<6;i++){x=Math.imul(x^(x>>>13),0x5bd1e995)>>>0;code+=alphabet[x%alphabet.length];}
+  return 'RTN-'+code;
+}
+function paymentDeclarationKey(merchantId){return 'retenlyPaymentDeclaration:'+merchantId;}
+function provisionalBlockedKey(merchantId){return 'retenlyProvisionalBlocked:'+merchantId;}
+function localPaymentDeclaration(merchantId){
+  try{return JSON.parse(localStorage.getItem(paymentDeclarationKey(merchantId))||'null');}catch(e){return null;}
+}
+function saveLocalPaymentDeclaration(merchantId,decl){
+  try{localStorage.setItem(paymentDeclarationKey(merchantId),JSON.stringify(decl));}catch(e){}
+}
+function provisionalAbuseBlocked(merchantId){
+  try{return localStorage.getItem(provisionalBlockedKey(merchantId))==='1';}catch(e){return false;}
+}
+function setProvisionalAbuseBlocked(merchantId,on){
+  try{on?localStorage.setItem(provisionalBlockedKey(merchantId),'1'):localStorage.removeItem(provisionalBlockedKey(merchantId));}catch(e){}
+}
+function isPendingPayment(p){return /^pending/.test(String(p?.status||'').toLowerCase());}
+function isRejectedPayment(p){return /reject|recus/.test(String(p?.status||'').toLowerCase());}
+// Declaração vigente do negócio (banco ou aparelho), já resolvendo a
+// expiração do provisório: pendente há mais de 48h sem confirmação vira
+// expirada e trava o próximo provisório (anti-abuso).
+function currentPaymentDeclaration(merchantId){
+  const now=Date.now();
+  const db=(state.subscriptionPayments||[]).filter(p=>p.merchant_id===merchantId);
+  const dbPending=db.find(isPendingPayment)||null;
+  const local=localPaymentDeclaration(merchantId);
+  if(db.some(isRejectedPayment)) setProvisionalAbuseBlocked(merchantId,true);
+  if(local&&local.status==='pending'&&local.provisional_until&&new Date(local.provisional_until).getTime()<now&&!dbPending){
+    local.status='expired'; saveLocalPaymentDeclaration(merchantId,local);
+    setProvisionalAbuseBlocked(merchantId,true);
+  }
+  if(dbPending){
+    const declaredAt=dbPending.created_at?new Date(dbPending.created_at).getTime():new Date(String(dbPending.paid_on||'').slice(0,10)+'T12:00:00').getTime();
+    const until=local&&local.status==='pending'&&local.provisional_until?local.provisional_until:new Date(declaredAt+PROVISIONAL_HOURS*3600*1000).toISOString();
+    if(new Date(until).getTime()<now&&!(local&&local.provisional_granted===false)){
+      // Provisório do banco também expira: sem confirmação em 48h, trava.
+      if(local&&local.status==='pending'){local.status='expired';saveLocalPaymentDeclaration(merchantId,local);}
+      setProvisionalAbuseBlocked(merchantId,true);
+      return {source:'db',payment:dbPending,code:merchantPaymentCode(merchantId),amount_cents:dbPending.amount_cents,paid_on:dbPending.paid_on,declared_at:new Date(declaredAt).toISOString(),provisional_until:until,status:'expired',provisional_granted:false};
+    }
+    return {source:'db',payment:dbPending,code:merchantPaymentCode(merchantId),amount_cents:dbPending.amount_cents,paid_on:dbPending.paid_on,payer_name:local?.payer_name||'',declared_at:new Date(declaredAt).toISOString(),provisional_until:until,status:'pending',provisional_granted:!(local&&local.provisional_granted===false)};
+  }
+  if(local) return {source:'local',...local};
+  return null;
+}
+function provisionalAccessActive(merchantId){
+  const decl=currentPaymentDeclaration(merchantId||state.merchant?.id);
+  return Boolean(decl&&decl.status==='pending'&&decl.provisional_granted!==false&&decl.provisional_until&&new Date(decl.provisional_until).getTime()>Date.now());
+}
+function subscriptionAccessBlocked(){
+  if(!state.merchant||isAdminView()) return false;
+  const sub=state.mySubscription;
+  if(!sub||Number(sub.amount_cents||0)<=0) return false;
+  const status=effectiveSubStatus(sub);
+  if(status==='cancelled') return true;
+  if(status!=='overdue') return false;
+  return !provisionalAccessActive(state.merchant.id);
+}
+function provisionalAccessBannerHtml(){
+  if(!state.merchant||isAdminView()||!provisionalAccessActive(state.merchant.id)) return '';
+  const decl=currentPaymentDeclaration(state.merchant.id);
+  const until=decl?.provisional_until?new Date(decl.provisional_until).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
+  return `<div class="notice success" style="margin-bottom:16px">✅ <strong>Acesso liberado enquanto confirmamos seu pagamento.</strong> Você declarou o Pix (${money(decl?.amount_cents)}) com o código <strong>${esc(decl?.code||merchantPaymentCode(state.merchant.id))}</strong>. Se a confirmação não chegar até ${esc(until)}, fale com o suporte para não travar de novo.</div>`;
+}
+function paymentCodeBoxHtml(merchantId){
+  const code=merchantPaymentCode(merchantId);
+  return `<div class="pay-code"><span>Seu código de pagamento</span><strong>${esc(code)}</strong><button type="button" class="secondary" onclick="copyText('${esc(code)}')">Copiar código</button></div>
+  <p class="muted">Ao pagar o Pix, coloque <strong>${esc(code)}</strong> na descrição/mensagem do Pix. É esse código que mostra para a gente que o pagamento é do seu negócio — sem ele, seu pagamento pode demorar a ser identificado.</p>`;
+}
+function declarePaymentFormHtml(sub){
+  const decl=currentPaymentDeclaration(state.merchant.id);
+  if(decl&&decl.status==='pending'){
+    return decl.provisional_granted===false
+      ? `<div class="notice" style="margin-top:14px"><strong>Pagamento declarado, aguardando confirmação.</strong> Como um provisório anterior não foi confirmado, desta vez o acesso libera assim que confirmarmos o Pix de ${money(decl.amount_cents)} (código ${esc(decl.code)}). Se já pagou, envie o comprovante ao suporte para agilizar.</div>`
+      : `<div class="notice success" style="margin-top:14px"><strong>✅ Pagamento declarado e acesso liberado provisoriamente.</strong> Estamos confirmando o Pix de ${money(decl.amount_cents)} do código ${esc(decl.code)}. Não precisa pagar de novo.</div>`;
+  }
+  const abuse=provisionalAbuseBlocked(state.merchant.id);
+  return `<form onsubmit="declareSubscriptionPayment(event)" style="margin-top:14px">
+    <h3>Já paguei o Pix</h3>
+    <p class="muted">${abuse?'Informe os dados do Pix. Como um provisório anterior não foi confirmado, o acesso libera assim que confirmarmos o pagamento.':'Informe os dados do Pix e seu acesso libera na hora, provisoriamente por 48h, enquanto confirmamos o pagamento. Sem esperar ninguém acordar. 🙂'}</p>
+    <div class="split"><label>Valor pago (R$)<input name="amount" inputmode="decimal" value="${(Number(sub.amount_cents||0)/100).toFixed(2).replace('.',',')}" required></label>
+    <label>Data do Pix<input name="paid_on" type="date" value="${today()}" required></label></div>
+    <div class="split"><label>Hora do Pix (opcional)<input name="paid_time" type="time"></label>
+    <label>Nome de quem pagou (se foi outra pessoa)<input name="payer_name" placeholder="Ex.: Maria Silva"></label></div>
+    <p class="field-error" id="declarePaymentError" role="alert" hidden></p>
+    <button>✅ Já paguei — liberar meu acesso</button></form>`;
+}
+async function declareSubscriptionPayment(e){
+  e.preventDefault();
+  if(previewWriteBlocked()) return;
+  const f=new FormData(e.target);
+  const errBox=document.getElementById('declarePaymentError');
+  const fail=msg=>{if(errBox){errBox.textContent=msg;errBox.hidden=false;}notify(msg);};
+  const parsedAmount=typeof parseScheduledBudgetCents==='function'?parseScheduledBudgetCents(f.get('amount')):null;
+  const amountCents=parsedAmount&&typeof parsedAmount==='object'?(parsedAmount.valid?parsedAmount.cents:0):Math.round(Number(String(f.get('amount')||'').replace(',','.'))*100);
+  if(!amountCents||amountCents<=0) return fail('Informe o valor pago no Pix, ex.: 49,90.');
+  const paidOn=String(f.get('paid_on')||today()).slice(0,10);
+  if(paidOn>today()) return fail('A data do Pix não pode ser no futuro. Confira a data do comprovante.');
+  const merchantId=state.merchant.id;
+  const existing=currentPaymentDeclaration(merchantId);
+  if(existing&&existing.status==='pending') return fail('Você já tem um pagamento aguardando confirmação. Não precisa declarar de novo.');
+  const granted=!provisionalAbuseBlocked(merchantId);
+  const decl={code:merchantPaymentCode(merchantId),amount_cents:amountCents,paid_on:paidOn,paid_time:String(f.get('paid_time')||''),payer_name:String(f.get('payer_name')||'').trim(),declared_at:new Date().toISOString(),provisional_until:new Date(Date.now()+PROVISIONAL_HOURS*3600*1000).toISOString(),status:'pending',provisional_granted:granted};
+  // Tenta gravar no banco para o admin ver no aparelho dele; se o
+  // banco/RLS recusar, o registro deste aparelho segura o provisório.
+  let savedToDb=false;
+  if(sb){
+    const {error}=await sb.from('subscription_payments').insert({merchant_id:merchantId,amount_cents:amountCents,paid_on:paidOn,method:'pix',status:'pending_confirmation',notes:`Código ${decl.code} · declarado pelo comerciante${decl.payer_name?` · pagador: ${decl.payer_name}`:''}${decl.paid_time?` · hora do Pix: ${decl.paid_time}`:''}`});
+    savedToDb=!error;
+  }
+  decl.saved_to_db=savedToDb;
+  saveLocalPaymentDeclaration(merchantId,decl);
+  await loadBillingData();
+  state.tab='painel'; render();
+  notify(granted
+    ? '✅ Acesso liberado enquanto confirmamos seu pagamento. Obrigado!'
+    : 'Pagamento declarado. O acesso libera assim que confirmarmos o Pix.');
+}
+// Fila do admin: declarações pendentes do banco + as locais deste aparelho
+// (sem duplicar a mesma declaração gravada nos dois lugares).
+function pendingPaymentDeclarations(){
+  const rows=[];
+  const seen=new Set();
+  (state.subscriptionPayments||[]).filter(isPendingPayment).forEach(p=>{
+    const key=[p.merchant_id,p.amount_cents,String(p.paid_on||'').slice(0,10)].join('|');
+    seen.add(key);
+    rows.push({id:p.id,source:'db',merchant_id:p.merchant_id,code:merchantPaymentCode(p.merchant_id),amount_cents:p.amount_cents,paid_on:p.paid_on,declared_at:p.created_at||p.paid_on,notes:p.notes||''});
+  });
+  (state.merchants||[]).forEach(m=>{
+    const local=localPaymentDeclaration(m.id);
+    if(!local||local.status!=='pending') return;
+    const key=[m.id,local.amount_cents,String(local.paid_on||'').slice(0,10)].join('|');
+    if(seen.has(key)) return;
+    rows.push({id:'local:'+m.id,source:'local',merchant_id:m.id,code:local.code||merchantPaymentCode(m.id),amount_cents:local.amount_cents,paid_on:local.paid_on,declared_at:local.declared_at,payer_name:local.payer_name||'',notes:local.saved_to_db?'':'declarado neste aparelho (banco não aceitou o registro)'});
+  });
+  return rows.sort((a,b)=>String(a.declared_at||'').localeCompare(String(b.declared_at||'')));
+}
+function pendingPaymentsAdminHtml(){
+  const pending=pendingPaymentDeclarations();
+  if(!pending.length) return '';
+  const merchantById=Object.fromEntries(state.merchants.map(m=>[m.id,m]));
+  const rows=pending.map(d=>{
+    const merchant=merchantById[d.merchant_id]||{business_name:'Negócio'};
+    const when=d.declared_at?new Date(d.declared_at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):fmtDate(d.paid_on);
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(merchant.business_name)} <span class="badge warn-badge">${esc(d.code)}</span></div>
+    <div class="compact-meta"><span><strong>${money(d.amount_cents)}</strong></span><span>Pix de ${fmtDate(d.paid_on)}</span><span>declarou em ${esc(when)}</span>${d.payer_name?`<span>pagador: ${esc(d.payer_name)}</span>`:''}${d.notes?`<span>${esc(d.notes)}</span>`:''}</div></div>
+    <div class="compact-actions"><button type="button" onclick="confirmDeclaredPayment('${esc(d.id)}')">✅ Confirmar e renovar +30 dias</button><button type="button" class="danger" onclick="rejectDeclaredPayment('${esc(d.id)}')">Recusar</button></div></div>`;
+  }).join('');
+  return `<div class="pay-pending"><h2>💸 Pagamentos aguardando confirmação (${pending.length})</h2>
+  <p style="margin:0 0 10px">Comerciante pagou, declarou no app e já está com acesso provisório. Confira o Pix pelo código na descrição e confirme para renovar de verdade — ou recuse se o dinheiro não caiu.</p>
+  <div class="compact-list">${rows}</div></div>`;
+}
+async function confirmDeclaredPayment(id){
+  const decl=pendingPaymentDeclarations().find(d=>String(d.id)===String(id));
+  if(!decl) return notify('Não encontrei essa declaração. Atualize a página.');
+  const {data,error}=await sb.rpc('admin_register_subscription_payment',{
+    p_merchant_id:decl.merchant_id,p_amount_cents:Number(decl.amount_cents||0),
+    p_paid_on:String(decl.paid_on||today()).slice(0,10),p_method:'pix',
+    p_notes:`Confirmado pelo Admin · código ${decl.code}${decl.payer_name?` · pagador: ${decl.payer_name}`:''}`
+  });
+  if(error) return notify('Não consegui confirmar: '+error.message);
+  if(decl.source==='db') await sb.from('subscription_payments').update({status:'confirmed'}).eq('id',decl.id);
+  const local=localPaymentDeclaration(decl.merchant_id);
+  if(local&&local.status==='pending'){local.status='confirmed';saveLocalPaymentDeclaration(decl.merchant_id,local);}
+  setProvisionalAbuseBlocked(decl.merchant_id,false);
+  await loadBillingData(); render();
+  const result=Array.isArray(data)?data[0]:data;
+  notify(`✅ Pagamento confirmado e acesso renovado. Novo vencimento: ${fmtDate(result?.next_due_date)}.`);
+}
+async function rejectDeclaredPayment(id){
+  const decl=pendingPaymentDeclarations().find(d=>String(d.id)===String(id));
+  if(!decl) return notify('Não encontrei essa declaração. Atualize a página.');
+  if(!confirm('Recusar este pagamento?\n\nO acesso provisório do comerciante volta a ficar bloqueado e o próximo "Já paguei" dele só libera com a sua confirmação.')) return;
+  if(decl.source==='db'){
+    const {error}=await sb.from('subscription_payments').update({status:'rejected'}).eq('id',decl.id);
+    if(error) return notify('Não consegui recusar: '+error.message);
+  }
+  const local=localPaymentDeclaration(decl.merchant_id);
+  if(local&&local.status==='pending'){local.status='rejected';saveLocalPaymentDeclaration(decl.merchant_id,local);}
+  setProvisionalAbuseBlocked(decl.merchant_id,true);
+  await loadBillingData(); render();
+  notify('Pagamento recusado. O comerciante volta ao bloqueio até pagar e você confirmar.');
+}
+function paymentBlockedHtml(){
+  const sub=state.mySubscription;
+  const cancelled=effectiveSubStatus(sub)==='cancelled';
+  return `<div class="card" style="margin-bottom:16px"><h2>${cancelled?'Sua assinatura está cancelada':'Sua mensalidade venceu — vamos resolver rapidinho? 🙂'}</h2>
+  <p class="muted">${cancelled?'Para voltar a usar o Retenly, fale com o suporte e a gente reativa seu acesso.':`Seu plano ${esc(sub.plan_name||'Essencial')} de <strong>${money(sub.amount_cents)}/mês</strong> venceu em ${fmtDate(sub.next_due_date||sub.pilot_ends_at)}. Pagou o Pix? Toque em “Já paguei” abaixo e seu acesso libera na hora, enquanto confirmamos — sem ficar esperando ninguém ver o pagamento.`}</p>
+  ${subscriptionPaymentHtml(sub)}
+  </div>`;
+}
+function subscriptionPaymentHtml(sub){
+  const pix=state.billingInstructions||state.billingSettings||{};
+  if(!sub||Number(sub.amount_cents||0)<=0||sub.status==='cancelled') return '';
+  return `<h3 style="margin-top:14px">Como pagar</h3>
+  ${paymentCodeBoxHtml(state.merchant.id)}
+  ${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}
+  <div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}), código ${merchantPaymentCode(state.merchant.id)}. Segue o comprovante.`)}">Enviar comprovante</a></div>`
+  :'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar — e mesmo assim já pode declarar abaixo se já tiver pago.</p>'}
+  ${declarePaymentFormHtml(sub)}`;
+}
 function subscriptionSettingsHtml(){
   const sub=state.mySubscription;
-  const pix=state.billingInstructions||{};
   if(!sub){
     return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, plano Essencial ${money(4990)}/mês por Pix manual.`}</p></div>`;
   }
   return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2>
   <div class="compact-meta"><span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span><span>Plano ${esc(sub.plan_name||'Essencial')}</span><span>${money(sub.amount_cents)}/mês</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span></div>
-  ${Number(sub.amount_cents||0)>0&&sub.status!=='cancelled'?`<h3 style="margin-top:14px">Como pagar</h3><p class="muted">Pix manual: pague na chave abaixo e envie o comprovante para confirmar e renovar por 30 dias.</p>${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}<div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}). Segue o comprovante.`)}">Enviar comprovante</a></div>`:'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar.</p>'}`:''}
+  ${subscriptionPaymentHtml(sub)}
   </div>`;
 }
 

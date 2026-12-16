@@ -86,3 +86,34 @@ curl -X POST https://<projeto>.supabase.co/functions/v1/whatsapp-send \
   cliente e pausa de segurança por SAIR/negativas.
 - Número do comerciante é o número do comércio dele: nenhuma automação
   pode colocar esse número em risco por volume ou lista sem consentimento.
+
+## Kapso (sandbox) — ligação preparada em 16/12/2026
+
+A Kapso espelha a API da Meta e tem sandbox gratuito. Código pronto:
+- `supabase/functions/kapso-webhook` — recebe eventos da Kapso (formato
+  próprio `whatsapp.message.*` ou cru da Meta, kind "meta"), valida
+  HMAC `X-Webhook-Signature`, grava em `whatsapp_events`/`replies`/`sends`,
+  classifica e respeita SAIR. Parser puro em `_shared/kapso.ts`,
+  testes em `tests/kapso.test.mjs`.
+- `supabase/functions/kapso-send` — envia texto (janela 24h) ou template
+  via `https://api.kapso.ai/meta/whatsapp/v24.0/{phone_number_id}/messages`
+  com `X-API-Key`; bloqueia opt-out e registra em `sends`.
+
+Ativação (painéis, sem expor secrets no chat/repo):
+1. Kapso → Integrations → API keys → criar chave do projeto Default.
+2. Supabase → Edge Functions → Secrets: `KAPSO_API_KEY`,
+   `KAPSO_PHONE_NUMBER_ID` (ID do número sandbox no painel da Kapso),
+   `KAPSO_WEBHOOK_SECRET` (valor inventado, mesmo do passo 4),
+   `WHATSAPP_SEND_SECRET` (valor inventado),
+   `RETENLY_POC_MERCHANT_ID` (UUID do comerciante de teste).
+3. Deploy: `supabase functions deploy kapso-webhook --no-verify-jwt` e
+   `kapso-send --no-verify-jwt` (ou pelo painel do Supabase).
+   Webhook URL: `https://laaewdnfzxozgzlmrffp.supabase.co/functions/v1/kapso-webhook`
+4. Kapso → número sandbox → Webhooks → novo webhook kind `kapso`, URL acima,
+   eventos `whatsapp.message.received`, `whatsapp.message.sent`,
+   `whatsapp.message.delivered`, `whatsapp.message.read`,
+   `whatsapp.message.failed`, secret_key = `KAPSO_WEBHOOK_SECRET`.
+5. Teste: celular cadastrado como contato autorizado manda texto/áudio/
+   figurinha/SAIR para o sandbox; conferir `replies` classificado e
+   opt-out; responder via `kapso-send` com texto.
+Regras: só sandbox na POC; nunca conectar número real/barbearia; nada pago.

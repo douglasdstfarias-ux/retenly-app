@@ -47,13 +47,64 @@ export function phoneVariants(value: string): string[] {
   return [...variants].filter(Boolean);
 }
 
+// --- Respostas só com emoji -------------------------------------------------
+// No contexto da chamada (QUERO/SAIR), emoji positivo forte sozinho é um "sim":
+// cliente quente. Emoji negativo nunca vira SAIR (opt-out só com palavra
+// explícita, por segurança/LGPD). Ambíguo é registrado como "outra".
+const EMOJI_POSITIVE = new Set([..."👍❤😍🔥👏🙌💪😊😀🤩✅👌🫶"]);
+const EMOJI_NEGATIVE = new Set([..."👎😡😤🙄😒"]);
+const EMOJI_THANKS = new Set([..."🙏"]);
+const EMOJI_AMBIGUOUS = new Set([..."😂🤣😅🤔👀"]);
+
+export interface EmojiSignal {
+  positive: number;
+  negative: number;
+  thanks: number;
+  ambiguous: number;
+  hasText: boolean;
+}
+
+// Remove variation selectors, ZWJ e tons de pele para reconhecer 👍🏽, ❤️ etc.
+export function analyzeEmoji(raw: string): EmojiSignal {
+  const stripped = String(raw || "").replace(/[\uFE0E\uFE0F\u200D\u{1F3FB}-\u{1F3FF}]/gu, "");
+  const signal: EmojiSignal = {
+    positive: 0,
+    negative: 0,
+    thanks: 0,
+    ambiguous: 0,
+    hasText: /[\p{L}\p{N}]/u.test(stripped),
+  };
+  for (const ch of stripped) {
+    if (EMOJI_POSITIVE.has(ch)) signal.positive++;
+    else if (EMOJI_NEGATIVE.has(ch)) signal.negative++;
+    else if (EMOJI_THANKS.has(ch)) signal.thanks++;
+    else if (EMOJI_AMBIGUOUS.has(ch)) signal.ambiguous++;
+  }
+  return signal;
+}
+
+// Intenção de uma resposta sem texto (só emoji/símbolos). null = sem sinal.
+export function emojiOnlyIntent(signal: EmojiSignal): ReplyIntent | null {
+  if (signal.positive > signal.negative) return "quer_agendar";
+  if (signal.negative > signal.positive) return "nao_agora";
+  if (signal.positive > 0) return "outra"; // positivo e negativo empatados
+  if (signal.thanks > 0) return "agradecimento";
+  if (signal.ambiguous > 0) return "outra";
+  return null;
+}
+
 const MOTIVO =
   /\b(mudei|me mudei|viajando|viagem|doente|doenca|sem dinheiro|sem grana|aperto|desempregad|fiz em outro|fui em outro|ja fiz|ja cortei|ja resolvi|nao moro mais|longe|gravida|gestante|operacao|cirurgia|internad)/;
 
 export function classifyReply(raw: string): ReplyIntent {
-  const t = normalizeText(raw);
+  const emoji = analyzeEmoji(raw);
+  // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
+  const t = normalizeText(raw)
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   const clean = t.replace(/[.!?]+$/, "").trim();
-  if (!clean) return "outra";
+  if (!emoji.hasText) return emojiOnlyIntent(emoji) || "outra";
 
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
   if (
@@ -93,7 +144,7 @@ export function classifyReply(raw: string): ReplyIntent {
   if (motivo) return "motivo";
   if (agradecimento) return "agradecimento";
   if (naoAgora) return "nao_agora";
-  if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e)/.test(t)) {
+  if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
     return "preco";
   }
   if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t)) {

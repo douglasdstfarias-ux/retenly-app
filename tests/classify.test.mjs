@@ -12,6 +12,29 @@ assert.equal(classifyReply("obrigado, mas me mudei de cidade"), "agradecimento")
 assert.equal(classifyReply("não posso hoje, mas quero sábado"), "quer_agendar");
 assert.equal(classifyReply(""), "outra");
 
+// Respostas só com emoji (cliente que responde sem digitar)
+assert.equal(classifyReply("👍"), "quer_agendar");
+assert.equal(classifyReply("❤️"), "quer_agendar");
+assert.equal(classifyReply("👍🏽"), "quer_agendar"); // tom de pele
+assert.equal(classifyReply("😍😍🔥"), "quer_agendar");
+assert.equal(classifyReply("🙏👍"), "quer_agendar"); // positivo domina o obrigado
+assert.equal(classifyReply("👎"), "nao_agora"); // negativo nunca vira SAIR
+assert.equal(classifyReply("😡"), "nao_agora");
+assert.equal(classifyReply("😂"), "outra"); // ambíguo: registrado, sem inventar intenção
+assert.equal(classifyReply("🤔"), "outra");
+assert.equal(classifyReply("🙏"), "agradecimento");
+assert.equal(classifyReply("👍👎"), "outra"); // empate não vira cliente quente
+
+// Emoji junto com texto: o texto manda, o emoji reforça
+assert.equal(classifyReply("quero 😍"), "quer_agendar");
+assert.equal(classifyReply("sim 👍"), "quer_agendar");
+assert.equal(classifyReply("agora não 👍"), "nao_agora");
+assert.equal(classifyReply("talvez 👍"), "outra");
+assert.equal(classifyReply("obrigado 👍"), "agradecimento");
+assert.equal(classifyReply("quanto? 💰"), "preco");
+assert.equal(classifyReply("SAIR 😡"), "sair"); // SAIR sempre vence
+assert.equal(classifyReply("💰"), "outra");
+
 assert.equal(normalizePhoneBR("(81) 99999-1234"), "5581999991234");
 assert.equal(normalizePhoneBR("5581999991234"), "5581999991234");
 assert.ok(phoneVariants("5581999991234").includes("81999991234"));

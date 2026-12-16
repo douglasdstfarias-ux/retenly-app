@@ -1,6 +1,7 @@
 // Retenly — webhook da WhatsApp Cloud API (prova de conceito)
 //
-// Recebe da Meta: status de entrega/leitura e respostas de texto e áudio.
+// Recebe da Meta: status de entrega/leitura e respostas de texto, áudio,
+// figurinha, imagem/GIF, vídeo e reação (emoji).
 // Grava em sends/replies, classifica a intenção e respeita o SAIR (opt-out).
 //
 // Secrets necessários (supabase secrets set):
@@ -142,6 +143,8 @@ async function handleMessage(
 
   let rawText = "";
   let transcription: string | null = null;
+  // Texto usado na classificação; mídia sem legenda não inventa intenção.
+  let classifyText: string | null = null;
   if (type === "text") {
     rawText = String((message.text as Record<string, unknown>)?.body || "");
   } else if (type === "audio") {
@@ -155,11 +158,30 @@ async function handleMessage(
     rawText = String(
       interactive?.button_reply?.title || interactive?.list_reply?.title || "",
     );
+  } else if (type === "sticker") {
+    const sticker = message.sticker as Record<string, unknown> | undefined;
+    rawText = sticker?.animated ? "[figurinha animada]" : "[figurinha]";
+    classifyText = ""; // engajamento registrado, intenção desconhecida
+  } else if (type === "image" || type === "video") {
+    const media = message[type] as Record<string, unknown> | undefined;
+    const caption = String(media?.caption || "").trim();
+    const isGif = String(media?.mime_type || "").toLowerCase() === "image/gif" ||
+      media?.gif === true;
+    const label = isGif ? "[GIF]" : type === "image" ? "[imagem]" : "[vídeo]";
+    rawText = caption ? `${label} ${caption}` : label;
+    classifyText = caption; // legenda classifica como texto; sem legenda, outra
+  } else if (type === "reaction") {
+    const emoji = String(
+      (message.reaction as Record<string, unknown>)?.emoji || "",
+    ).trim();
+    rawText = emoji ? `[reação ${emoji}]` : "[reação removida]";
+    classifyText = emoji; // reação usa a classificação de emoji
   } else {
     rawText = `[mensagem do tipo ${type} recebida]`;
+    classifyText = "";
   }
 
-  const intent = classifyReply(transcription || rawText);
+  const intent = classifyReply(classifyText ?? transcription ?? rawText);
 
   // Liga a resposta ao envio mais recente deste contato, se houver.
   const { data: lastSend } = await supabase

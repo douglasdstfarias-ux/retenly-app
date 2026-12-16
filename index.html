@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.24";
+window.RETENLY_VERSION = "20261216.25";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -3441,7 +3441,7 @@ async function authorizePendingContacts(btn){
 // consentimento do prospect e NÃO conta no limite diário anti-banimento.
 // Envios normais continuam com toda a proteção (guardDirectWhatsApp /
 // guardQueueWhatsApp intactos).
-let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',seen:'seen',message:'',messageDirty:false};
+let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',seen:'seen',message:'',messageDirty:false,contactId:''};
 function demoBusinessLabel(){
   const typed=String(demoForm.business||'').trim();
   if(typed) return typed;
@@ -3521,6 +3521,95 @@ function guardDemoWhatsApp(event){
   if(link) link.href=demoWhatsAppHref();
   return true;
 }
+
+function searchDemoClients(query,limit=8){
+  // Prospect pode já estar nos contatos (ex.: Júnior França). Busca sem
+  // acento/caixa e por partes do nome, reaproveitando matchesSearch.
+  const qDigits=String(query||'').replace(/\D/g,'');
+  return (state.contacts||[]).slice()
+    .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))
+    .filter(c=>{
+      const byName=String(query||'').trim()!==''&&matchesSearch(query,c.name);
+      const byPhone=qDigits.length>=3&&digits(c.phone).includes(qDigits.replace(/^55(?=\d{10,11}$)/,''));
+      return byName||byPhone;
+    }).slice(0,limit);
+}
+function hideDemoClientSuggestions(){
+  const box=document.getElementById('demoClientSuggestions');
+  const input=document.getElementById('demoName');
+  if(box) box.hidden=true;
+  if(input) input.setAttribute('aria-expanded','false');
+}
+function demoClientFocusOut(event){
+  if(event.currentTarget.contains(event.relatedTarget)) return;
+  setTimeout(()=>{ if(!document.querySelector('.demo-picker:focus-within')) hideDemoClientSuggestions(); },120);
+}
+function demoClientSearch(input){
+  const box=document.getElementById('demoClientSuggestions');
+  const hint=document.getElementById('demoNameHint');
+  if(!box||!input) return;
+  const selected=demoForm.contactId?(state.contacts||[]).find(c=>String(c.id)===String(demoForm.contactId)):null;
+  if(selected&&input.value.trim()===String(selected.name||'').trim()){ hideDemoClientSuggestions(); return; }
+  // Digitou de novo: seleção anterior não vale até tocar num nome.
+  // Nome livre continua valendo — demonstração não exige contato salvo.
+  demoForm.contactId='';
+  const query=input.value.trim();
+  const typed=Math.max(query.replace(/[^\p{L}]/gu,'').length,query.replace(/\D/g,'').length);
+  if(typed<3){
+    if(hint) hint.textContent='Digite 3 letras do nome que as opções dos seus contatos aparecem aqui — ou escreva um nome novo livremente.';
+    if(!query){ hideDemoClientSuggestions(); return; }
+    box.innerHTML='<div class="list-empty">Digite pelo menos 3 letras do nome que as opções aparecem aqui.</div>';
+    box.hidden=false; input.setAttribute('aria-expanded','true');
+    return;
+  }
+  const found=searchDemoClients(query,8);
+  if(hint) hint.textContent=found.length
+    ? 'Toque no nome certo: nome completo e WhatsApp preenchem sozinhos. Confira o telefone se houver nomes repetidos.'
+    : 'Nenhum contato com esse nome — pode continuar digitando livremente e preencher o WhatsApp abaixo.';
+  box.innerHTML=found.length
+    ? found.map(c=>`<button type="button" class="client-suggestion demo-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onclick="selectDemoClient(this.dataset.contactId)"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${String(c.consent_status||'').toLowerCase()==='pendente'?' · autorização pendente':''}${String(c.consent_status||'').toLowerCase()==='optout'?' · pediu SAIR':''}</small></span></button>`).join('')
+    : '<div class="list-empty">Nenhum contato cadastrado com esse nome. Continue digitando livremente.</div>';
+  box.hidden=false; input.setAttribute('aria-expanded','true');
+}
+function selectDemoClient(contactId){
+  const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
+  if(!contact) return;
+  demoForm.contactId=contact.id;
+  demoForm.name=contact.name||'';
+  demoForm.phone=formatPhoneBR(contact.phone)||contact.phone||'';
+  const nameInput=document.getElementById('demoName');
+  const phoneInput=document.getElementById('demoPhone');
+  const hint=document.getElementById('demoNameHint');
+  if(nameInput) nameInput.value=demoForm.name;
+  if(phoneInput) phoneInput.value=demoForm.phone;
+  if(hint) hint.textContent=String(contact.consent_status||'').toLowerCase()==='optout'
+    ? '⚠️ Esse contato pediu SAIR — confira antes de mandar qualquer mensagem para ele.'
+    : 'Dados preenchidos dos seus contatos: '+demoForm.name+' · '+demoForm.phone+'. Pode editar qualquer campo.';
+  hideDemoClientSuggestions();
+  // Regenera a prévia com o nome (se não houver edição manual) e o link.
+  refreshDemoPreview();
+  document.getElementById('demoProduct')?.focus();
+}
+function demoClientKeydown(event){
+  const box=document.getElementById('demoClientSuggestions');
+  if(!box||box.hidden) return;
+  const options=[...box.querySelectorAll('.demo-suggestion')];
+  if(!options.length) return;
+  const current=options.findIndex(o=>o.classList.contains('active'));
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=event.key==='ArrowDown'
+      ? Math.min(options.length-1,current+1)
+      : Math.max(0,current<0?0:current-1);
+    options.forEach((o,i)=>{o.classList.toggle('active',i===next);o.setAttribute('aria-selected',i===next?'true':'false');});
+    options[next].scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&current>=0){
+    event.preventDefault();
+    selectDemoClient(options[current].dataset.contactId);
+  }else if(event.key==='Escape'){
+    hideDemoClientSuggestions();
+  }
+}
 function demoMessageHtml(){
   if(!isAdminView()) return '';
   if(!demoForm.message&&!demoForm.messageDirty) demoForm.message=demoMessageText();
@@ -3530,7 +3619,14 @@ function demoMessageHtml(){
     <p class="muted">Mostre a um comerciante prospect como a mensagem ficaria <strong>no segmento dele</strong>, sem trocar o segmento do seu negócio. É só demonstração: <strong>não entra na fila nem em campanha, não salva como cliente e não conta no limite diário</strong> de proteção do número.</p>
     <div class="split">
       <div>
-        <label>Nome do prospect<input id="demoName" value="${esc(demoForm.name)}" placeholder="Ex.: Júnior França" autocapitalize="words" oninput="updateDemoField('name',this.value)"></label>
+        <div class="client-field">
+          <label for="demoName">Nome do prospect</label>
+          <div class="client-picker demo-picker" onfocusout="demoClientFocusOut(event)">
+            <input id="demoName" value="${esc(demoForm.name)}" placeholder="Ex.: Júnior França" autocomplete="off" autocapitalize="words" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="demoClientSuggestions" aria-autocomplete="list" oninput="updateDemoField('name',this.value);demoClientSearch(this)" onfocus="demoClientSearch(this)" onkeydown="demoClientKeydown(event)">
+            <div class="client-suggestions" id="demoClientSuggestions" role="listbox" hidden></div>
+          </div>
+          <span class="client-picker-hint" id="demoNameHint">Digite 3 letras do nome que as opções dos seus contatos aparecem aqui — ou escreva um nome novo livremente.</span>
+        </div>
         <label>WhatsApp do prospect<input id="demoPhone" value="${esc(demoForm.phone)}" placeholder="(81) 99999-9999" inputmode="tel" oninput="updateDemoField('phone',this.value)"></label>
         <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa “sua loja”" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
       </div>

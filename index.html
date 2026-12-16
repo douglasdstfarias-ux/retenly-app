@@ -222,7 +222,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.10";
+window.RETENLY_VERSION = "20261216.11";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1884,7 +1884,7 @@ async function registerService(e){
 // done_at) com RLS do dono, para a chamada seguir o comerciante em
 // qualquer aparelho e alimentar o push da automação oficial.
 // Limitação honesta do piloto: fica só neste navegador/aparelho.
-let scheduledForm={open:false,feedback:null,values:null,clientId:'',messageDirty:false};
+let scheduledForm={open:false,feedback:null,values:null,clientId:'',messageDirty:false,seen:'seen'};
 function localDateKey(date){
   const d=date||new Date();
   return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -1964,7 +1964,7 @@ function scheduledSubjectPlaceholder(){
     servicos:'Ex.: o orçamento que te passei'
   }[merchantSegmentKind()]||'Ex.: o que vocês conversaram';
 }
-function scheduledMessageTemplate(contact,subject){
+function scheduledMessageTemplate(contact,subject,seen){
   const m=state.merchant||{};
   const first=String(contact?.name||'').split(' ')[0]||'tudo bem';
   const negocio=m.business_name||'aqui';
@@ -1972,20 +1972,36 @@ function scheduledMessageTemplate(contact,subject){
   const sobre=assunto?('sobre '+assunto):'sobre o que conversamos';
   const sair=' Se não quiser receber, responde '+(m.optout_keyword||'SAIR')+'.';
   const kind=merchantSegmentKind();
+  // "Dar uma olhadinha" só faz sentido se o cliente ainda não viu. Se já viu/
+  // já conversaram, o convite é de avanço (fechar), não de olhar de novo.
+  const jaViu=seen!=='unseen';
+  const abertura=`Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}.`;
   if(kind==='loja'){
     // Pronome acompanha o artigo do assunto: "o Corolla" -> nele, "a moto" -> nela.
     const pronome=/^a\s/i.test(assunto)?'nela':(/^os\s/i.test(assunto)?'neles':(/^as\s/i.test(assunto)?'nelas':'nele'));
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}? Me diz o melhor dia para você?${sair}`;
+    return jaViu
+      ? `${abertura} Ficou alguma dúvida? Quer que eu agende um horário para você fazer um test drive e a gente fechar as condições? Me diz o melhor dia para você?${sair}`
+      : `${abertura} Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}? Me diz o melhor dia para você?${sair}`;
   }
   if(kind==='restaurante')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você?${sair}`;
+    return jaViu
+      ? `${abertura} Quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você?${sair}`
+      : `${abertura} Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia e horário para você?${sair}`;
   if(kind==='oficina')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
+    return jaViu
+      ? `${abertura} Quer que eu agende um horário para a gente fazer o serviço? Me diz o melhor dia para você?${sair}`
+      : `${abertura} Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
   if(kind==='pet')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para o banho/tosa do seu pet? Me diz o melhor dia para você?${sair}`;
+    return jaViu
+      ? `${abertura} Quer que eu agende um horário para o banho/tosa do seu pet? Me diz o melhor dia para você?${sair}`
+      : `${abertura} Quer que eu agende um horário para você vir conhecer a gente com seu pet? Me diz o melhor dia para você?${sair}`;
   if(kind==='beleza'||kind==='estetica')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você essa semana? Me diz o melhor dia e horário para você?${sair}`;
-  return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você essa semana? Me diz o melhor dia para você?${sair}`;
+    return jaViu
+      ? `${abertura} Quer que eu agende um horário para você essa semana? Me diz o melhor dia e horário para você?${sair}`
+      : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia e horário para você?${sair}`;
+  return jaViu
+    ? `${abertura} Quer que eu agende um horário para você essa semana? Me diz o melhor dia para você?${sair}`
+    : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia para você?${sair}`;
 }
 function scheduledFormFieldError(field){
   const msg=scheduledForm.feedback?.errors?.[field];
@@ -2031,7 +2047,7 @@ function scheduledCallsHtml(){
   const chosen=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
   const messageValue=values.message!==undefined&&values.message!==null
     ? values.message
-    : scheduledMessageTemplate(chosen,values.subject||'');
+    : scheduledMessageTemplate(chosen,values.subject||'',values.seen||scheduledForm.seen||'seen');
   const feedback=scheduledForm.feedback;
   const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="scheduledFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
   const shortcuts=[[1,'Amanhã'],[2,'Em 2 dias'],[3,'Em 3 dias'],[7,'Em 1 semana']];
@@ -2053,6 +2069,13 @@ function scheduledCallsHtml(){
       ${scheduledFormFieldError('client')}
     </div>
     <label>Assunto/produto (opcional)<input name="subject" id="scheduledSubject" type="text" autocomplete="off" placeholder="${esc(scheduledSubjectPlaceholder())}" value="${esc(values.subject||'')}" oninput="scheduledTemplateChanged()"></label>
+    <div class="client-field">
+      <label>O cliente já viu / já conversou sobre isso?</label>
+      <div class="date-shortcuts" role="group" aria-label="O cliente já viu ou ainda não viu">
+        <button type="button" class="scheduled-seen-btn${(values.seen||scheduledForm.seen||'seen')!=='unseen'?' active':''}" aria-pressed="${(values.seen||scheduledForm.seen||'seen')!=='unseen'}" onclick="setScheduledSeen('seen',this)">Já viu / já conversamos</button>
+        <button type="button" class="scheduled-seen-btn${(values.seen||scheduledForm.seen||'seen')==='unseen'?' active':''}" aria-pressed="${(values.seen||scheduledForm.seen||'seen')==='unseen'}" onclick="setScheduledSeen('unseen',this)">Ainda não viu</button>
+      </div>
+    </div>
     <div class="client-field">
       <label for="scheduledDate">Dia da chamada</label>
       <div class="date-shortcuts">${shortcuts.map(([days,label])=>`<button type="button" class="${dateValue===addDaysToKey(todayKey,days)?'active':''}" onclick="setScheduledShortcut(${days})">${label}</button>`).join('')}</div>
@@ -2146,13 +2169,23 @@ function setScheduledShortcut(days){
   if(typeof event!=='undefined'&&event?.target) event.target.classList.add('active');
   scheduledTemplateChanged();
 }
+function setScheduledSeen(value,btn){
+  scheduledForm.seen=value==='unseen'?'unseen':'seen';
+  if(scheduledForm.values) scheduledForm.values.seen=scheduledForm.seen;
+  document.querySelectorAll('.scheduled-seen-btn').forEach(b=>{
+    const active=b===btn;
+    b.classList.toggle('active',active);
+    b.setAttribute('aria-pressed',active?'true':'false');
+  });
+  scheduledTemplateChanged();
+}
 function scheduledTemplateChanged(){
   if(scheduledForm.messageDirty) return;
   const textarea=document.getElementById('scheduledMessage');
   if(!textarea) return;
   const contact=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
   const subject=document.getElementById('scheduledSubject')?.value||'';
-  textarea.value=scheduledMessageTemplate(contact,subject);
+  textarea.value=scheduledMessageTemplate(contact,subject,scheduledForm.seen||'seen');
 }
 function validateScheduledCall(values){
   const errors={};
@@ -2192,7 +2225,8 @@ function addScheduledCall(e){
     subject:String(f.get('subject')||'').trim(),
     date:String(f.get('date')||'').slice(0,10),
     time:String(f.get('time')||'').slice(0,5),
-    message:String(f.get('message')||'').trim()
+    message:String(f.get('message')||'').trim(),
+    seen:scheduledForm.seen==='unseen'?'unseen':'seen'
   };
   scheduledForm.values=values;
   scheduledForm.open=true;
@@ -2213,6 +2247,7 @@ function addScheduledCall(e){
     contact_name:contact.name||'',
     phone:contact.phone||'',
     subject:values.subject,
+    seen:values.seen,
     message:values.message,
     date:values.date,
     time:values.time||'',
@@ -2227,7 +2262,7 @@ function addScheduledCall(e){
   const list=loadScheduledCalls(); list.push(item); saveScheduledCalls(list);
   const first=String(contact.name||'Cliente').split(' ')[0];
   const success='Chamada programada para '+first+': '+scheduledWhenLabel(item).toLowerCase()+(values.subject?' · '+values.subject:'')+'. O Retenly avisa na data com a mensagem pronta.';
-  scheduledForm={open:false,feedback:{type:'success',message:success},values:null,clientId:'',messageDirty:false};
+  scheduledForm={open:false,feedback:{type:'success',message:success},values:null,clientId:'',messageDirty:false,seen:'seen'};
   render();
   document.getElementById('scheduledCallsCard')?.scrollIntoView({behavior:'smooth',block:'start'});
   notify(success);
@@ -3910,7 +3945,7 @@ function tutorialHtml(){
     <li>Pendente e SAIR ficam fora da fila, sem botão de forçar.</li></ul>`)}
   ${topic('🔁 Registrar serviço e retornos',`<p>Em <strong>Clientes → Registrar serviço realizado</strong>, informe cliente, serviço, profissional, data e valor (opcional). O Retenly sabe o ciclo de cada serviço do seu segmento — por exemplo, progressiva pede retoque de raiz em cerca de 2 meses — e mostra quem venceu o ciclo em “Retornos por serviço” e no Painel, em “Quem precisa voltar hoje”, já com a mensagem pronta citando o serviço e o profissional.</p>
   <p>Serviço fora da lista também é aceito e usa o ciclo padrão do segmento. Quem pediu SAIR nunca aparece nos retornos.</p>`)}
-  ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto e ajuste a mensagem pronta.</p>
+  ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto, diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
   <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>

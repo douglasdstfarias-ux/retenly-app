@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.26";
+window.RETENLY_VERSION = "20261216.27";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -3443,9 +3443,23 @@ async function authorizePendingContacts(btn){
 // guardQueueWhatsApp intactos).
 let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',seen:'seen',message:'',messageDirty:false,contactId:''};
 function demoBusinessLabel(){
-  const typed=String(demoForm.business||'').trim();
+  // Vazio: genérico do segmento DELE — nunca o nome da pessoa.
+  // Preenchido: como digitado, sem repetir artigo/preposição inicial.
+  const typed=String(demoForm.business||'').trim().replace(/^(do|da|de|dos|das|o|a|os|as)\s+/i,'');
   if(typed) return typed;
-  return {loja:'sua loja',beleza:'seu salão',estetica:'sua clínica',pet:'seu pet shop',oficina:'sua oficina',restaurante:'seu restaurante',servicos:'seu negócio'}[merchantSegmentKind(demoForm.segment)]||'seu negócio';
+  return {'Barbearia':'sua barbearia','Salão de beleza':'seu salão','Manicure/Unhas':'seu espaço de unhas','Estética':'sua clínica','Pet shop':'seu pet shop','Mecânico/Oficina':'sua oficina','Lava-jato':'seu lava-jato','Restaurante':'seu restaurante','Vendedor/Loja':'sua loja','Serviços':'seu negócio'}[demoForm.segment]||'seu negócio';
+}
+function demoBusinessPhrase(){
+  // "Aqui é ___": preposição com artigo certo para o negócio/segmento.
+  // Nome que já traz o segmento (ex.: "Alison cabeleiro", "França
+  // Veículos") não ganha palavra de segmento repetida.
+  const label=demoBusinessLabel();
+  const norm=label.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  let prep='';
+  if(/\b(barbearia|loja|clinica|oficina|estetica|manicure|beleza)\b/.test(norm)) prep='da';
+  else if(/\b(salao|pet shop|lava-jato|lavajato|restaurante|negocio|espaco|cabeleireiro|cabeleiro)\b/.test(norm)) prep='do';
+  else prep={'Barbearia':'da','Salão de beleza':'do','Manicure/Unhas':'do','Estética':'da','Pet shop':'do','Mecânico/Oficina':'da','Lava-jato':'do','Restaurante':'do','Vendedor/Loja':'da','Serviços':'do'}[demoForm.segment]||'do';
+  return prep+' '+label;
 }
 function demoProductRef(){
   // "Corolla" -> "Aquele Corolla"; "a moto" -> "Aquela moto".
@@ -3459,7 +3473,7 @@ function demoProductRef(){
 }
 function demoMessageText(){
   const first=String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
-  const biz=demoBusinessLabel();
+  const biz=demoBusinessPhrase();
   const kind=merchantSegmentKind(demoForm.segment);
   const jaViu=demoForm.seen!=='unseen';
   const product=String(demoForm.product||'').trim();
@@ -3467,22 +3481,34 @@ function demoMessageText(){
   if(kind==='loja'){
     const ref=demoProductRef();
     return jaViu
-      ? `Fala, ${first}! Aqui é da ${biz}. ${ref.seen} continua por aqui. Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
-      : `Fala, ${first}! Aqui é da ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`;
+      ? `Fala, ${first}! Aqui é ${biz}. ${ref.seen} continua por aqui. Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
+      : `Fala, ${first}! Aqui é ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`;
   }
   const copy=segmentCopy(null,demoForm.segment);
   const sobre=product?('sobre '+product):'sobre o que conversamos';
   return jaViu
-    ? `Oi, ${first}! Aqui é do ${biz}. Como combinamos, estou te chamando ${sobre}. ${copy.cta}${sair}`
-    : `Oi, ${first}! Aqui é do ${biz}. Queria te apresentar ${product||'nosso trabalho'}. ${copy.cta}${sair}`;
+    ? `Oi, ${first}! Aqui é ${biz}. Como combinamos, estou te chamando ${sobre}. ${copy.cta}${sair}`
+    : `Oi, ${first}! Aqui é ${biz}. Queria te apresentar ${product||'nosso trabalho'}. ${copy.cta}${sair}`;
 }
 function demoWhatsAppHref(){
   const n=normalizePhoneBR(demoForm.phone);
   const phone=n.valid?n.phone:normWhats(demoForm.phone);
   return waLink(phone,String(demoForm.message||'').trim()||demoMessageText());
 }
-function refreshDemoPreview(){
-  if(!demoForm.messageDirty){
+function syncDemoFormFromDom(){
+  // Lê os campos como estão na tela agora (autopreenchimento, troca de
+  // segmento no celular etc. podem não disparar o evento esperado).
+  const get=id=>document.getElementById(id);
+  const name=get('demoName'),phone=get('demoPhone'),business=get('demoBusiness'),
+        segment=get('demoSegment'),product=get('demoProduct');
+  if(name) demoForm.name=name.value;
+  if(phone) demoForm.phone=phone.value;
+  if(business) demoForm.business=business.value;
+  if(segment&&segment.value) demoForm.segment=segment.value;
+  if(product) demoForm.product=product.value;
+}
+function refreshDemoPreview(force){
+  if(force||!demoForm.messageDirty){
     demoForm.message=demoMessageText();
     const ta=document.getElementById('demoMessage');
     if(ta) ta.value=demoForm.message;
@@ -3505,8 +3531,11 @@ function setDemoSeen(value){
   refreshDemoPreview();
 }
 function regenerateDemoMessage(){
+  // Clique explícito autoriza sobrescrever até edição manual: lê os
+  // campos atuais da tela e regenera a prévia sempre.
+  syncDemoFormFromDom();
   demoForm.messageDirty=false;
-  refreshDemoPreview();
+  refreshDemoPreview(true);
   notify('Prévia gerada de novo no segmento escolhido. Pode editar antes de abrir no WhatsApp.');
 }
 function guardDemoWhatsApp(event){
@@ -3628,10 +3657,10 @@ function demoMessageHtml(){
           <span class="client-picker-hint" id="demoNameHint">Digite 3 letras do nome que as opções dos seus contatos aparecem aqui — ou escreva um nome novo livremente.</span>
         </div>
         <label>WhatsApp do prospect<input id="demoPhone" value="${esc(demoForm.phone)}" placeholder="(81) 99999-9999" inputmode="tel" oninput="updateDemoField('phone',this.value)"></label>
-        <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa “sua loja”" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
+        <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa o genérico do segmento" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
       </div>
       <div>
-        <label>Segmento dele<select id="demoSegment" onchange="updateDemoField('segment',this.value)">${BUSINESS_SEGMENTS.map(o=>`<option ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+        <label>Segmento dele<select id="demoSegment" onchange="updateDemoField('segment',this.value)" oninput="updateDemoField('segment',this.value)">${BUSINESS_SEGMENTS.map(o=>`<option ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
         <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Corolla" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
         <label>Situação</label>
         <div class="date-shortcuts" role="group" aria-label="O cliente já viu ou ainda não viu">

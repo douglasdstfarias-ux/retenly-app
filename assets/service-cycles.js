@@ -445,6 +445,22 @@
       returnLabel = returnLabel.replace(/seu pet/g, petName);
       serviceLabel = serviceLabel.replace(/\s*pet$/, '') + ' do ' + petName;
     }
+    // Pet shop chama dono(a) e animal pelo nome: isso cria conexão.
+    // Sem nome do pet, o texto continua natural com "seu pet".
+    if (profile.key === 'petshop') {
+      var petSubject = petName ? 'O ' + petName : 'Seu pet';
+      var epochLabel = returnLabel
+        .replace(/^o /, 'do ').replace(/^a /, 'da ')
+        .replace(/^os /, 'dos ').replace(/^as /, 'das ')
+        .replace(/ do seu pet$/, '')
+        .replace(petName ? new RegExp(' do ' + petName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') : /$^/, '');
+      return 'Oi, ' + first + '!' + business
+        + ' ' + petSubject + ' já está na época ' + epochLabel
+        + ' — já faz ' + timePhrase(ret.daysSince) + ' desde a última vez.'
+        + ' Que tal agendar ' + returnLabel + ' essa semana?'
+        + ' Responde ' + (merchant.booking_keyword || 'QUERO') + ' que eu te passo os horários.' + booking
+        + ' Se preferir não receber, é só responder ' + (merchant.optout_keyword || 'SAIR') + '.';
+    }
     var callToAction;
     if (profile.key === 'restaurante') {
       callToAction = 'que tal passar aqui para ' + returnLabel + ' essa semana?';

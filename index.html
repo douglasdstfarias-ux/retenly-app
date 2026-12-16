@@ -215,14 +215,14 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .date-shortcuts button.active{background:var(--brand);border-color:var(--brand);color:#fff}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
+<script src="assets/service-cycles.js?v=20261216-nome-pet"></script>
 <script src="assets/version-check.js?v=20261216-atualizacao"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.13";
+window.RETENLY_VERSION = "20261216.14";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -454,11 +454,55 @@ function merchantSegmentKind(){
   if(/loja|varejo|roupa|calcado|moda|vendedor|vendas|veiculo|carro|concessionaria|imobiliaria|corretor/.test(seg))return 'loja';
   return 'servicos';
 }
-function segmentCopy(){
+// Nome do pet: chamar dono(a) e animal pelo nome cria conexão no pet shop.
+// Persistência do piloto: tenta a coluna pet_name em contacts (se existir);
+// sem coluna, fallback local por negócio+telefone neste aparelho (como a
+// logo e as chamadas programadas), sem quebrar cadastro/importação.
+function isPetShopMerchant(){ return merchantSegmentKind()==='pet'; }
+function petNamesKey(){ return 'retenlyPetNames:'+(state.merchant?.id||'sem-negocio'); }
+function localPetNames(){
+  try{ return JSON.parse(localStorage.getItem(petNamesKey())||'{}')||{}; }catch(e){ return {}; }
+}
+function petNameOf(c){
+  if(!c) return '';
+  const fromDb=String(c.pet_name||'').trim();
+  if(fromDb) return fromDb;
+  const local=localPetNames();
+  return String(local[digits(c.phone)]||local[String(c.id||'')]||'').trim();
+}
+function saveLocalPetName(phone,petName){
+  try{
+    const local=localPetNames(); const key=digits(phone);
+    if(!key) return;
+    if(String(petName||'').trim()) local[key]=String(petName).trim(); else delete local[key];
+    localStorage.setItem(petNamesKey(),JSON.stringify(local));
+  }catch(e){/* localStorage indisponível: vale a coluna do banco, se houver */}
+}
+function applyLocalPetNames(contacts){
+  const local=localPetNames();
+  (contacts||[]).forEach(c=>{
+    if(!String(c.pet_name||'').trim()){
+      const pet=local[digits(c.phone)]||local[String(c.id||'')];
+      if(pet) c.pet_name=pet;
+    }
+  });
+  return contacts;
+}
+function contactDisplayName(c){
+  const pet=isPetShopMerchant()?petNameOf(c):'';
+  return pet?`${c.name} · ${pet} 🐾`:String(c.name||'');
+}
+function petNameFieldHtml(value){
+  if(!isPetShopMerchant()) return '';
+  return `<label>Nome do pet<input name="pet_name" value="${esc(value||'')}" placeholder="Ex.: Thor" autocapitalize="words"></label>`;
+}
+function segmentCopy(contact){
+  const pet=petNameOf(contact);
+  const petRef=pet||'seu pet';
   return {
     beleza:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
     estetica:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
-    pet:{cta:'Quer que eu reserve um horário de banho/tosa pro seu pet essa semana?',hot:'Quer que eu reserve um horário pro seu pet? Me diz o melhor dia e horário.',price:'já vejo um horário bom pro seu pet. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    pet:{cta:`Quer que eu reserve um horário de banho/tosa pro ${petRef} essa semana?`,hot:`Quer que eu reserve um horário pro ${petRef}? Me diz o melhor dia e horário.`,price:`já vejo um horário bom pro ${petRef}. Quer que eu reserve?`,linkLabel:'Agenda aqui'},
     oficina:{cta:'Quer que eu agende uma avaliação pra você essa semana?',hot:'Quer que eu agende uma avaliação? Me diz o melhor dia e horário.',price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Agenda aqui'},
     loja:{cta:'Quer que eu te mostre as novidades e separe algo pra você?',hot:'Quer que eu separe seu pedido? Me diz o que você procura.',price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
     restaurante:{cta:'Quer fazer um pedido ou reservar uma mesa essa semana?',hot:'Quer fazer seu pedido agora? Me diz o que vai querer.',price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
@@ -483,11 +527,13 @@ function softenOptoutFooter(text){
 }
 function defaultCampaignTemplate(){
   const copy=segmentCopy();
+  if(isPetShopMerchant())
+    return `Oi, {nome}! Aqui é do {negocio}. Faz um tempo que o {pet} não aparece por aqui. Quer que eu reserve um horário de banho/tosa pro {pet} essa semana? Responde QUERO que eu te passo os horários, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
   return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
 }
 function suggestedReply(intent, contact){
   const m = state.merchant || {}; const name = (contact?.name||'').split(' ')[0] || 'tudo bem';
-  const copy = segmentCopy();
+  const copy = segmentCopy(contact);
   const link = m.booking_url ? ` ${copy.linkLabel}: ${m.booking_url}` : '';
   const pix = m.pix_enabled && m.pix_key ? ` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.` : '';
   return {
@@ -898,7 +944,7 @@ async function loadMerchantData(mid,opts){
     sb.from('replies').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500),
     sb.from('appointments').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500)
   ]);
-  state.contacts=contacts.data||[]; state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
+  state.contacts=applyLocalPetNames(contacts.data||[]); state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
   // Histórico de serviços (migração 006): se a tabela ainda não existir,
   // o painel de retornos usa contacts/appointments e nada quebra.
   try{
@@ -1371,11 +1417,11 @@ function contactQualityMeta(c){
   return `<span class="badge">${esc(recoveryClassLabel(c))}</span><span>${esc(LAST_VISIT_QUALITY[q])}</span><span>origem: ${esc(REGISTRATION_SOURCE[source])}</span>${c.consent_source?`<span>autorização: ${esc(c.consent_source)}${consentDate?' · '+consentDate:''}</span>`:''}`;
 }
 function hasContactColumn(name){return state.contacts.some(c=>Object.prototype.hasOwnProperty.call(c,name));}
-function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|schema cache|column/i.test(String(error?.message||''));}
+function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|pet_name|schema cache|column/i.test(String(error?.message||''));}
 async function upsertContactsWithFallback(rows){
   let result=await sb.from('contacts').upsert(rows,{onConflict:'merchant_id,phone'});
   if(result.error&&isMissingColumnError(result.error)){
-    const clean=rows.map(r=>{const x={...r};delete x.last_visit_quality;delete x.registration_source;delete x.recovery_status;delete x.recovered_at;return x;});
+    const clean=rows.map(r=>{const x={...r};delete x.last_visit_quality;delete x.registration_source;delete x.recovery_status;delete x.recovered_at;delete x.pet_name;return x;});
     result=await sb.from('contacts').upsert(clean,{onConflict:'merchant_id,phone'});
   }
   return result;
@@ -1402,7 +1448,7 @@ function prioritizedReturnContacts(){
     .filter(c=>returnListState.classification==='todas'||contactRecoveryClass(c)===returnListState.classification)
     .filter(c=>{
       if(!q && !qDigits) return true;
-      const haystack=normKey([c.name,c.last_service,c.tags,c.consent_status,recoveryClassLabel(c),LAST_VISIT_QUALITY[lastVisitQuality(c)],REGISTRATION_SOURCE[registrationSource(c)],c.consent_source].join(' '));
+      const haystack=normKey([c.name,petNameOf(c),c.last_service,c.tags,c.consent_status,recoveryClassLabel(c),LAST_VISIT_QUALITY[lastVisitQuality(c)],REGISTRATION_SOURCE[registrationSource(c)],c.consent_source].join(' '));
       return (!!q && haystack.includes(q)) || (!!qDigits && digits(c.phone).includes(qDigits));
     })
     .sort((a,b)=>{
@@ -1419,7 +1465,7 @@ function returnListResultsHtml(){
   const total=state.contacts.filter(c=>c.consent_status!=='optout').length;
   const rows=visible.map(c=>`<div class="return-row">
     <div class="return-main">
-      <div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div>
       <div class="return-meta">
         <span>${esc(formatPhoneBR(c.phone))}</span>
         <span class="badge ${c._days!==null&&c._days>=45?'hot':''}">${c._days===null?'sem data de retorno':c._days+' dia(s) sem retorno'}</span>
@@ -1505,7 +1551,7 @@ function dashboardView(m){
   ${hot.length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><button type="button" onclick="goHotReplies()">Responder agora</button></div>`:''}
   ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2>
-  ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
+  ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
   ${needReturn.length>visible.length?`<button type="button" class="secondary list-more" onclick="setTab('contatos')">Ver todos (${needReturn.length})</button>`:''}`
   :state.contacts.length?'<p class="muted">Ninguém vencido por enquanto. 🎉</p>'
   :'<p class="muted">Traga seus clientes para ver quem precisa voltar.</p>'}
@@ -1513,7 +1559,7 @@ function dashboardView(m){
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
-  const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy();
+  const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy(c);
   return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. ${optoutFooter()}`;
 }
 
@@ -1761,7 +1807,7 @@ function serviceReturnsHtml(){
   const visible=rows.slice(0,20);
   const list=visible.map(({contact:c,ret})=>`<div class="return-row">
     <div class="return-main">
-      <div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div>
       <div class="return-meta">
         ${serviceReturnStatusBadge(ret)}
         <span>${esc(ret.serviceName)}${ret.professional?' com '+esc(ret.professional):''}</span>
@@ -2008,10 +2054,14 @@ function scheduledMessageTemplate(contact,subject,seen){
     return jaViu
       ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para a gente fazer o serviço? Me diz o melhor dia para você trazer o carro.${sair}`
       : `${abertura} Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
-  if(kind==='pet')
+  if(kind==='pet'){
+    const pet=petNameOf(contact);
+    const doPet=pet?('do '+pet):'do seu pet';
+    const comPet=pet?('com o '+pet):'com seu pet';
     return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe o banho/tosa do seu pet agendado essa semana? Me diz o melhor dia e horário para você.${sair}`
-      : `${abertura} Quer que eu agende um horário para você vir conhecer a gente com seu pet? Me diz o melhor dia para você?${sair}`;
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe o banho/tosa ${doPet} agendado essa semana? Me diz o melhor dia e horário para você.${sair}`
+      : `${abertura} Quer que eu agende um horário para você vir conhecer a gente ${comPet}? Me diz o melhor dia para você?${sair}`;
+  }
   if(kind==='beleza'||kind==='estetica')
     return jaViu
       ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe seu horário reservado essa semana? Me diz o melhor dia e horário para você.${sair}`
@@ -2459,7 +2509,8 @@ const HEADER_ALIASES = {
   service:['ultimoservico','servico','lastservice','produto','ultimoproduto'],
   tags:['etiquetas','etiqueta','tags','tag','grupo','segmento','categoria','labels','label','marcadores','marcador','groupmembership','grupos'],
   value:['valorprovavel','ticketmedio','valor','ticket','expectedvalue'],
-  daysWithoutVisit:['diassemvir','diassematendimento','diassemretorno','diassemcomprar','dayswithoutvisit','diasausente','dias']
+  daysWithoutVisit:['diassemvir','diassematendimento','diassemretorno','diassemcomprar','dayswithoutvisit','diasausente','dias'],
+  petName:['pet','animal','nomedopet','nomedoanimal','nomepet','nomeanimal','petname','cachorro','gato','nomedocachorro','nomedogato']
 };
 function headerField(cell){
   const k = normKey(cell);
@@ -2554,7 +2605,7 @@ function rowsFromTable(table){
       const actualLastVisit=parseDateBR(get('lastVisit'));
       const lastVisit=actualLastVisit || (Number.isFinite(daysRaw)&&daysRaw>=0 ? new Date(Date.now()-daysRaw*86400000).toISOString().slice(0,10) : null);
       const dayTag=Number.isFinite(daysRaw)&&daysRaw>=0 ? `sem-retorno-${daysRaw}` : '';
-      out.push({name, phoneRaw:String(phoneRaw||''), last_visit_date:lastVisit, last_visit_quality:actualLastVisit?'confirmada':(lastVisit?'estimada':'desconhecida'), last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
+      out.push({name, phoneRaw:String(phoneRaw||''), pet_name:String(get('petName')||'').trim(), last_visit_date:lastVisit, last_visit_quality:actualLastVisit?'confirmada':(lastVisit?'estimada':'desconhecida'), last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
     } else {
       // Sem cabeçalho: acha a célula que é telefone; o nome é o texto mais longo restante.
       let phoneRaw='', phoneIdx=-1;
@@ -2658,7 +2709,7 @@ function importRowMatchesFilter(row){
   const tags=importRowTags(row);
   if(importPreviewFilter.tag && !tags.some(t=>normKey(t)===normKey(importPreviewFilter.tag))) return false;
   if(!q && !qDigits) return true;
-  const haystack=normKey([row.name,row.last_service,tags.join(' '),row.duplicate,row.issue].join(' '));
+  const haystack=normKey([row.name,row.pet_name,row.last_service,tags.join(' '),row.duplicate,row.issue].join(' '));
   const phoneDigits=digits(row.valid?row.phone:row.phoneRaw);
   return (!!q && haystack.includes(q)) || (!!qDigits && phoneDigits.includes(qDigits));
 }
@@ -2692,7 +2743,7 @@ function importPreviewHtml(){
     return `<div class="import-row ${r.blocked?'import-blocked':''}">
       <input class="import-check" type="checkbox" ${r.selected?'checked':''} ${r.blocked?'disabled':''} onchange="toggleImportRow(${i},this.checked)" aria-label="Importar ${esc(r.name)}">
       <div class="import-main">
-        <div class="import-name" title="${esc(r.name)}">${esc(r.name)}</div>
+        <div class="import-name" title="${esc(r.pet_name?r.name+' · '+r.pet_name+' 🐾':r.name)}">${esc(r.pet_name?r.name+' · '+r.pet_name+' 🐾':r.name)}</div>
         <div class="import-meta"><span class="import-phone">${esc(r.valid?formatPhoneBR(r.phone):r.phoneRaw||'sem telefone')}</span>${returnTag?`<span class="badge">${esc(returnTag.replace(/^sem-retorno-/i,''))} dia(s) sem retorno</span>`:''}<span class="badge">${esc(LAST_VISIT_QUALITY[r.last_visit_quality||(r.last_visit_date?'confirmada':'desconhecida')])}</span>${otherTags.slice(0,2).map(t=>`<span class="badge">${esc(t)}</span>`).join('')}${status}</div>
       </div>
       <button type="button" class="import-remove" onclick="removeImportRow(${i})" aria-label="Remover ${esc(r.name)} da prévia" title="Remover da prévia">×</button>
@@ -2743,7 +2794,7 @@ function removeImportRow(i){ if(importPreview){importPreview.rows.splice(i,1); r
 function cancelImportPreview(){ importPreview=null; render(); }
 function editImportRow(i,field,value){
   if(!importPreview) return;
-  const raw=importPreview.rows.map(r=>({name:r.name,phoneRaw:r.valid?r.phone:r.phoneRaw,last_visit_date:r.last_visit_date,last_visit_quality:r.last_visit_quality,last_service:r.last_service,tags:r.tags,expected_value_cents:r.expected_value_cents}));
+  const raw=importPreview.rows.map(r=>({name:r.name,phoneRaw:r.valid?r.phone:r.phoneRaw,pet_name:r.pet_name||'',last_visit_date:r.last_visit_date,last_visit_quality:r.last_visit_quality,last_service:r.last_service,tags:r.tags,expected_value_cents:r.expected_value_cents}));
   raw[i][field]=value;
   const selectedBefore=importPreview.rows.map(r=>r.selected);
   const filterBefore={...importPreviewFilter};
@@ -2845,6 +2896,7 @@ async function confirmImport(){
       merchant_id:state.merchant.id,
       name:r.name||existing?.name||`Cliente ${r.phone.slice(-4)}`,
       phone:r.phone,
+      ...(isPetShopMerchant()||r.pet_name?{pet_name:String(r.pet_name||'').trim()||petNameOf(existing)||null}:{}),
       last_visit_date:r.last_visit_date||existing?.last_visit_date||null,
       last_service:r.last_service||existing?.last_service||'',
       tags:[...new Set(tags)].join(','),
@@ -2861,6 +2913,7 @@ async function confirmImport(){
     const {error}=await upsertContactsWithFallback(rows.slice(i,i+200));
     if(error) return notify(`Erro ao importar: ${error.message}`);
   }
+  rows.forEach(r=>{ if(r.pet_name) saveLocalPetName(r.phone,r.pet_name); });
   importPreview=null;
   await loadMerchantData(state.merchant.id); render();
   notify(`${rows.length} cliente(s) importado(s).`);
@@ -2966,7 +3019,7 @@ function contactsView(){
   </div>
   ${importPreviewHtml()}
   <details class="fold"><summary>Adicionar um cliente manualmente</summary><form style="margin-top:10px" onsubmit="addContact(event)">
-  <label>Nome<input name="name" required></label><label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
+  <label>Nome<input name="name" required></label>${petNameFieldHtml('')}<label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
   <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><label>Último serviço/produto<input name="last_service"></label>
   <label>Etiquetas<input name="tags" placeholder="clientes, vip"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
@@ -2988,6 +3041,7 @@ function contactRowFromForm(f,existing){
     merchant_id:state.merchant.id,
     name:String(f.get('name')||'').trim(),
     phone:n.phone,
+    ...(f.get('pet_name')!==null?{pet_name:String(f.get('pet_name')||'').trim()||null}:{}),
     last_visit_date:lastVisit,
     last_service:String(f.get('last_service')||''),
     tags:String(f.get('tags')||''),
@@ -3004,13 +3058,14 @@ function contactRowFromForm(f,existing){
   return {row};
 }
 async function addContact(e){
-  e.preventDefault();const f=new FormData(e.target);
+  e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);
   const existing=state.contacts.find(c=>digits(c.phone)===digits(f.get('phone'))||digits(c.phone)===normalizePhoneBR(f.get('phone')).phone);
   const built=contactRowFromForm(f,existing);
   if(built.error)return notify(built.error);
   if(existing?.consent_status==='optout')return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
   const {error}=await upsertContactsWithFallback([built.row]);
   if(error)return notify(error.message);
+  if('pet_name' in built.row) saveLocalPetName(built.row.phone,built.row.pet_name||'');
   await loadMerchantData(state.merchant.id);render();notify('Cliente salvo com origem e qualidade da data registradas.');
 }
 function editContact(id){state.editingContactId=id;state.tab='contatos';render();setTimeout(()=>document.getElementById('editContactCard')?.scrollIntoView({behavior:'smooth',block:'start'}),50);}
@@ -3023,6 +3078,7 @@ function editContactHtml(){
     <h2>Corrigir cliente</h2>
     <p class="muted">${esc(recoveryClassLabel(c))} · origem ${esc(REGISTRATION_SOURCE[registrationSource(c)])}${c.consent_source?` · autorização: ${esc(c.consent_source)}`:''}${c.consent_at?` · ${new Date(c.consent_at).toLocaleDateString('pt-BR')}`:''}${c.consent_status==='optout'?' · SAIR persistente: este cadastro não reativa o contato.':''}</p>
     <label>Nome<input name="name" required value="${esc(c.name||'')}"></label>
+    ${petNameFieldHtml(petNameOf(c))}
     <label>WhatsApp<input name="phone" required value="${esc(c.phone||'')}"></label>
     <label>Última visita/compra (opcional)<input name="last_visit_date" type="date" value="${esc(String(c.last_visit_date||'').slice(0,10))}"></label>
     <label>Qualidade dessa data<select name="last_visit_quality">${Object.entries(LAST_VISIT_QUALITY).map(([v,l])=>`<option value="${v}" ${q===v?'selected':''}>${l}</option>`).join('')}</select></label>
@@ -3046,10 +3102,11 @@ async function saveContactEdit(e,id){
   if(duplicate)return notify('Já existe outro cliente com esse WhatsApp: '+duplicate.name+'. Corrija para um número diferente ou exclua o duplicado.');
   let {error}=await sb.from('contacts').update(built.row).eq('id',id).eq('merchant_id',state.merchant.id);
   if(error&&isMissingColumnError(error)){
-    const clean={...built.row};delete clean.last_visit_quality;delete clean.registration_source;delete clean.recovery_status;delete clean.recovered_at;
+    const clean={...built.row};delete clean.last_visit_quality;delete clean.registration_source;delete clean.recovery_status;delete clean.recovered_at;delete clean.pet_name;
     ({error}=await sb.from('contacts').update(clean).eq('id',id).eq('merchant_id',state.merchant.id));
   }
   if(error)return notify(error.message);
+  if('pet_name' in built.row) saveLocalPetName(built.row.phone,built.row.pet_name||'');
   state.editingContactId='';
   await loadMerchantData(state.merchant.id);render();notify('Cliente corrigido.');
 }
@@ -3066,8 +3123,8 @@ async function deleteContact(id){
 function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"';}
 function exportContactsCsv(){
   if(!state.contacts.length)return notify('Nenhum contato para exportar.');
-  const headers=['nome','whatsapp','ultima_visita','qualidade_data','situacao_retorno','ultimo_servico_produto','etiquetas','origem_cadastro','consentimento','fonte_autorizacao','data_autorizacao','data_sair','valor_provavel_reais','observacoes','criado_em','atualizado_em'];
-  const rows=state.contacts.map(c=>[c.name,c.phone,c.last_visit_date||'',lastVisitQuality(c),contactRecoveryClass(c),c.last_service||'',realContactTags(c).join(', '),registrationSource(c),c.consent_status,c.consent_source||'',c.consent_at||'',c.optout_at||'',(Number(c.expected_value_cents||0)/100).toFixed(2).replace('.',','),c.notes||'',c.created_at||'',c.updated_at||'']);
+  const headers=['nome','nome_pet','whatsapp','ultima_visita','qualidade_data','situacao_retorno','ultimo_servico_produto','etiquetas','origem_cadastro','consentimento','fonte_autorizacao','data_autorizacao','data_sair','valor_provavel_reais','observacoes','criado_em','atualizado_em'];
+  const rows=state.contacts.map(c=>[c.name,petNameOf(c),c.phone,c.last_visit_date||'',lastVisitQuality(c),contactRecoveryClass(c),c.last_service||'',realContactTags(c).join(', '),registrationSource(c),c.consent_status,c.consent_source||'',c.consent_at||'',c.optout_at||'',(Number(c.expected_value_cents||0)/100).toFixed(2).replace('.',','),c.notes||'',c.created_at||'',c.updated_at||'']);
   const csv='\uFEFF'+[headers,...rows].map(r=>r.map(csvCell).join(';')).join('\r\n');
   const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');
@@ -3485,7 +3542,8 @@ function campaignsView(){
   ${current?`<div class="notice"><strong>Renovação:</strong> ao salvar, “${esc(current.name)}” será encerrada e guardada em Campanhas anteriores, com histórico e respostas. Quem ainda estiver na fila dela será cancelado.</div>`:''}
   <label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
   ${segmentBox}
-  <textarea name="message_template">${esc(defaultCampaignTemplate())}</textarea>
+  <label>Mensagem<textarea name="message_template">${esc(defaultCampaignTemplate())}</textarea></label>
+  <p class="muted" style="margin-top:-6px">Variáveis: {nome} = cliente${isPetShopMerchant()?', {pet} = nome do pet (sem cadastro vira “seu pet”)':''}, {negocio} = seu negócio.</p>
 <button type="submit" id="saveCampaignBtn">${current?'Salvar e renovar campanha':'Salvar campanha'}</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
   ${antiBanStatusHtml(current?.id||null)}${pendingAuthorizationHtml()}
@@ -3535,7 +3593,7 @@ async function addCampaign(e){
 }
 function renderTemplate(tpl,c){
   const url=state.merchant.booking_url||'';
-  let out=String(tpl||'').replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',url);
+  let out=String(tpl||'').replaceAll('{nome}',(c.name||'').split(' ')[0]).replaceAll('{pet}',petNameOf(c)||'seu pet').replaceAll('{negocio}',state.merchant.business_name).replaceAll('{link_agendamento}',url);
   if(!url){
     out=out.replace(/,?\s*(?:ou\s+)?(?:agenda aqui|veja aqui|card[aá]pio\/pedido aqui|pedido aqui|cat[aá]logo aqui|agenda|link)\s*:\s*(?=[.!?]|$)/gi,'');
     out=out.replace(/\s*:\s*(?=[.!?]|$)/g,'');

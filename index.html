@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.21";
+window.RETENLY_VERSION = "20261216.22";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -4541,7 +4541,7 @@ function effectiveSubStatus(sub){
   return sub.status||'pilot';
 }
 function subStatusLabel(sub){ return SUB_STATUS[effectiveSubStatus(sub)]||effectiveSubStatus(sub); }
-function inviteUrl(code){ return `${location.origin}${location.pathname}?convite=${encodeURIComponent(code)}`; }
+function inviteUrl(code){ return `${location.origin}${location.pathname.replace(/index\.html$/,'')}convite.html?convite=${encodeURIComponent(code)}`; }
 function inviteMessage(inv){
   const code=typeof inv==='string'?inv:inv.code;
   const days=typeof inv==='string'?30:(inv.pilot_days||30);

@@ -243,6 +243,18 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
     </div>
   </section>
 
+
+  <section aria-labelledby="indicacao">
+    <p class="kicker">🎁 Indique e ganhe</p>
+    <h2 id="indicacao">Gostou? Indique outro comerciante e ganhe 1 mês</h2>
+    <p class="lead">Todo comerciante do Retenly tem um link próprio de indicação. A regra é simples e sem pirâmide:</p>
+    <div class="steps">
+      <article class="step"><span class="step-n" aria-hidden="true">1</span><div><h3>Você envia seu link</h3><p>Ele fica em ⚙️ → Indique e ganhe, pronto para copiar ou mandar pelo WhatsApp.</p></div></article>
+      <article class="step"><span class="step-n" aria-hidden="true">2</span><div><h3>Seu indicado testa 30 dias grátis</h3><p>Sem cartão para começar. Cadastro gratuito e piloto, sozinhos, não geram recompensa para ninguém.</p></div></article>
+      <article class="step"><span class="step-n" aria-hidden="true">3</span><div><h3>Ele pagou a 1ª mensalidade? Você ganha 1 mês</h3><p>Um mês grátis de crédito na sua renovação, um por indicado pagante. Autoindicação não conta.</p></div></article>
+    </div>
+  </section>
+
   <section aria-labelledby="duvidas">
     <p class="kicker">Perguntas frequentes</p>
     <h2 id="duvidas">O que todo comerciante pergunta</h2>
@@ -251,6 +263,7 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
       <details><summary>E se o cliente não quiser receber?</summary><p>Toda mensagem termina com “Se preferir não receber, é só responder SAIR.” Quem responde SAIR sai das chamadas na hora e não é chamado de novo. Só quem autorizou entra na lista.</p></details>
       <details><summary>Preciso de computador?</summary><p>Não. O Retenly funciona no celular, direto do navegador — foi feito para abrir, bater o olho e chamar quem precisa voltar hoje.</p></details>
       <details><summary>Meu número pode ser banido?</summary><p>Nenhum app pode prometer risco zero, e desconfie de quem promete. O Retenly reduz o risco ao máximo: só cliente autorizado, limite diário, lotes pequenos, intervalo entre chamadas e pausa automática se muita gente pedir SAIR.</p></details>
+      <details><summary>Como funciona o “Indique e ganhe”?</summary><p>Depois de criar sua conta, você recebe um link próprio em ⚙️ → Indique e ganhe. Se um comerciante entrar pelo seu link, testar os 30 dias e pagar a primeira mensalidade, você ganha 1 mês grátis de crédito. Só cadastro ou piloto não gera recompensa, e autoindicação não conta.</p></details>
       <details><summary>Como cancelo?</summary><p>É só não continuar depois do piloto, ou falar com a gente em <a href="mailto:contato@retenly.com.br">contato@retenly.com.br</a>. Sem multa, sem fidelidade e sem débito automático para cancelar.</p></details>
     </div>
   </section>
@@ -270,13 +283,21 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
 <div class="sticky-cta"><a class="cta" data-cta href="./">Começar meu teste de 30 dias →</a></div>
 
 <script>
-// Repassa o código de convite (?convite=...) para o cadastro do app,
-// usando o mesmo parâmetro que o index.html já reconhece.
+// Repassa o código para o cadastro do app: convite do admin vai como
+// ?convite=... e indicação de comerciante (IND-...) vai como
+// ?indicacao=..., que é o parâmetro que o index.html reconhece para
+// registrar quem indicou sem travar o piloto do indicado.
 (function () {
-  var code = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-  var href = './' + (code ? '?convite=' + encodeURIComponent(code) : '');
+  var params = new URLSearchParams(location.search);
+  var invite = (params.get('convite') || '').trim().toUpperCase();
+  var referral = ((params.get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(invite) ? invite : '')).trim().toUpperCase();
+  var href = './' + (referral ? '?indicacao=' + encodeURIComponent(referral) : invite ? '?convite=' + encodeURIComponent(invite) : '');
   document.querySelectorAll('[data-cta]').forEach(function (a) { a.href = href; });
-  if (code) document.getElementById('inviteOk').classList.add('show');
+  if (referral || invite) {
+    var ok = document.getElementById('inviteOk');
+    if (referral) ok.textContent = '🎁 Indicação reconhecida: seu piloto de 30 dias entra ao criar a conta por este link. Quem te indicou só ganha 1 mês grátis se você pagar a primeira mensalidade.';
+    ok.classList.add('show');
+  }
 
   // Abas de segmento (teclado: setas, Home, End)
   var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));

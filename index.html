@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.22";
+window.RETENLY_VERSION = "20261216.23";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -319,8 +319,10 @@ if(sb && typeof sb.from==='function'){
 document.addEventListener('submit',(e)=>{ if(isPreviewing()){ e.preventDefault(); e.stopPropagation(); notify(PREVIEW_WRITE_MSG); } },true);
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
-const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
+const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
+const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
+const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -931,6 +933,9 @@ async function createMerchantFromPending(pending){
     ? await sb.rpc('create_merchant_with_invite',{p_code:pending.invite_code,...args})
     : await sb.rpc('create_merchant_for_current_user',args);
   if(error){ notify(error.message); return null; }
+  if(pending.referral_code && data){
+    try{ await recordReferralAttribution(pending,data); }catch(e){/* indicação nunca trava o cadastro */}
+  }
   return data;
 }
 async function loadBillingData(){
@@ -938,7 +943,7 @@ async function loadBillingData(){
   try{
     if(state.profile?.role==='admin'){
       const [invites,subs,payments,settings,instructions]=await Promise.all([
-        sb.from('merchant_invites').select('*').order('created_at',{ascending:false}).limit(30),
+        sb.from('merchant_invites').select('*').order('created_at',{ascending:false}).limit(100),
         sb.from('subscriptions').select('*').order('next_due_date',{ascending:true,nullsFirst:false}),
         sb.from('subscription_payments').select('*').order('paid_on',{ascending:false}).limit(300),
         sb.from('billing_settings').select('*').eq('id',true).maybeSingle(),
@@ -962,11 +967,19 @@ async function loadBillingData(){
       // continua valendo — não derruba a assinatura por isso.
       state.subscriptionPayments=(payments&&!payments.error)?(payments.data||[]):[];
       state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
+      // Indicação: tenta ler o convite do próprio código (se o banco/RLS
+      // permitir) para contar indicados fora deste aparelho. Sem permissão,
+      // vale o registro local — nunca derruba a assinatura por isso.
+      try{
+        const refInvite=await sb.from('merchant_invites').select('*').eq('code',referralCodeForMerchant(state.merchant.id)).maybeSingle();
+        state.myReferralInvite=(!refInvite.error&&refInvite.data)?refInvite.data:null;
+        state.invites=state.myReferralInvite?[state.myReferralInvite]:[];
+      }catch(e){ state.myReferralInvite=null; }
     }
     state.mySubscription=state.subscriptions.find(x=>x.merchant_id===state.merchant?.id)||null;
   }catch(e){
     state.billingError=e.message||'cobrança indisponível';
-    state.invites=[]; state.subscriptions=[]; state.subscriptionPayments=[]; state.mySubscription=null;
+    state.invites=[]; state.subscriptions=[]; state.subscriptionPayments=[]; state.mySubscription=null; state.myReferralInvite=null;
   }
 }
 async function loadMerchantData(mid,opts){
@@ -1202,11 +1215,12 @@ async function setPassword(e){
   await load();
 }
 function renderAuth(){
+  const referralBanner = referralCodeParam ? `<div class="notice success" style="margin-top:16px"><strong>🎁 Você foi indicado por um comerciante do Retenly.</strong> Crie a conta do seu negócio e comece com <strong>30 dias de piloto grátis</strong>. Depois, o plano fica ${money(4990)}/mês no Pix — e só quando você pagar a primeira mensalidade é que quem te indicou ganha 1 mês grátis. Cadastro gratuito não gera recompensa para ninguém.</div>` : '';
   const inviteBanner = inviteCode ? (state.inviteInfo?.valid
     ? `<div class="notice success" style="margin-top:16px"><strong>Convite do Retenly reconhecido.</strong> Crie a conta do seu negócio e comece com <strong>${state.inviteInfo.pilot_days||30} dias de piloto grátis</strong>. Depois, o plano ${esc(state.inviteInfo.plan_name||'Essencial')} fica ${money(state.inviteInfo.amount_cents??4990)}/mês, pago por Pix manual nesta fase.</div>`
     : `<div class="notice" style="margin-top:16px"><strong>Este convite não está válido</strong> ou já foi usado/venceu. Peça um link novo para quem te convidou.</div>`) : '';
   app.innerHTML = `<section class="hero"><h1>Cliente sumido não é cliente perdido.</h1><p>Entre para chamar de volta quem já comprou, responder cliente quente e medir receita. Cada comerciante vê só os próprios dados; o administrador acompanha todos os pilotos direto no sistema, sem depender de relatório manual.</p><div class="hero-points"><span>Importe clientes em lote</span><span>Envio assistido pelo seu WhatsApp</span><span>Receita medida no painel</span></div></section>
-  ${inviteBanner}
+  ${inviteBanner}${referralBanner}
   <div class="split">
     <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
@@ -1218,15 +1232,15 @@ function renderAuth(){
   </div>`;
 }
 async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
-function authRedirectUrl(){return `${location.origin}${location.pathname}${inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:''}`;}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
+async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,previewMerchant:false};importPreview=null;render();}
+async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
 }
-async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
+async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
   if(isAdminView()){const pend=typeof pendingPaymentDeclarations==='function'?pendingPaymentDeclarations().length:0;items.unshift(['admin','Admin Douglas'+(pend?` 💸${pend}`:'')]);}
@@ -1266,6 +1280,7 @@ function settingsMenuHtml(){
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
+    ${item('indicacao','🎁','Indique e ganhe','1 mês grátis por indicado pagante')}
     ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
     ${isAdminView()?`<button type="button" role="menuitem" class="settings-item" onclick="closeSettingsMenu();enterMerchantPreview()"><span class="si-icon">👁</span><span class="si-main">Ver como comerciante<small>Prévia do painel dele</small></span><span class="si-arrow">›</span></button>`:''}`:''}
@@ -4502,6 +4517,8 @@ function tutorialHtml(){
   ${topic('💳 Mensalidade, código de pagamento e “Já paguei”',`<p>Sua assinatura fica em <strong>⚙️ → Assinatura</strong>, com um <strong>código de pagamento deste ciclo</strong> (ex.: RTN-AB12CD). Ele <strong>muda a cada mensalidade</strong> e vale para o vencimento mostrado na tela — código de mês anterior não confirma o mês atual. Ao pagar por Pix, coloque o código atual na <strong>descrição/mensagem do Pix</strong>: é ele que mostra rapidinho que o pagamento é seu.</p>
   <p>Pagou? Toque em <strong>“✅ Já paguei — liberar meu acesso”</strong>, informe valor e data do Pix e seu acesso libera <strong>na hora, provisoriamente por 48h</strong>, enquanto confirmamos o pagamento. <strong>Esqueceu o código na descrição? Sem problema:</strong> marque isso no formulário, informe o nome de quem pagou e guarde o comprovante — a gente identifica pelo valor, pela data e pelo pagador.</p>
   <p>Cada código é de <strong>uso único</strong>: depois de confirmado, ele não serve de novo. Se o provisório vencer sem confirmação ou o pagamento for recusado, o próximo “Já paguei” só registra e o acesso libera após a confirmação. Em breve, com gateway Pix, a confirmação passa a ser automática.</p>`)}
+  ${topic('🎁 Indique e ganhe 1 mês',`<p>Em <strong>⚙️ → Indique e ganhe</strong> fica seu link próprio de indicação. Envie para outro comerciante: ele testa o Retenly por <strong>30 dias grátis</strong> e, <strong>quando pagar a primeira mensalidade</strong>, você ganha <strong>1 mês grátis</strong> de crédito na sua renovação.</p>
+  <p>Sem pirâmide e sem pegadinha: cadastro gratuito e piloto <strong>não</strong> geram recompensa, autoindicação (mesmo negócio, e-mail ou telefone) não conta, e cada indicado pagante gera <strong>um</strong> crédito. Seus indicados e créditos aparecem na mesma tela.</p>`)}
   ${topic('🔒 Dados, privacidade e SAIR',`<p>Em Clientes você corrige cadastro, exporta CSV e exclui contato com confirmação. Origem, autorização e qualidade da data da última visita ficam visíveis. Quem pede SAIR fica em opt-out persistente. Sem data confiável, o cliente é “histórico desconhecido”, não inativo confirmado.</p>
   <p>O envio nesta fase é assistido pelo seu WhatsApp. Leitura automática das respostas e aviso com o app fechado chegam com a automação oficial, em fase seguinte.</p>`)}`;
 }
@@ -4584,6 +4601,285 @@ async function shareInvite(){
   if(navigator.share){ try{await navigator.share({title:'Convite Retenly',text,url:inviteUrl(state.lastInvite.code)});return;}catch(e){ if(e.name==='AbortError')return; } }
   copyText(text);
 }
+
+// ---------- Indique e ganhe (recompensa por indicação) ----------
+// Regra honesta, sem pirâmide: o comerciante tem link próprio para a
+// página convite.html (?indicacao=IND-XXXXXX). Quem entra pelo link testa
+// 30 dias grátis; SÓ quando o indicado paga a PRIMEIRA mensalidade é que
+// quem indicou ganha 1 mês grátis (crédito aplicado pelo admin na
+// renovação). Cadastro gratuito/piloto não gera nada, autoindicação
+// (mesmo negócio, e-mail ou telefone) não conta e cada indicado pagante
+// gera um único crédito.
+// Persistência desta fase: registro local (localStorage) + tentativas no
+// banco sem quebrar nada — atribuição tenta merchant_invites e um marcador
+// em subscription_payments; crédito tenta marcador em subscription_payments
+// e a aplicação estende subscriptions.next_due_date (+30 dias), que o
+// admin já consegue gravar. Limitação honesta até o Supabase voltar com
+// tabela própria de indicações: atribuição/crédito só-local aparece neste
+// aparelho; no admin, o código IND- é determinístico por negócio, então
+// dá para identificar o indicador cruzando código, origem da assinatura
+// e os marcadores que o banco aceitou.
+const REFERRAL_REGISTRY_KEY='retenlyReferrals:v1';
+function referralCodeForMerchant(merchantId){
+  return 'IND-'+paymentCodeHash(String(merchantId||'')+'|indicacao').slice(4);
+}
+function referralUrl(code){
+  return `${location.origin}${location.pathname.replace(/index\.html$/,'')}convite.html?indicacao=${encodeURIComponent(code)}`;
+}
+function referralMessage(){
+  const code=referralCodeForMerchant(state.merchant?.id);
+  const name=state.merchant?.business_name||'meu negócio';
+  return `Oi! Aqui é do ${name}. Estou usando o Retenly para chamar de volta cliente que já comprou e sumiu, pelo meu próprio WhatsApp — e lembrei do seu negócio.\n\nVocê testa 30 dias grátis, sem cartão:\n${referralUrl(code)}\n\nDepois do piloto fica R$ 49,90/mês no Pix, só se fizer sentido continuar. Dá uma olhada na página, ela explica rapidinho. 🙂`;
+}
+async function shareReferral(){
+  const text=referralMessage();
+  const url=referralUrl(referralCodeForMerchant(state.merchant?.id));
+  if(navigator.share){ try{await navigator.share({title:'Indicação Retenly',text,url});return;}catch(e){ if(e.name==='AbortError')return; } }
+  copyText(text);
+}
+function referralRegistry(){
+  try{
+    const reg=JSON.parse(localStorage.getItem(REFERRAL_REGISTRY_KEY)||'null');
+    if(reg&&Array.isArray(reg.attributions)&&Array.isArray(reg.credits)) return {referrers:reg.referrers||{},attributions:reg.attributions,credits:reg.credits};
+  }catch(e){}
+  return {referrers:{},attributions:[],credits:[]};
+}
+function saveReferralRegistry(reg){
+  try{localStorage.setItem(REFERRAL_REGISTRY_KEY,JSON.stringify(reg));}catch(e){}
+}
+function snapshotReferrerIdentity(){
+  if(!state.merchant||isPreviewing()) return;
+  const reg=referralRegistry();
+  const code=referralCodeForMerchant(state.merchant.id);
+  reg.referrers[code]={merchant_id:state.merchant.id,business_name:state.merchant.business_name||'',email:String(state.user?.email||'').toLowerCase(),whatsapp:digits(state.merchant.whatsapp_number||'')};
+  saveReferralRegistry(reg);
+}
+function referralReferrerMerchantId(code){
+  const known=referralRegistry().referrers[code];
+  if(known?.merchant_id) return known.merchant_id;
+  const found=(state.merchants||[]).find(m=>referralCodeForMerchant(m.id)===code);
+  return found?found.id:'';
+}
+function isSelfReferral(code,referred){
+  if(!code||!referred) return false;
+  if(referred.merchant_id && referralCodeForMerchant(referred.merchant_id)===code) return true;
+  const referrerId=referralReferrerMerchantId(code);
+  if(referrerId && referred.merchant_id && referrerId===referred.merchant_id) return true;
+  const known=referralRegistry().referrers[code]||{};
+  const referrerMerchant=(state.merchants||[]).find(m=>m.id===referrerId);
+  const refEmail=String(known.email||'').toLowerCase();
+  const refWhats=digits(known.whatsapp||referrerMerchant?.whatsapp_number||'');
+  if(refEmail && referred.email && refEmail===String(referred.email).toLowerCase()) return true;
+  if(refWhats && referred.whatsapp && refWhats===digits(referred.whatsapp)) return true;
+  // Mesmo dono criando outro negócio com o próprio link também é autoindicação.
+  if(referrerMerchant && referred.owner_id && referrerMerchant.owner_id && referrerMerchant.owner_id===referred.owner_id) return true;
+  return false;
+}
+// Registra a atribuição (local) e tenta gravar no banco. Nunca trava o
+// cadastro do indicado: qualquer falha vira só registro local.
+async function recordReferralAttribution(pending,referredMerchantId){
+  const code=String(pending.referral_code||'').trim().toUpperCase();
+  if(!/^IND-[A-Z0-9]{6}$/.test(code)||!referredMerchantId) return null;
+  const referred={merchant_id:referredMerchantId,business_name:pending.business_name||'',email:String(pending.email||state.user?.email||'').toLowerCase(),whatsapp:digits(pending.whatsapp||''),owner_id:state.user?.id||''};
+  const reg=referralRegistry();
+  let attribution=reg.attributions.find(a=>a.referred_merchant_id===referredMerchantId);
+  if(!attribution){
+    const self=isSelfReferral(code,referred);
+    attribution={id:'ref:'+referredMerchantId,referrer_code:code,referrer_merchant_id:referralReferrerMerchantId(code),referred_merchant_id:referredMerchantId,referred_business_name:referred.business_name,referred_email:referred.email,referred_whatsapp:referred.whatsapp,status:self?'self_blocked':'pilot',created_at:new Date().toISOString(),first_payment_at:null};
+    reg.attributions.push(attribution);
+    saveReferralRegistry(reg);
+    if(self) notify('Indicação registrada como autoindicação: ela não gera recompensa. O piloto do negócio continua normal.');
+  }
+  if(sb && attribution.status!=='self_blocked'){
+    // Tentativa 1: marcador em subscription_payments do indicado (valor 0,
+    // status próprio) para o admin enxergar a atribuição em outro aparelho.
+    try{
+      await sb.from('subscription_payments').insert({merchant_id:referredMerchantId,amount_cents:0,paid_on:today(),method:'indicacao',status:'referral',notes:`RETENLY_REFERRAL|code=${code}|referred=${referredMerchantId}`});
+    }catch(e){}
+    // Tentativa 2: convite rastreável em merchant_invites com o código do
+    // indicador. Se já existir, atualiza o uso; se o RLS recusar, fica local.
+    try{
+      const existing=await sb.from('merchant_invites').select('*').eq('code',code).maybeSingle();
+      if(existing.data){
+        await sb.from('merchant_invites').update({uses_count:Number(existing.data.uses_count||0)+1,label:`Indicação ${code} → ${referred.business_name||'novo comerciante'}`}).eq('id',existing.data.id);
+      }else if(!existing.error){
+        await sb.from('merchant_invites').insert({code,label:`Indicação ${code} → ${referred.business_name||'novo comerciante'}`,status:'active',max_uses:999,uses_count:1,pilot_days:30,amount_cents:4990});
+      }
+    }catch(e){}
+  }
+  return attribution;
+}
+// Atribuições conhecidas: registro local + marcadores do banco +
+// origem da assinatura (admin) + convites IND- (admin). Sem duplicar.
+function referralAttributions(){
+  const byReferred=new Map();
+  referralRegistry().attributions.forEach(a=>byReferred.set(a.referred_merchant_id,{...a,source:'local'}));
+  (state.subscriptionPayments||[]).forEach(p=>{
+    const m=String(p.notes||'').match(/RETENLY_REFERRAL\|code=(IND-[A-Z0-9]{6})\|referred=([^|\s]+)/);
+    if(!m) return;
+    if(!byReferred.has(m[2])){
+      const merchant=(state.merchants||[]).find(x=>x.id===m[2]);
+      byReferred.set(m[2],{id:'ref:'+m[2],referrer_code:m[1],referrer_merchant_id:referralReferrerMerchantId(m[1]),referred_merchant_id:m[2],referred_business_name:merchant?.business_name||'',referred_email:'',referred_whatsapp:digits(merchant?.whatsapp_number||''),status:'pilot',created_at:p.created_at||p.paid_on,first_payment_at:null,source:'db'});
+    }
+  });
+  (state.subscriptions||[]).forEach(sub=>{
+    const m=String(sub.origin||'').toUpperCase().match(/IND-[A-Z0-9]{6}/);
+    if(m && !byReferred.has(sub.merchant_id)){
+      const merchant=(state.merchants||[]).find(x=>x.id===sub.merchant_id);
+      byReferred.set(sub.merchant_id,{id:'ref:'+sub.merchant_id,referrer_code:m[0],referrer_merchant_id:referralReferrerMerchantId(m[0]),referred_merchant_id:sub.merchant_id,referred_business_name:merchant?.business_name||'',referred_email:'',referred_whatsapp:digits(merchant?.whatsapp_number||''),status:'pilot',created_at:sub.pilot_started_at||sub.created_at||'',first_payment_at:null,source:'origin'});
+    }
+  });
+  // Indicado que já pagou (pagamento confirmado > 0) sai de "piloto".
+  byReferred.forEach(a=>{
+    if(a.status==='self_blocked') return;
+    const paid=(state.subscriptionPayments||[]).some(p=>p.merchant_id===a.referred_merchant_id&&isConfirmedPayment(p)&&Number(p.amount_cents||0)>0);
+    if(paid && a.status!=='paying'){ a.status='paying'; }
+  });
+  return [...byReferred.values()].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
+}
+function referralCredits(){
+  const byReferred=new Map();
+  referralRegistry().credits.forEach(c=>byReferred.set(c.referred_merchant_id,{...c,source:'local'}));
+  (state.subscriptionPayments||[]).forEach(p=>{
+    const m=String(p.notes||'').match(/RETENLY_REFERRAL_CREDIT\|referrer=([^|\s]+)\|referred=([^|\s]+)\|status=(available|applied)/);
+    if(!m) return;
+    const existing=byReferred.get(m[2]);
+    if(!existing){
+      byReferred.set(m[2],{id:'credit:'+m[2],referrer_merchant_id:m[1],referrer_code:referralCodeForMerchant(m[1]),referred_merchant_id:m[2],status:m[3],created_at:p.created_at||p.paid_on,applied_at:m[3]==='applied'?(p.created_at||p.paid_on):null,source:'db'});
+    }else if(m[3]==='applied'&&existing.status!=='applied'){
+      existing.status='applied'; existing.applied_at=p.created_at||p.paid_on;
+    }
+  });
+  return [...byReferred.values()].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
+}
+function referralStatsForMerchant(merchantId){
+  const code=referralCodeForMerchant(merchantId);
+  const mine=referralAttributions().filter(a=>a.referrer_code===code||a.referrer_merchant_id===merchantId);
+  const valid=mine.filter(a=>a.status!=='self_blocked');
+  const credits=referralCredits().filter(c=>c.referrer_merchant_id===merchantId||c.referrer_code===code);
+  // Convite IND- no banco pode contar indicados que este aparelho não viu.
+  const inviteRow=(state.invites||[]).find(i=>String(i.code||'').toUpperCase()===code)||state.myReferralInvite;
+  const dbUses=inviteRow?Number(inviteRow.uses_count||0):0;
+  const indicated=Math.max(valid.length,dbUses);
+  const paying=valid.filter(a=>a.status==='paying').length;
+  const pilot=Math.max(0,indicated-paying);
+  return {code,attributions:mine,indicated,pilot,paying,credits,creditsAvailable:credits.filter(c=>c.status==='available').length,creditsUsed:credits.filter(c=>c.status==='applied').length,creditsEarned:credits.length};
+}
+// Gera o crédito quando a PRIMEIRA mensalidade do indicado é confirmada.
+// Idempotente: um crédito por indicado, nunca por cadastro/piloto e nunca
+// em autoindicação. Retorna o crédito criado ou null.
+async function grantReferralCreditIfEligible(referredMerchantId,opts){
+  const firstPayment=Boolean(opts&&opts.firstPayment);
+  if(!firstPayment||!referredMerchantId) return null;
+  const attribution=referralAttributions().find(a=>a.referred_merchant_id===referredMerchantId);
+  if(!attribution||attribution.status==='self_blocked') return null;
+  const referrerId=attribution.referrer_merchant_id||referralReferrerMerchantId(attribution.referrer_code);
+  if(!referrerId||referrerId===referredMerchantId) return null;
+  const referredMerchant=(state.merchants||[]).find(m=>m.id===referredMerchantId);
+  const referredEmail=(state.adminMetrics||[]).find(r=>r.merchant_id===referredMerchantId)?.owner_email||attribution.referred_email||'';
+  if(isSelfReferral(attribution.referrer_code,{merchant_id:referredMerchantId,email:referredEmail,whatsapp:attribution.referred_whatsapp||referredMerchant?.whatsapp_number||'',owner_id:referredMerchant?.owner_id||''})) return null;
+  if(referralCredits().some(c=>c.referred_merchant_id===referredMerchantId)) return null;
+  const reg=referralRegistry();
+  const credit={id:'credit:'+referredMerchantId,referrer_merchant_id:referrerId,referrer_code:attribution.referrer_code,referred_merchant_id:referredMerchantId,referred_business_name:attribution.referred_business_name||referredMerchant?.business_name||'',status:'available',created_at:new Date().toISOString(),applied_at:null};
+  reg.credits.push(credit);
+  const localAttribution=reg.attributions.find(a=>a.referred_merchant_id===referredMerchantId);
+  if(localAttribution){ localAttribution.status='paying'; localAttribution.first_payment_at=credit.created_at; localAttribution.referrer_merchant_id=referrerId; }
+  saveReferralRegistry(reg);
+  if(sb){
+    try{
+      await sb.from('subscription_payments').insert({merchant_id:referrerId,amount_cents:0,paid_on:today(),method:'credito_indicacao',status:'confirmed',notes:`RETENLY_REFERRAL_CREDIT|referrer=${referrerId}|referred=${referredMerchantId}|status=available · 1 mês grátis por indicação pagante`});
+    }catch(e){}
+  }
+  return credit;
+}
+// Admin aplica o crédito: +30 dias no vencimento de quem indicou.
+async function applyReferralCredit(referredMerchantId){
+  if(previewWriteBlocked()) return;
+  const credit=referralCredits().find(c=>c.referred_merchant_id===referredMerchantId&&c.status==='available');
+  if(!credit) return notify('Não encontrei crédito disponível para essa indicação. Atualize a página.');
+  const referrer=(state.merchants||[]).find(m=>m.id===credit.referrer_merchant_id);
+  const sub=subscriptionFor(credit.referrer_merchant_id);
+  if(!sub) return notify('Quem indicou ainda não tem assinatura registrada para receber o crédito.');
+  const baseRaw=String(sub.next_due_date||sub.pilot_ends_at||today()).slice(0,10);
+  const base=baseRaw<today()?today():baseRaw;
+  const due=new Date(base+'T12:00:00'); due.setDate(due.getDate()+30);
+  const newDue=due.toISOString().slice(0,10);
+  if(!confirm(`Aplicar 1 mês grátis para ${referrer?.business_name||'quem indicou'}?\n\nO vencimento vai de ${fmtDate(baseRaw)} para ${fmtDate(newDue)} (+30 dias).`)) return;
+  const row={next_due_date:newDue};
+  if(effectiveSubStatus(sub)==='overdue') row.status='active';
+  const {error}=await sb.from('subscriptions').update(row).eq('id',sub.id);
+  if(error) return notify('Não consegui aplicar o crédito: '+error.message);
+  const reg=referralRegistry();
+  let localCredit=reg.credits.find(c=>c.referred_merchant_id===referredMerchantId);
+  if(!localCredit){ localCredit={...credit}; reg.credits.push(localCredit); }
+  localCredit.status='applied'; localCredit.applied_at=new Date().toISOString(); localCredit.applied_due_date=newDue;
+  saveReferralRegistry(reg);
+  try{
+    await sb.from('subscription_payments').insert({merchant_id:credit.referrer_merchant_id,amount_cents:0,paid_on:today(),method:'credito_indicacao',status:'confirmed',notes:`RETENLY_REFERRAL_CREDIT|referrer=${credit.referrer_merchant_id}|referred=${referredMerchantId}|status=applied · crédito de 1 mês aplicado, vencimento ${newDue}`});
+  }catch(e){}
+  await loadBillingData(); render();
+  notify(`🎁 Crédito aplicado: ${referrer?.business_name||'quem indicou'} ganhou 1 mês grátis. Novo vencimento: ${fmtDate(newDue)}.`);
+}
+async function generateReferralCredit(referredMerchantId){
+  if(previewWriteBlocked()) return;
+  const credit=await grantReferralCreditIfEligible(referredMerchantId,{firstPayment:true});
+  await loadBillingData(); render();
+  notify(credit?'🎁 Crédito de 1 mês gerado para quem indicou. Aplique na renovação quando quiser.':'Nenhum crédito gerado: confira se é a primeira mensalidade paga, sem autoindicação e sem crédito anterior.');
+}
+function referralStatusLabel(a){
+  return a.status==='paying'?'💰 pagante':a.status==='self_blocked'?'⛔ autoindicação (não conta)':'🧪 em piloto';
+}
+function referralSettingsHtml(){
+  snapshotReferrerIdentity();
+  const stats=referralStatsForMerchant(state.merchant.id);
+  const url=referralUrl(stats.code);
+  const rows=stats.attributions.map(a=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(a.referred_business_name||'Comerciante indicado')} <span class="badge ${a.status==='paying'?'ok':''}">${referralStatusLabel(a)}</span></div><div class="compact-meta"><span>entrou pelo seu link em ${fmtDate(a.created_at)}</span>${a.status==='pilot'?'<span>crédito só quando pagar a 1ª mensalidade</span>':''}</div></div></div>`).join('');
+  const creditRows=stats.credits.map(c=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">🎁 1 mês grátis <span class="badge ${c.status==='available'?'ok':''}">${c.status==='available'?'disponível':'usado'}</span></div><div class="compact-meta"><span>indicado: ${esc(c.referred_business_name||'comerciante pagante')}</span><span>ganhou em ${fmtDate(c.created_at)}</span>${c.applied_at?`<span>aplicado em ${fmtDate(c.applied_at)}</span>`:''}</div></div></div>`).join('');
+  return `<div class="card" style="margin-bottom:16px"><h2>🎁 Indique e ganhe 1 mês grátis</h2>
+  <p class="muted">Envie seu link para outro comerciante. Ele testa o Retenly por <strong>30 dias grátis</strong> e, <strong>quando pagar a primeira mensalidade</strong>, você ganha <strong>1 mês grátis</strong> de crédito na sua renovação.</p>
+  <div class="notice" style="margin:12px 0"><strong>Regra clara, sem pirâmide:</strong> cadastro gratuito e piloto não geram recompensa. Só a primeira mensalidade paga do indicado gera 1 crédito — um por indicado. Autoindicação (mesmo negócio, e-mail ou telefone) não conta.</div>
+  <label>Seu link de indicação<input readonly value="${esc(url)}" onclick="this.select()"></label>
+  <p class="muted">Seu código: <strong>${esc(stats.code)}</strong> · o link abre a página explicativa do Retenly já com o seu código.</p>
+  <div class="row"><button type="button" onclick="copyText(referralUrl('${esc(stats.code)}'))">Copiar link</button><a class="btn secondary" ${waAttrs()} href="${waLink('',referralMessage())}">Enviar pelo WhatsApp</a><button type="button" class="secondary" onclick="shareReferral()">Compartilhar</button><button type="button" class="secondary" onclick="copyText(referralMessage())">Copiar mensagem pronta</button></div>
+  <div class="grid" style="margin-top:16px"><div><div class="label">Indicados</div><div class="metric">${stats.indicated}</div></div><div><div class="label">Em piloto</div><div class="metric">${stats.pilot}</div></div><div><div class="label">Pagantes</div><div class="metric">${stats.paying}</div></div><div><div class="label">Créditos disponíveis</div><div class="metric">${stats.creditsAvailable}</div></div><div><div class="label">Créditos ganhos</div><div class="metric">${stats.creditsEarned}</div></div><div><div class="label">Créditos usados</div><div class="metric">${stats.creditsUsed}</div></div></div>
+  ${stats.creditsAvailable?`<div class="notice success" style="margin-top:14px">🎁 Você tem <strong>${stats.creditsAvailable} mês(es) grátis</strong> de crédito. Ele é aplicado na sua renovação — se não aparecer no vencimento, fale com o suporte.</div>`:''}
+  <h3 style="margin-top:18px">Seus indicados</h3>
+  ${rows?`<div class="compact-list">${rows}</div>`:'<p class="muted">Ninguém entrou pelo seu link ainda. Envie para um comerciante que você conhece — barbearia, salão, pet shop, oficina, vendedor…</p>'}
+  ${creditRows?`<h3 style="margin-top:18px">Seus créditos</h3><div class="compact-list">${creditRows}</div>`:''}
+  </div>`;
+}
+function referralAdminHtml(){
+  const attributions=referralAttributions();
+  const credits=referralCredits();
+  const inviteSummaries=(state.invites||[]).filter(i=>/^IND-[A-Z0-9]{6}$/.test(String(i.code||'').toUpperCase()));
+  if(!attributions.length&&!credits.length&&!inviteSummaries.length) return '';
+  const merchantById=Object.fromEntries((state.merchants||[]).map(m=>[m.id,m]));
+  const rows=attributions.map(a=>{
+    const referrerId=a.referrer_merchant_id||referralReferrerMerchantId(a.referrer_code);
+    const referrer=merchantById[referrerId];
+    const credit=credits.find(c=>c.referred_merchant_id===a.referred_merchant_id);
+    const paid=(state.subscriptionPayments||[]).some(p=>p.merchant_id===a.referred_merchant_id&&isConfirmedPayment(p)&&Number(p.amount_cents||0)>0);
+    const action=a.status==='self_blocked'
+      ? '<span class="badge warn-badge">sem recompensa</span>'
+      : credit
+        ? (credit.status==='available'
+          ? `<button type="button" onclick="applyReferralCredit('${esc(a.referred_merchant_id)}')">🎁 Aplicar 1 mês grátis</button>`
+          : '<span class="badge ok">crédito usado</span>')
+        : paid
+          ? `<button type="button" onclick="generateReferralCredit('${esc(a.referred_merchant_id)}')">Gerar crédito de 1 mês</button>`
+          : '<span class="muted">aguardando 1ª mensalidade</span>';
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(referrer?.business_name||a.referrer_code)} → ${esc(a.referred_business_name||merchantById[a.referred_merchant_id]?.business_name||'indicado')} <span class="badge ${a.status==='paying'?'ok':a.status==='self_blocked'?'warn-badge':''}">${referralStatusLabel(a)}</span></div>
+    <div class="compact-meta"><span>código ${esc(a.referrer_code)}</span><span>entrou em ${fmtDate(a.created_at)}</span>${credit?`<span>crédito ${credit.status==='available'?'disponível':'usado'} desde ${fmtDate(credit.created_at)}</span>`:''}<span>fonte: ${esc(a.source||'local')}</span></div></div>
+    <div class="compact-actions">${action}</div></div>`;
+  }).join('');
+  const pendingCredits=credits.filter(c=>c.status==='available').length;
+  return `<div class="card" style="margin-bottom:16px"><h2>🎁 Indicações e créditos${pendingCredits?` (${pendingCredits} crédito(s) para aplicar)`:''}</h2>
+  <p class="muted">Recompensa só depois da <strong>primeira mensalidade paga</strong> do indicado: 1 mês grátis para quem indicou, aplicado aqui na renovação (+30 dias). Piloto/cadastro gratuito não gera crédito e autoindicação fica sinalizada sem recompensa.</p>
+  ${rows?`<div class="compact-list">${rows}</div>`:'<p class="muted">Convites de indicação registrados no banco, ainda sem atribuição detalhada neste aparelho.</p>'}
+  ${inviteSummaries.length?`<p class="muted" style="margin-top:10px">Códigos de indicação no banco: ${inviteSummaries.map(i=>`${esc(i.code)} (${Number(i.uses_count||0)} uso(s))`).join(' · ')}</p>`:''}
+  </div>`;
+}
+
 function chargeMessage(merchant,sub){
   const pix=state.billingSettings||state.billingInstructions||{};
   const due=sub.next_due_date||sub.pilot_ends_at;
@@ -4600,7 +4896,7 @@ function billingAdminHtml(){
   const merchantById=Object.fromEntries(state.merchants.map(m=>[m.id,m]));
   const rows=state.subscriptions.slice(0,window.__billingListLimit||10).map(sub=>{
     const merchant=merchantById[sub.merchant_id]||{business_name:'Negócio',whatsapp_number:''};
-    const history=state.subscriptionPayments.filter(p=>p.merchant_id===sub.merchant_id).slice(0,5);
+    const history=state.subscriptionPayments.filter(p=>p.merchant_id===sub.merchant_id&&!/RETENLY_REFERRAL/.test(p.notes||'')).slice(0,5);
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(merchant.business_name)} <span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span></div>
     <div class="compact-meta"><span>${esc(sub.plan_name||'Essencial')} · ${money(sub.amount_cents)}/mês</span><span>código deste ciclo ${esc(paymentCodeInfo(sub.merchant_id,sub).code)} (válido até ${fmtDate(paymentCodeInfo(sub.merchant_id,sub).valid_until)})</span><span>origem ${esc(sub.origin||'direto')}</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span>${sub.last_paid_at?`<span>último pagamento ${fmtDate(sub.last_paid_at)}</span>`:''}</div>
     <details class="inline-fold"><summary>Editar plano, registrar pagamento e histórico</summary>
@@ -4639,14 +4935,16 @@ async function setSubscriptionStatus(id,status){
 }
 async function registerPayment(e,merchantId){
   e.preventDefault(); const f=new FormData(e.target);
+  const wasFirstPayment=!(state.subscriptionPayments||[]).some(p=>p.merchant_id===merchantId&&isConfirmedPayment(p)&&Number(p.amount_cents||0)>0);
   const {data,error}=await sb.rpc('admin_register_subscription_payment',{
     p_merchant_id:merchantId,p_amount_cents:Math.round(Number(f.get('amount')||0)*100),
     p_paid_on:f.get('paid_on')||today(),p_method:f.get('method')||'pix',p_notes:f.get('notes')||null
   });
   if(error)return notify('Não consegui registrar o pagamento: '+error.message);
+  const referralCredit=wasFirstPayment?await grantReferralCreditIfEligible(merchantId,{firstPayment:true}):null;
   await loadBillingData(); render();
   const result=Array.isArray(data)?data[0]:data;
-  notify(`Pagamento registrado. Novo vencimento: ${fmtDate(result?.next_due_date)}.`);
+  notify(`Pagamento registrado. Novo vencimento: ${fmtDate(result?.next_due_date)}.${referralCredit?' 🎁 Indicação pagante: crédito de 1 mês gerado para quem indicou (aplique em Indicações e créditos).':''}`);
 }
 function chargeMerchant(merchantId){
   const merchant=state.merchants.find(m=>m.id===merchantId); const sub=subscriptionFor(merchantId);
@@ -4759,7 +5057,7 @@ function paymentCodeStatus(decl){
 // Histórico de pagamentos do negócio (banco + declaração local) já com
 // código/período extraídos, para uso único e duplicidade.
 function paymentHistoryEntries(merchantId){
-  const rows=(state.subscriptionPayments||[]).filter(p=>p.merchant_id===merchantId).map(p=>({
+  const rows=(state.subscriptionPayments||[]).filter(p=>p.merchant_id===merchantId&&!/RETENLY_REFERRAL/.test(p.notes||'')).map(p=>({
     source:'db',id:p.id,status:p.status,amount_cents:Number(p.amount_cents||0),paid_on:String(p.paid_on||'').slice(0,10),
     code:parsePaymentCodeFromNotes(p.notes),period_key:parsePaymentPeriodFromNotes(p.notes),notes:p.notes||''
   }));
@@ -4962,13 +5260,15 @@ async function confirmDeclaredPayment(id){
     p_notes:`Confirmado pelo Admin · código ${decl.code||'sem código na descrição'}${decl.period_key?` · período ${decl.period_key}`:''}${decl.payer_name?` · pagador: ${decl.payer_name}`:''}`
   });
   if(error) return notify('Não consegui confirmar: '+error.message);
+  const wasFirstPayment=!(state.subscriptionPayments||[]).some(p=>p.merchant_id===decl.merchant_id&&isConfirmedPayment(p)&&Number(p.amount_cents||0)>0);
   if(decl.source==='db') await sb.from('subscription_payments').update({status:'confirmed'}).eq('id',decl.id);
+  const referralCredit=wasFirstPayment?await grantReferralCreditIfEligible(decl.merchant_id,{firstPayment:true}):null;
   const local=localPaymentDeclaration(decl.merchant_id);
   if(local&&local.status==='pending'){local.status='confirmed';saveLocalPaymentDeclaration(decl.merchant_id,local);}
   setProvisionalAbuseBlocked(decl.merchant_id,false);
   await loadBillingData(); render();
   const result=Array.isArray(data)?data[0]:data;
-  notify(`✅ Pagamento confirmado e acesso renovado. Novo vencimento: ${fmtDate(result?.next_due_date)}.`);
+  notify(`✅ Pagamento confirmado e acesso renovado. Novo vencimento: ${fmtDate(result?.next_due_date)}.${referralCredit?' 🎁 Indicação pagante: crédito de 1 mês gerado para quem indicou (aplique em Indicações e créditos).':''}`);
 }
 async function rejectDeclaredPayment(id){
   const decl=pendingPaymentDeclarations().find(d=>String(d.id)===String(id));
@@ -5005,11 +5305,12 @@ function subscriptionPaymentHtml(sub){
 function subscriptionSettingsHtml(){
   const sub=state.mySubscription;
   if(!sub){
-    return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, plano Essencial ${money(4990)}/mês por Pix manual.`}</p></div>`;
+    return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, plano Essencial ${money(4990)}/mês por Pix manual.`}</p><button type="button" class="secondary" onclick="openSettingsSection('indicacao')">🎁 Indique e ganhe 1 mês grátis ›</button></div>`;
   }
   return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2>
   <div class="compact-meta"><span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span><span>Plano ${esc(sub.plan_name||'Essencial')}</span><span>${money(sub.amount_cents)}/mês</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span></div>
   ${subscriptionPaymentHtml(sub)}
+  <div class="notice" style="margin-top:14px">🎁 <strong>Indique e ganhe 1 mês grátis:</strong> quando um comerciante indicado por você pagar a primeira mensalidade, você ganha 1 mês de crédito. <button type="button" class="secondary" onclick="openSettingsSection('indicacao')">Ver meu link de indicação ›</button></div>
   </div>`;
 }
 
@@ -5059,6 +5360,7 @@ function settingsView(){
   if(settingsSection==='suporte') return head('🛟 Suporte')+supportSettingsHtml();
   if(settingsSection==='protecao') return head('🛡️ Proteção do número')+antiBanSettingsHtml();
   if(settingsSection==='assinatura') return head('💳 Assinatura')+subscriptionSettingsHtml();
+  if(settingsSection==='indicacao') return head('🎁 Indique e ganhe')+referralSettingsHtml();
   if(settingsSection==='negocio') return head('🏪 Meu negócio')+businessSettingsHtml();
   if(settingsSection==='tutorial') return head('📘 Tutorial')+`<div class="card"><h2>📘 Tutorial</h2>${tutorialHtml()}</div>`;
   const item=(section,icon,title,sub)=>`<button type="button" class="settings-item" onclick="openSettingsSection('${section}')"><span class="si-icon">${icon}</span><span class="si-main">${title}<small>${sub}</small></span><span class="si-arrow">›</span></button>`;
@@ -5069,6 +5371,7 @@ function settingsView(){
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
+    ${item('indicacao','🎁','Indique e ganhe','1 mês grátis por indicado pagante')}
     ${item('negocio','🏪','Meu negócio',esc(m.business_name))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
     <button type="button" class="settings-item" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>${esc(state.user?.email||'Encerrar sessão neste aparelho')}</small></span><span class="si-arrow">›</span></button>
@@ -5097,7 +5400,7 @@ function adminView(){
   const metricsTable = state.adminMetrics.length
     ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
+  return `${billingSetupNotice()}${inviteAdminHtml()}${referralAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
 async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
 function renderTerms(){

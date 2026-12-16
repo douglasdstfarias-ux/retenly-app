@@ -196,6 +196,23 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .home-hot button{margin:0;background:#fff;border-color:#fff;color:#7c1d12}
 .tutorial-topic p,.tutorial-topic li{margin:6px 0}
 .tutorial-topic ol,.tutorial-topic ul{margin:8px 0;padding-left:20px}
+.scheduled-banner{position:sticky;top:57px;z-index:48;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7a4a00;color:#fff;border:2px solid #ffcf3f;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(122,74,0,.35)}
+.scheduled-banner[hidden]{display:none}
+.scheduled-banner strong{font-size:1.02rem}
+.scheduled-banner button{margin:0;background:#fff;border-color:#fff;color:#7a4a00;white-space:nowrap}
+@media(max-width:760px){.scheduled-banner{top:104px;align-items:stretch;flex-direction:column}.scheduled-banner button{width:100%}}
+.home-scheduled{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7a4a00;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800}
+.home-scheduled button{margin:0;background:#fff;border-color:#fff;color:#7a4a00}
+.scheduled-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);margin:12px 0}
+.scheduled-row{padding:12px;border-bottom:1px solid var(--line)}
+.scheduled-row:last-child{border-bottom:0}
+.scheduled-row.due{background:var(--warn-bg);border-left:5px solid #e0a800}
+.scheduled-row .compact-actions{justify-content:flex-start;margin-top:10px}
+.scheduled-when{font-weight:900}
+.scheduled-when.overdue{color:var(--danger)}
+.date-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
+.date-shortcuts button{min-height:42px;padding:8px 13px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink)}
+.date-shortcuts button.active{background:var(--brand);border-color:var(--brand);color:#fff}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
@@ -205,7 +222,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.8";
+window.RETENLY_VERSION = "20261216.9";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -223,6 +240,7 @@ window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/,
 </header>
 <div id="previewBar" class="preview-bar" role="status" hidden></div>
 <div id="hotAlertBanner" class="hot-banner" role="alert" aria-live="polite" hidden></div>
+<div id="scheduledAlertBanner" class="scheduled-banner" role="alert" aria-live="polite" hidden></div>
 <main id="app" class="wrap"><p class="loading">Carregando o Retenly…</p></main>
 <footer class="wrap foot">Retenly · piloto assistido pelo seu WhatsApp · automação oficial é fase seguinte · <a href="#termos">Termos e privacidade</a></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button class="toast-close" type="button" aria-label="Fechar notificação" onclick="hideToast()">×</button></div>
@@ -416,7 +434,7 @@ function effectiveReplyIntent(reply){
   if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
   return classify(reply?.raw_text||'');
 }
-const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Loja','Serviços'];
+const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Vendedor/Loja','Serviços'];
 function segmentOptionsHtml(selected){
   // Sem segmento informado (criação de negócio): nenhuma pré-seleção.
   // Pré-selecionar "Barbearia" fazia comerciante de outro ramo criar o
@@ -433,7 +451,7 @@ function merchantSegmentKind(){
   if(/pet|veterin|banho|tosa/.test(seg))return 'pet';
   if(/oficina|lava|mecanica|mecanico|automot|borracharia/.test(seg))return 'oficina';
   if(/restaurante|lanchonete|pizzaria|comida|delivery|marmita/.test(seg))return 'restaurante';
-  if(/loja|varejo|roupa|calcado|moda/.test(seg))return 'loja';
+  if(/loja|varejo|roupa|calcado|moda|vendedor|vendas|veiculo|carro|concessionaria|imobiliaria|corretor/.test(seg))return 'loja';
   return 'servicos';
 }
 function segmentCopy(){
@@ -666,7 +684,8 @@ function goHotReplies(){
   setTab('respostas');
 }
 // Atualiza o tempo de espera do banner a cada 30s, sem redesenhar a tela.
-setInterval(()=>{ refreshHotAlert(); },30000);
+// Também confere chamada programada que venceu/chegou a hora com o app aberto.
+setInterval(()=>{ refreshHotAlert(); if(typeof refreshScheduledAlert==='function') refreshScheduledAlert(); },30000);
 async function setReplyAlertMode(mode){
   if(!REPLY_ALERT_MODES.includes(mode)) return;
   replyAlertMode=mode;
@@ -957,6 +976,7 @@ function renderConnectionError(){
 function render(){
   refreshPreviewBar();
   refreshHotAlert();
+  if(typeof refreshScheduledAlert==='function') refreshScheduledAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
   sessionBox.innerHTML = state.user
     ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?` <span class="gear-wrap"><button type="button" id="gearBtn" class="secondary gear-btn" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="${settingsMenuOpen?'true':'false'}" onclick="toggleSettingsMenu(event)">⚙️</button>${settingsMenuHtml()}</span>`:''} <button class="secondary" onclick="logout()">Sair</button>`
@@ -1447,6 +1467,8 @@ function homeReturnRows(){
 }
 function homeNextStep(hot,needReturn){
   if(hot.length) return {label:'🔥 Responder cliente quente',action:'goHotReplies()'};
+  const dueScheduled=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];
+  if(dueScheduled.length) return {label:`📅 Chamada programada para hoje (${dueScheduled.length})`,action:'goScheduledCalls()'};
   const pending=pendingQueue().length;
   if(pending) return {label:`Continuar fila (${pending})`,action:"setTab('envios')"};
   if(!state.contacts.length) return {label:'Trazer meus clientes',action:"setTab('contatos')"};
@@ -1465,6 +1487,7 @@ function dashboardView(m){
     ${metricCard('🔥 Esperando resposta',hot.length)}${metricCard('Precisam voltar',needReturn.length)}${metricCard('Receita recuperada',money(m.revenue))}${metricCard('Receita de serviços',money(m.serviceRevenue||0))}
   </div>
   ${hot.length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><button type="button" onclick="goHotReplies()">Responder agora</button></div>`:''}
+  ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2>
   ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
   ${needReturn.length>visible.length?`<button type="button" class="secondary list-more" onclick="setTab('contatos')">Ver todos (${needReturn.length})</button>`:''}`
@@ -1847,6 +1870,498 @@ async function registerService(e){
     notify(friendly.message);
   }
 }
+// ---------- Chamada programada (follow-up com data personalizada) ----------
+// Caso real: vendedor conversou com um interessado (ex.: num carro), ele
+// ficou de pensar, e a venda se faz enquanto o cliente está quente — se
+// passar 15/30/40 dias, ele já comprou de outro. O comerciante programa a
+// chamada para o dia que escolher e o Retenly avisa na data, com a mensagem
+// pronta. Não é campanha: é retorno pessoal de negociação em andamento.
+// Persistência do piloto: localStorage por negócio (como a logo), porque
+// ainda não há tabela adequada no Supabase — appointments contaria como
+// agendamento/receita e inflaria métricas. Produção ideal, quando houver
+// acesso ao Supabase: tabela scheduled_calls (id, merchant_id, contact_id,
+// subject, message, scheduled_date, scheduled_time, status, created_at,
+// done_at) com RLS do dono, para a chamada seguir o comerciante em
+// qualquer aparelho e alimentar o push da automação oficial.
+// Limitação honesta do piloto: fica só neste navegador/aparelho.
+let scheduledForm={open:false,feedback:null,values:null,clientId:'',messageDirty:false};
+function localDateKey(date){
+  const d=date||new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function scheduledTodayKey(){ return localDateKey(new Date()); }
+function addDaysToKey(key,days){
+  const d=new Date(String(key)+'T12:00:00');
+  d.setDate(d.getDate()+(Number(days)||0));
+  return localDateKey(d);
+}
+function scheduledDateShort(key){
+  const parts=String(key||'').split('-');
+  return parts.length===3?parts[2]+'/'+parts[1]:String(key||'');
+}
+function scheduledCallsKey(){ return 'retenlyScheduledCalls:'+String(state.merchant?.id||''); }
+function loadScheduledCalls(){
+  if(!state.merchant) return [];
+  try{
+    const raw=JSON.parse(localStorage.getItem(scheduledCallsKey())||'[]');
+    return Array.isArray(raw)?raw.filter(x=>x&&x.id&&x.contact_id&&x.date):[];
+  }catch(e){ return []; }
+}
+function saveScheduledCalls(list){
+  // Feitas/canceladas antigas saem para a lista não crescer sem fim.
+  const cutoff=addDaysToKey(scheduledTodayKey(),-30);
+  const clean=(list||[]).filter(x=>String(x.status||'pendente')==='pendente'||String(x.date||'')>=cutoff);
+  try{ localStorage.setItem(scheduledCallsKey(),JSON.stringify(clean)); }catch(e){}
+  return clean;
+}
+function scheduledPendingCalls(){
+  return loadScheduledCalls()
+    .filter(x=>String(x.status||'pendente')==='pendente')
+    .sort((a,b)=>(String(a.date)+' '+(a.time||'99:99')).localeCompare(String(b.date)+' '+(b.time||'99:99')));
+}
+function scheduledCallStatus(item){
+  const todayKey=scheduledTodayKey();
+  if(String(item.date)<todayKey) return 'vencida';
+  if(String(item.date)===todayKey) return 'hoje';
+  return 'futura';
+}
+function scheduledCallDueNow(item){
+  const status=scheduledCallStatus(item);
+  if(status==='vencida') return true;
+  if(status!=='hoje') return false;
+  if(!item.time) return true;
+  const now=new Date();
+  const hhmm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+  return String(item.time)<=hhmm;
+}
+// Para a tela inicial: vencidas + as de hoje (mesmo com hora mais tarde).
+function scheduledDueCalls(){
+  return scheduledPendingCalls().filter(x=>scheduledCallStatus(x)!=='futura');
+}
+// Para banner/som: vencidas + as de hoje cuja hora já chegou.
+function scheduledAlertDueCalls(){
+  return scheduledPendingCalls().filter(scheduledCallDueNow);
+}
+function scheduledWhenLabel(item){
+  const status=scheduledCallStatus(item);
+  const time=item.time?' às '+item.time:'';
+  if(status==='vencida'){
+    const days=Math.round((new Date(scheduledTodayKey()+'T12:00:00')-new Date(String(item.date)+'T12:00:00'))/86400000);
+    return 'Vencida há '+days+' dia(s) ('+scheduledDateShort(item.date)+time+')';
+  }
+  if(status==='hoje') return 'Hoje'+time;
+  if(String(item.date)===addDaysToKey(scheduledTodayKey(),1)) return 'Amanhã'+time;
+  return scheduledDateShort(item.date)+time;
+}
+function scheduledSubjectPlaceholder(){
+  return {
+    loja:'Ex.: o Corolla 2022',
+    beleza:'Ex.: a progressiva',
+    estetica:'Ex.: o pacote de limpeza de pele',
+    pet:'Ex.: o banho e tosa do Thor',
+    oficina:'Ex.: o orçamento da revisão',
+    restaurante:'Ex.: a reserva de sábado',
+    servicos:'Ex.: o orçamento que te passei'
+  }[merchantSegmentKind()]||'Ex.: o que vocês conversaram';
+}
+function scheduledMessageTemplate(contact,subject){
+  const m=state.merchant||{};
+  const first=String(contact?.name||'').split(' ')[0]||'tudo bem';
+  const negocio=m.business_name||'aqui';
+  const assunto=String(subject||'').trim();
+  const sobre=assunto?('sobre '+assunto):'sobre o que conversamos';
+  const sair=' Se não quiser receber, responde '+(m.optout_keyword||'SAIR')+'.';
+  const kind=merchantSegmentKind();
+  if(kind==='loja')
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Ficou alguma dúvida? Quer que eu confirme se ainda está disponível e as condições que conversamos? Me responde aqui que eu te ajudo a fechar sem pressa.${sair}`;
+  if(kind==='restaurante')
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu já deixe tudo reservado pra você? Me responde aqui.${sair}`;
+  if(kind==='oficina')
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário pra você essa semana? Me responde aqui.${sair}`;
+  if(kind==='pet')
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu reserve um horário pro seu pet essa semana? Me responde aqui.${sair}`;
+  return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu reserve um horário pra você essa semana? Me responde aqui.${sair}`;
+}
+function scheduledFormFieldError(field){
+  const msg=scheduledForm.feedback?.errors?.[field];
+  return msg?`<span class="field-error" id="scheduledError-${field}">${esc(msg)}</span>`:'';
+}
+function scheduledFormInvalid(field){
+  return scheduledForm.feedback?.errors?.[field]?` aria-invalid="true" aria-describedby="scheduledError-${field}"`:'';
+}
+function scheduledCallRowHtml(item){
+  const contact=state.contacts.find(c=>String(c.id)===String(item.contact_id));
+  const name=contact?.name||item.contact_name||'Cliente';
+  const phone=contact?.phone||item.phone||'';
+  const consent=String(contact?.consent_status||'').toLowerCase();
+  const status=scheduledCallStatus(item);
+  const due=status!=='futura';
+  const badge=status==='vencida'?'<span class="badge hot">⏰ vencida</span>'
+    :status==='hoje'?'<span class="badge warn-badge">📅 hoje</span>'
+    :'<span class="badge">programada</span>';
+  const whats=consent==='autorizado'
+    ? `<a class="btn" ${waAttrs()} href="${waLink(phone,item.message)}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
+    : consent==='optout'?'<span class="badge">pediu SAIR — não chamar</span>'
+    : '<span class="badge warn-badge">autorização pendente — não chamar</span>';
+  return `<div class="scheduled-row${due?' due':''}">
+    <div class="compact-main">
+      <div class="compact-title">${esc(name)}${item.subject?' · '+esc(item.subject):''}</div>
+      <div class="compact-meta">${badge}<span class="scheduled-when${status==='vencida'?' overdue':''}">${esc(scheduledWhenLabel(item))}</span><span>${esc(formatPhoneBR(phone))}</span></div>
+      <details class="inline-fold"><summary>Mensagem pronta</summary><p class="muted" style="white-space:pre-wrap">${esc(item.message)}</p></details>
+    </div>
+    <div class="compact-actions">${whats}
+      <button type="button" class="secondary" data-id="${esc(item.id)}" onclick="completeScheduledCall(this.dataset.id)">Feita ✓</button>
+      <button type="button" class="secondary" data-id="${esc(item.id)}" onclick="postponeScheduledCall(this.dataset.id,1)">Adiar p/ amanhã</button>
+      <button type="button" class="secondary" data-id="${esc(item.id)}" onclick="postponeScheduledCall(this.dataset.id,3)">Adiar +3 dias</button>
+      <button type="button" class="secondary" data-id="${esc(item.id)}" onclick="cancelScheduledCall(this.dataset.id)">Cancelar</button>
+    </div>
+  </div>`;
+}
+function scheduledCallsHtml(){
+  const pending=scheduledPendingCalls();
+  const due=pending.filter(x=>scheduledCallStatus(x)!=='futura');
+  const values=scheduledForm.values||{};
+  const todayKey=scheduledTodayKey();
+  const dateValue=values.date||addDaysToKey(todayKey,1);
+  const chosen=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
+  const messageValue=values.message!==undefined&&values.message!==null
+    ? values.message
+    : scheduledMessageTemplate(chosen,values.subject||'');
+  const feedback=scheduledForm.feedback;
+  const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="scheduledFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
+  const shortcuts=[[1,'Amanhã'],[2,'Em 2 dias'],[3,'Em 3 dias'],[7,'Em 1 semana']];
+  const visible=pending.slice(0,20);
+  return `<div class="card" id="scheduledCallsCard" style="margin-top:16px"><h2>📅 Chamadas programadas${pending.length?' ('+pending.length+')':''}</h2>
+  <p class="muted">Cliente ficou de pensar? Programe a chamada para o dia certo — venda se faz com o cliente quente, antes de ele comprar de outro. O Retenly avisa na data, com a mensagem pronta.</p>
+  ${feedbackHtml}
+  ${pending.length?`<p class="return-count">${due.length?due.length+' para hoje/vencida(s) · ':''}${pending.length} programada(s) no total</p><div class="scheduled-list">${visible.map(scheduledCallRowHtml).join('')}</div>${pending.length>visible.length?`<p class="muted">Mostrando as ${visible.length} mais próximas de ${pending.length}.</p>`:''}`:'<p class="muted">Nenhuma chamada programada. Programe a primeira abaixo.</p>'}
+  <details class="fold" style="margin-top:14px" ${scheduledForm.open?'open':''} ontoggle="scheduledForm.open=this.open"><summary>Programar uma chamada</summary>
+  <form id="scheduledCallForm" style="margin-top:10px" novalidate onsubmit="addScheduledCall(event)">
+    <div class="client-field">
+      <label for="scheduledClientQuery">Cliente</label>
+      <div class="client-picker scheduled-picker" onfocusout="scheduledClientFocusOut(event)">
+        <input name="client_query" id="scheduledClientQuery" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="Digite o nome ou telefone do cliente" value="${esc(values.clientQuery||(chosen?replyClientLabel(chosen):''))}" role="combobox" aria-expanded="false" aria-controls="scheduledClientSuggestions" aria-autocomplete="list" aria-required="true"${scheduledFormInvalid('client')} oninput="scheduledClientSearch(this)" onfocus="scheduledClientSearch(this)" onkeydown="scheduledClientKeydown(event)">
+        <div class="client-suggestions" id="scheduledClientSuggestions" role="listbox" hidden></div>
+      </div>
+      <input type="hidden" name="contact_id" id="scheduledContactId" value="${esc(scheduledForm.clientId||'')}">
+      <span class="client-picker-hint" id="scheduledClientHint">${chosen?'Cliente selecionado. Confira o telefone antes de salvar.':'Comece a digitar (3 letras) e toque no cliente certo. Só autorizado pode receber a chamada.'}</span>
+      ${scheduledFormFieldError('client')}
+    </div>
+    <label>Assunto/produto (opcional)<input name="subject" id="scheduledSubject" type="text" autocomplete="off" placeholder="${esc(scheduledSubjectPlaceholder())}" value="${esc(values.subject||'')}" oninput="scheduledTemplateChanged()"></label>
+    <div class="client-field">
+      <label for="scheduledDate">Dia da chamada</label>
+      <div class="date-shortcuts">${shortcuts.map(([days,label])=>`<button type="button" class="${dateValue===addDaysToKey(todayKey,days)?'active':''}" onclick="setScheduledShortcut(${days})">${label}</button>`).join('')}</div>
+      <input name="date" id="scheduledDate" type="date" value="${esc(dateValue)}" min="${todayKey}" aria-required="true"${scheduledFormInvalid('date')} onchange="scheduledTemplateChanged()">
+      ${scheduledFormFieldError('date')}
+    </div>
+    <label>Hora (opcional)<input name="time" id="scheduledTime" type="time" value="${esc(values.time||'')}"${scheduledFormInvalid('time')}>${scheduledFormFieldError('time')}</label>
+    <label>Mensagem pronta (pode editar)<textarea name="message" id="scheduledMessage" style="min-height:120px" aria-required="true"${scheduledFormInvalid('message')} oninput="scheduledForm.messageDirty=true">${esc(messageValue)}</textarea>${scheduledFormFieldError('message')}</label>
+    <button type="submit">Salvar chamada programada</button>
+  </form></details>
+  <p class="muted" style="margin-top:10px">Nesta fase, as chamadas programadas ficam salvas neste aparelho. O aviso toca/vibra conforme ⚙️ → Notificações, com o Retenly aberto.</p>
+  </div>`;
+}
+function hideScheduledClientSuggestions(){
+  const box=document.getElementById('scheduledClientSuggestions');
+  const input=document.getElementById('scheduledClientQuery');
+  if(box) box.hidden=true;
+  if(input) input.setAttribute('aria-expanded','false');
+}
+function scheduledClientFocusOut(event){
+  if(event.currentTarget.contains(event.relatedTarget)) return;
+  setTimeout(()=>{ if(!document.querySelector('.scheduled-picker:focus-within')) hideScheduledClientSuggestions(); },120);
+}
+function scheduledClientSearch(input){
+  const box=document.getElementById('scheduledClientSuggestions');
+  const hidden=document.getElementById('scheduledContactId');
+  const hint=document.getElementById('scheduledClientHint');
+  if(!box||!input) return;
+  const selected=hidden?.value?state.contacts.find(c=>String(c.id)===String(hidden.value)):null;
+  if(selected&&input.value.trim()===replyClientLabel(selected)){ hideScheduledClientSuggestions(); return; }
+  scheduledForm.clientId=''; if(hidden) hidden.value='';
+  if(hint) hint.textContent='Toque no cliente certo da lista. Confira o telefone se houver nomes repetidos.';
+  const query=input.value.trim();
+  const typed=Math.max(query.replace(/[^\p{L}]/gu,'').length,query.replace(/\D/g,'').length);
+  if(typed<3){
+    if(!query){ hideScheduledClientSuggestions(); return; }
+    box.innerHTML='<div class="list-empty">Digite pelo menos 3 letras do nome (ou 3 números do telefone) que as opções aparecem aqui.</div>';
+    box.hidden=false; input.setAttribute('aria-expanded','true');
+    return;
+  }
+  const found=searchReplyClients(query,8);
+  box.innerHTML=found.length
+    ? found.map(c=>`<button type="button" class="client-suggestion scheduled-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onclick="selectScheduledClient(this.dataset.contactId)"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${c.consent_status==='pendente'?' · autorização pendente — não pode receber':''}${c.consent_status==='optout'?' · pediu SAIR — não pode receber':''}</small></span></button>`).join('')
+    : '<div class="list-empty">Nenhum cliente com esse nome ou telefone. Confira a escrita.</div>';
+  box.hidden=false; input.setAttribute('aria-expanded','true');
+}
+function selectScheduledClient(contactId){
+  const contact=state.contacts.find(c=>String(c.id)===String(contactId));
+  const input=document.getElementById('scheduledClientQuery');
+  const hidden=document.getElementById('scheduledContactId');
+  const hint=document.getElementById('scheduledClientHint');
+  if(!contact||!input) return;
+  scheduledForm.clientId=contact.id;
+  input.value=replyClientLabel(contact);
+  if(hidden) hidden.value=contact.id;
+  input.removeAttribute('aria-invalid');
+  const consent=String(contact.consent_status||'').toLowerCase();
+  if(hint) hint.textContent=consent==='optout'
+    ? '⚠️ Esse cliente pediu SAIR: não dá para programar chamada para ele.'
+    : consent!=='autorizado'
+    ? '⚠️ Autorização pendente: confirme a autorização dele antes de programar a chamada.'
+    : 'Cliente selecionado: '+formatPhoneBR(contact.phone);
+  hideScheduledClientSuggestions();
+  scheduledTemplateChanged();
+  document.getElementById('scheduledSubject')?.focus();
+}
+function scheduledClientKeydown(event){
+  const box=document.getElementById('scheduledClientSuggestions');
+  if(!box||box.hidden) return;
+  const options=[...box.querySelectorAll('.scheduled-suggestion')];
+  if(!options.length) return;
+  const current=options.findIndex(o=>o.classList.contains('active'));
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=event.key==='ArrowDown'
+      ? Math.min(options.length-1,current+1)
+      : Math.max(0,current<0?0:current-1);
+    options.forEach((o,i)=>{o.classList.toggle('active',i===next);o.setAttribute('aria-selected',i===next?'true':'false');});
+    options[next].scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&current>=0){
+    event.preventDefault();
+    selectScheduledClient(options[current].dataset.contactId);
+  }else if(event.key==='Escape'){
+    hideScheduledClientSuggestions();
+  }
+}
+function setScheduledShortcut(days){
+  const input=document.getElementById('scheduledDate');
+  if(input){ input.value=addDaysToKey(scheduledTodayKey(),days); input.removeAttribute('aria-invalid'); }
+  document.querySelectorAll('.date-shortcuts button').forEach(b=>b.classList.remove('active'));
+  if(typeof event!=='undefined'&&event?.target) event.target.classList.add('active');
+  scheduledTemplateChanged();
+}
+function scheduledTemplateChanged(){
+  if(scheduledForm.messageDirty) return;
+  const textarea=document.getElementById('scheduledMessage');
+  if(!textarea) return;
+  const contact=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
+  const subject=document.getElementById('scheduledSubject')?.value||'';
+  textarea.value=scheduledMessageTemplate(contact,subject);
+}
+function validateScheduledCall(values){
+  const errors={};
+  const resolved=resolveReplyClient(values.clientQuery,values.contactId);
+  const contact=resolved.contact;
+  if(!contact) errors.client=resolved.error||'Escolha o cliente da lista antes de salvar.';
+  else{
+    const consent=String(contact.consent_status||'').toLowerCase();
+    if(consent==='optout') errors.client='Esse cliente pediu SAIR: não dá para programar chamada para ele. Quem pediu SAIR nunca é chamado.';
+    else if(consent!=='autorizado') errors.client='Autorização pendente: confirme que ele autorizou receber mensagens antes de programar a chamada.';
+  }
+  const todayKey=scheduledTodayKey();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(values.date||'')||isNaN(new Date(values.date+'T12:00:00')))
+    errors.date='Escolha o dia da chamada.';
+  else if(values.date<todayKey)
+    errors.date='Esse dia já passou. Escolha hoje ou um dia futuro — cliente quente não espera.';
+  if(values.time&&!/^\d{2}:\d{2}$/.test(values.time)) errors.time='Confira a hora da chamada.';
+  else if(values.time&&values.date===todayKey){
+    const now=new Date();
+    const hhmm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
+    if(values.time<=hhmm) errors.time='Essa hora de hoje já passou. Escolha uma hora mais tarde ou deixe sem hora.';
+  }
+  if(!String(values.message||'').trim()) errors.message='A mensagem não pode ficar vazia. Escreva o que você vai mandar.';
+  if(contact&&!errors.client&&!errors.date){
+    const duplicate=scheduledPendingCalls().find(x=>String(x.contact_id)===String(contact.id)&&String(x.date)===values.date);
+    if(duplicate) errors.date='Já existe uma chamada programada para '+String(contact.name||'esse cliente').split(' ')[0]+' nesse dia. Adie ou cancele a outra antes.';
+  }
+  return {ok:!Object.keys(errors).length,errors,contact};
+}
+function addScheduledCall(e){
+  e.preventDefault();
+  if(previewWriteBlocked()) return;
+  const f=new FormData(e.target);
+  const values={
+    clientQuery:String(f.get('client_query')||'').trim(),
+    contactId:String(f.get('contact_id')||scheduledForm.clientId||''),
+    subject:String(f.get('subject')||'').trim(),
+    date:String(f.get('date')||'').slice(0,10),
+    time:String(f.get('time')||'').slice(0,5),
+    message:String(f.get('message')||'').trim()
+  };
+  scheduledForm.values=values;
+  scheduledForm.open=true;
+  const checked=validateScheduledCall(values);
+  if(!checked.ok){
+    scheduledForm.feedback={type:'error',message:'Falta conferir: '+Object.values(checked.errors).join(' '),errors:checked.errors};
+    render();
+    const firstField=checked.errors.client?'client_query':checked.errors.date?'date':checked.errors.time?'time':'message';
+    document.getElementById('scheduledFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+    document.querySelector(`#scheduledCallForm [name="${firstField}"]`)?.focus({preventScroll:true});
+    if(checked.errors.client) scheduledClientSearch(document.getElementById('scheduledClientQuery'));
+    return;
+  }
+  const contact=checked.contact;
+  const item={
+    id:'sc-'+Date.now()+'-'+Math.random().toString(36).slice(2,8),
+    contact_id:contact.id,
+    contact_name:contact.name||'',
+    phone:contact.phone||'',
+    subject:values.subject,
+    message:values.message,
+    date:values.date,
+    time:values.time||'',
+    status:'pendente',
+    created_at:new Date().toISOString(),
+    done_at:'',
+    // Programada para agora (hoje sem hora): quem acabou de criar já sabe,
+    // não precisa tocar o alerta na cara dele. Com hora futura, alerta na hora.
+    alerted_for:values.date===scheduledTodayKey()&&!values.time?scheduledTodayKey():'',
+    sent_recorded_date:''
+  };
+  const list=loadScheduledCalls(); list.push(item); saveScheduledCalls(list);
+  const first=String(contact.name||'Cliente').split(' ')[0];
+  const success='Chamada programada para '+first+': '+scheduledWhenLabel(item).toLowerCase()+(values.subject?' · '+values.subject:'')+'. O Retenly avisa na data com a mensagem pronta.';
+  scheduledForm={open:false,feedback:{type:'success',message:success},values:null,clientId:'',messageDirty:false};
+  render();
+  document.getElementById('scheduledCallsCard')?.scrollIntoView({behavior:'smooth',block:'start'});
+  notify(success);
+}
+function updateScheduledCall(id,patch){
+  const list=loadScheduledCalls();
+  const item=list.find(x=>String(x.id)===String(id));
+  if(!item) return null;
+  Object.assign(item,patch);
+  saveScheduledCalls(list);
+  return item;
+}
+function recordScheduledSend(item){
+  // Conta no limite diário anti-ban como qualquer chamada. Registra uma vez
+  // por dia por chamada programada, mesmo se abrir o WhatsApp de novo.
+  const todayKey=scheduledTodayKey();
+  if(item.sent_recorded_date===todayKey) return;
+  updateScheduledCall(item.id,{sent_recorded_date:todayKey});
+  item.sent_recorded_date=todayKey;
+  const localSend={id:'scheduled-'+item.id+'-'+todayKey,merchant_id:state.merchant?.id,contact_id:item.contact_id,campaign_id:null,message:item.message,scheduled_for:todayKey,status:'enviado',created_at:new Date().toISOString()};
+  if(!state.sends.some(x=>String(x.id)===localSend.id)) state.sends.unshift(localSend);
+  if(sb&&state.merchant){
+    // Se o banco aceitar envio sem campanha, fica registrado para todos os
+    // aparelhos; se não aceitar, vale a contagem local desta sessão.
+    try{
+      const result=sb.from('sends').insert({merchant_id:state.merchant.id,contact_id:item.contact_id,campaign_id:null,message:item.message,scheduled_for:todayKey,status:'enviado'});
+      if(result&&typeof result.then==='function') result.then(()=>{},()=>{});
+    }catch(e){/* contagem local já feita */}
+  }
+}
+function guardScheduledWhatsApp(id,event){
+  const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
+  if(!item) return true;
+  const contact=state.contacts.find(c=>String(c.id)===String(item.contact_id));
+  const consent=String(contact?.consent_status||'').toLowerCase();
+  if(consent!=='autorizado'){
+    if(event) event.preventDefault();
+    notify(consent==='optout'
+      ? 'Esse cliente pediu SAIR depois que a chamada foi programada. Não chame — cancele a chamada para proteger seu número.'
+      : 'Esse cliente está com autorização pendente. Confirme a autorização antes de chamar.');
+    return false;
+  }
+  // Sem intervalo mínimo de campanha aqui: é negociação em andamento e o
+  // comerciante escolheu o dia. Consentimento, pausa de segurança e limite
+  // diário continuam valendo, e o envio conta no limite do dia.
+  const {safety,allowance}=antiBanAllowance(null);
+  if(safety.paused){ if(event) event.preventDefault(); notify(safety.message); return false; }
+  if(allowance.remainingToday<=0&&item.sent_recorded_date!==scheduledTodayKey()){
+    if(event) event.preventDefault();
+    notify(allowance.message||'Limite de chamadas de hoje atingido. Continue amanhã para proteger seu número.');
+    return false;
+  }
+  if(!isPreviewing()){
+    recordScheduledSend(item);
+    notify('Mensagem aberta no WhatsApp. Depois de enviar, toque em "Feita ✓" aqui para fechar a chamada.');
+  }
+  return true;
+}
+function completeScheduledCall(id){
+  if(previewWriteBlocked()) return;
+  const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
+  if(!item) return;
+  const contact=state.contacts.find(c=>String(c.id)===String(item.contact_id));
+  if(String(contact?.consent_status||'').toLowerCase()==='autorizado') recordScheduledSend(item);
+  updateScheduledCall(id,{status:'feita',done_at:new Date().toISOString()});
+  scheduledForm.feedback=null;
+  render();
+  notify('Chamada feita ✓ '+(String(item.contact_name||'Cliente').split(' ')[0])+' sai da lista de programadas.');
+}
+function postponeScheduledCall(id,days){
+  if(previewWriteBlocked()) return;
+  const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
+  if(!item) return;
+  const newDate=addDaysToKey(scheduledTodayKey(),Number(days)||1);
+  const updated=updateScheduledCall(id,{date:newDate,alerted_for:''});
+  scheduledForm.feedback=null;
+  render();
+  notify('Chamada adiada: '+(String(item.contact_name||'Cliente').split(' ')[0])+' · '+scheduledWhenLabel(updated).toLowerCase()+'.');
+}
+function cancelScheduledCall(id){
+  if(previewWriteBlocked()) return;
+  const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
+  if(!item) return;
+  if(!confirm('Cancelar a chamada programada para '+(item.contact_name||'esse cliente')+' ('+scheduledWhenLabel(item).toLowerCase()+')?')) return;
+  updateScheduledCall(id,{status:'cancelada',done_at:new Date().toISOString()});
+  scheduledForm.feedback=null;
+  render();
+  notify('Chamada programada cancelada.');
+}
+function goScheduledCalls(){
+  state.tab='contatos';
+  render();
+  setTimeout(()=>document.getElementById('scheduledCallsCard')?.scrollIntoView({behavior:'smooth',block:'start'}),60);
+}
+function showScheduledNotification(title,body){
+  try{
+    if(replyAlertMode==='off'||!('Notification' in window)||Notification.permission!=='granted') return false;
+    const n=new Notification(title,{body,tag:'retenly-chamada-programada',renotify:true});
+    n.onclick=()=>{ try{window.focus();}catch(e){} if(state.merchant) goScheduledCalls(); n.close(); };
+    return true;
+  }catch(e){ return false; }
+}
+function refreshScheduledAlert(){
+  const banner=document.getElementById('scheduledAlertBanner');
+  const due=(state.user&&state.merchant)?scheduledAlertDueCalls():[];
+  if(!due.length){
+    if(banner){ banner.hidden=true; banner.innerHTML=''; }
+    return due;
+  }
+  const names=due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]+(x.subject?' ('+x.subject+')':''));
+  const extra=due.length>3?' e mais '+(due.length-3):'';
+  const overdue=due.some(x=>scheduledCallStatus(x)==='vencida');
+  const headline=due.length===1
+    ? '📅 Chamada programada '+(overdue?'vencida':'para hoje')+': '+names[0]
+    : '📅 '+due.length+' chamadas programadas para hoje'+(overdue?' (tem vencida!)':'')+': '+names.join(', ')+extra;
+  if(banner){
+    banner.hidden=false;
+    // Se o banner de cliente quente também estiver na tela, este fica
+    // logo abaixo dele em vez de sobrepor.
+    const hotBanner=document.getElementById('hotAlertBanner');
+    const baseTop=(window.innerWidth&&window.innerWidth<=760)?104:57;
+    banner.style.top=(hotBanner&&!hotBanner.hidden?baseTop+(hotBanner.offsetHeight||0)+8:baseTop)+'px';
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong><br><small>Cliente quente não espera: abra a mensagem pronta e chame agora.</small></div><button type="button" onclick="goScheduledCalls()">Ver chamadas</button>`;
+  }
+  // Som/vibração/notificação uma vez por chamada por dia — sem repetir sem
+  // parar. O banner fica até tratar, mesmo no silencioso. Na prévia do
+  // admin, só o visual: nada de tocar nem marcar como alertado.
+  const todayKey=scheduledTodayKey();
+  const fresh=due.filter(x=>x.alerted_for!==todayKey);
+  if(fresh.length&&!isPreviewing()){
+    const list=loadScheduledCalls();
+    list.forEach(x=>{ if(fresh.some(f=>String(f.id)===String(x.id))) x.alerted_for=todayKey; });
+    saveScheduledCalls(list);
+    playReplyAlertSound(true);
+    showScheduledNotification('📅 Chamada programada para hoje',names.join(', ')+extra+' — abra o Retenly e chame agora.');
+  }
+  return due;
+}
+
 // ---------- Importação em lote de clientes ----------
 let importPreview = null; // {rows:[], sourceLabel:''} — prévia antes de salvar
 let importPreviewFilter = {query:'', tag:'', limit:20}; // busca/etiqueta só filtram a prévia; salvar continua só nos selecionados
@@ -2400,6 +2915,7 @@ function contactsView(){
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
   ${editContactHtml()}
+  ${scheduledCallsHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">20 por vez, quem precisa voltar primeiro.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
 }
@@ -3389,6 +3905,9 @@ function tutorialHtml(){
     <li>Pendente e SAIR ficam fora da fila, sem botão de forçar.</li></ul>`)}
   ${topic('🔁 Registrar serviço e retornos',`<p>Em <strong>Clientes → Registrar serviço realizado</strong>, informe cliente, serviço, profissional, data e valor (opcional). O Retenly sabe o ciclo de cada serviço do seu segmento — por exemplo, progressiva pede retoque de raiz em cerca de 2 meses — e mostra quem venceu o ciclo em “Retornos por serviço” e no Painel, em “Quem precisa voltar hoje”, já com a mensagem pronta citando o serviço e o profissional.</p>
   <p>Serviço fora da lista também é aceito e usa o ciclo padrão do segmento. Quem pediu SAIR nunca aparece nos retornos.</p>`)}
+  ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto e ajuste a mensagem pronta.</p>
+  <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
+  <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>
     <li>Preço, dúvida, “não agora”, agradecimento e motivo têm classificação própria — não viram quente nem SAIR.</li>

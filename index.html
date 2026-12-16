@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.28";
+window.RETENLY_VERSION = "20261216.29";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -3471,20 +3471,47 @@ function demoProductRef(){
   const demonstrative={o:'Aquele',a:'Aquela',os:'Aqueles',as:'Aquelas'}[article];
   return {seen:`${demonstrative} ${noun} que você viu`,unseen:`${article} ${noun}`};
 }
-function demoOwnerBusinessPhrase(){
-  // Exemplo p/ cliente do prospect: "do salão do Alisson" — ele se reconhece.
+function demoNormText(v){
+  return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+}
+function demoLowerMid(v){
+  // Meio da frase em minúsculas ("Progressiva Marroquina" -> "progressiva
+  // marroquina", "Retoque de raiz" -> "retoque de raiz"), sem corrigir a
+  // ortografia digitada. Siglas e códigos (BMW, X1) ficam como estão.
+  return String(v||'').trim().split(/\s+/).map(w=>{
+    if(/^[A-ZÀ-Þ0-9]{2,}$/.test(w)||/\d/.test(w)) return w;
+    return w.toLowerCase();
+  }).join(' ');
+}
+function demoSegmentPlace(){
+  return {'Barbearia':'da barbearia','Salão de beleza':'do salão','Manicure/Unhas':'do espaço de unhas','Estética':'da clínica','Pet shop':'do pet shop','Mecânico/Oficina':'da oficina','Lava-jato':'do lava-jato','Restaurante':'do restaurante','Vendedor/Loja':'da loja','Serviços':'do negócio'}[demoForm.segment]||'do negócio';
+}
+function demoOpeningPhrase(example){
+  // Abertura natural depois de "Aqui é ___".
+  // Negócio que é nome de pessoa/profissão ("Alisson Cabelereiro") nunca
+  // vira "do Alisson Cabelereiro": quem fala é a pessoa — "o Alisson, do
+  // salão". Nome de loja ("França Veículos") mantém "da França Veículos".
   const owner=String(demoForm.name||'').trim().split(' ')[0];
-  if(String(demoForm.business||'').trim()||!owner) return demoBusinessPhrase();
-  const seg={'Barbearia':'da barbearia','Salão de beleza':'do salão','Manicure/Unhas':'do espaço de unhas','Estética':'da clínica','Pet shop':'do pet shop','Mecânico/Oficina':'da oficina','Lava-jato':'do lava-jato','Restaurante':'do restaurante','Vendedor/Loja':'da loja','Serviços':'do negócio'}[demoForm.segment]||'do negócio';
-  return seg+' do '+owner;
+  const typed=String(demoForm.business||'').trim().replace(/^(do|da|de|dos|das|o|a|os|as)\s+/i,'');
+  if(typed&&owner){
+    const norm=demoNormText(typed);
+    const profession=/\b(cabeleireiro|cabeleireira|cabelereiro|cabelereira|cabeleiro|cabeleira|barbeiro|barbeira|manicure|pedicure|esteticista|maquiador|maquiadora|tatuador|tatuadora|mecanico|mecanica|vendedor|vendedora|designer|tricologista|podologo|podologa)\b/.test(norm);
+    const hasOwner=norm.split(/\s+/).includes(demoNormText(owner));
+    if(profession||hasOwner){
+      const art=/a$/i.test(owner)?'a':'o';
+      return demoForm.segment==='Serviços' ? art+' '+owner : art+' '+owner+', '+demoSegmentPlace();
+    }
+  }
+  if(!typed&&example&&owner) return demoSegmentPlace()+' do '+owner;
+  return demoBusinessPhrase();
 }
 function demoExampleMessageText(){
   const client=String(demoForm.clientName||'').trim().split(' ')[0]
     ||String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
-  const biz=demoOwnerBusinessPhrase();
-  const product=String(demoForm.product||'').trim();
+  const biz=demoOpeningPhrase(true);
+  const product=demoLowerMid(demoForm.product);
   const elapsed=String(demoForm.elapsed||'').trim().replace(/^(faz|há|ha)\s+/i,'');
-  const callFor=String(demoForm.callFor||'').trim();
+  const callFor=demoLowerMid(demoForm.callFor);
   const copy=segmentCopy(null,demoForm.segment);
   const sair=' '+optoutFooter();
   const fem=/a$/i.test(product.split(' ').pop()||'');
@@ -3493,7 +3520,7 @@ function demoExampleMessageText(){
   else if(elapsed) middle=`Faz ${elapsed} da sua última visita`;
   else if(product) middle=`Estou te chamando sobre ${product}`;
   if(callFor){
-    const art=/^a\s+/i.test(callFor)?'d':(/^o\s+/i.test(callFor)?'d':(/a$/i.test(callFor.split(' ').pop()||'')?'da ':'do '));
+    const art=/^a\s+/i.test(callFor)?'d':(/^o\s+/i.test(callFor)?'d':(/(a|ção|dade|gem)$/i.test(callFor.split(' ').pop()||'')?'da ':'do '));
     middle+=(middle?' — ':'')+`já está na hora ${art}${callFor}`;
   }
   if(middle) middle+='. ';
@@ -3503,7 +3530,7 @@ function demoMessageText(){
   if(String(demoForm.clientName||'').trim()||String(demoForm.elapsed||'').trim()||String(demoForm.callFor||'').trim())
     return demoExampleMessageText();
   const first=String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
-  const biz=demoBusinessPhrase();
+  const biz=demoOpeningPhrase(false);
   const kind=merchantSegmentKind(demoForm.segment);
   const jaViu=demoForm.seen!=='unseen';
   const product=String(demoForm.product||'').trim();
@@ -3515,10 +3542,10 @@ function demoMessageText(){
       : `Fala, ${first}! Aqui é ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`;
   }
   const copy=segmentCopy(null,demoForm.segment);
-  const sobre=product?('sobre '+product):'sobre o que conversamos';
+  const sobre=product?('sobre '+demoLowerMid(product)):'sobre o que conversamos';
   return jaViu
     ? `Oi, ${first}! Aqui é ${biz}. Como combinamos, estou te chamando ${sobre}. ${copy.cta}${sair}`
-    : `Oi, ${first}! Aqui é ${biz}. Queria te apresentar ${product||'nosso trabalho'}. ${copy.cta}${sair}`;
+    : `Oi, ${first}! Aqui é ${biz}. Queria te apresentar ${product?demoLowerMid(product):'nosso trabalho'}. ${copy.cta}${sair}`;
 }
 function demoWhatsAppHref(){
   const n=normalizePhoneBR(demoForm.phone);

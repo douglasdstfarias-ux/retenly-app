@@ -126,6 +126,31 @@ function emojiOnlyIntent(signal: EmojiSignal): ReplyIntent | null {
 const MOTIVO =
   /\b(mudei|me mudei|viajando|viagem|doente|doenca|sem dinheiro|sem grana|aperto|desempregad|fiz em outro|fui em outro|ja fiz|ja cortei|ja resolvi|nao moro mais|longe|gravida|gestante|operacao|cirurgia|internad)/;
 
+
+// Cliente quente determinístico: pergunta de vaga/horário/encaixe NUNCA
+// depende da IA (ela já leu "tem vaga" como dúvida e o aviso não disparou).
+// Aceita truncamento/erro comum: "tem vag", "tem vagav", "tem horari".
+// Exceções explícitas: "não tem vaga", "sem vaga/horário/encaixe".
+function isDeterministicHotReply(raw: string): boolean {
+  const t = normalizeText(raw)
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return false;
+  if (/\b(sair|para de mandar|parar de mandar|nao quero receber|descadastrar)\b/.test(t)) return false;
+  if (/\b(vaga|vagas)\s+(de\s+)?(emprego|estacionamento)\b/.test(t)) return false;
+  if (/\bnao\s+(tem|teria|ha)\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
+  if (/\bsem\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
+  if (/horari\w*\s+de\s+funcionamento|que horas (abre|fecha)/.test(t)) return false;
+  return (
+    /\b(tem|teria|sobrou|ainda tem|voce tem|vc tem|voces tem|consegue)\b[^.]*\b(vag\w*|horari\w*|encaixe)\b/.test(t) ||
+    /\bvag\w*\s+(pra|para|pro|hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(t) ||
+    /\bhorari\w*\s+(pra|para|pro|hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(t) ||
+    /\bencaixe\b/.test(t) ||
+    /^(vag\w*|horari\w*)\s*\??$/.test(t)
+  );
+}
+
 function classifyReply(raw: string): ReplyIntent {
   const emoji = analyzeEmoji(raw);
   // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
@@ -141,6 +166,8 @@ function classifyReply(raw: string): ReplyIntent {
     /\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/
       .test(t)
   ) return "sair";
+
+  if (isDeterministicHotReply(raw)) return "quer_agendar";
 
   const naoAgora = /^(nao)$/.test(clean) ||
     /\b(nao quero|depois eu vejo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao tenho horario|hoje nao|amanha nao|semana que vem eu vejo|mes que vem)\b/
@@ -184,7 +211,7 @@ function classifyReply(raw: string): ReplyIntent {
   if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
     return "preco";
   }
-  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\bnao\s+(tem|teria)\b/.test(t)) {
+  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\b(nao\s+(tem|teria)|sem\s+(vag\w*|horari\w*|encaixe))\b/.test(t)) {
     return "quer_agendar";
   }
   if (
@@ -252,6 +279,8 @@ async function classifyWithAI(
   // a regra de emoji já decide; IA não tem o que ler.
   if (byRules === "sair") return rulesResult("sair");
   if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
+  // Vaga/horário/encaixe: determinístico, IA nem é chamada.
+  if (isDeterministicHotReply(raw)) return rulesResult("quer_agendar");
 
   const apiKey = options.apiKey !== undefined
     ? options.apiKey
@@ -460,9 +489,11 @@ function messageText(message: Obj): {
 } {
   const type = str(message.type) || "text";
   const kapso = obj(message.kapso);
-  const transcript = str(kapso.transcript).trim() || null;
+  const transcriptRaw = kapso.transcript;
+  const transcript = (typeof transcriptRaw === "string" ? transcriptRaw : str(obj(transcriptRaw).text)).trim() || null;
   if (type === "text") {
-    return { rawText: str(obj(message.text).body), classifyText: null, transcription: null };
+    const body = str(obj(message.text).body) || (typeof message.text === "string" ? message.text : "") || str(message.body) || str(kapso.content);
+    return { rawText: body, classifyText: null, transcription: null };
   }
   if (type === "audio") {
     return {
@@ -520,7 +551,7 @@ function inboundFromMessage(
   contactName: string,
   payload: unknown,
 ): KapsoInbound | null {
-  const messageId = str(message.id);
+  const messageId = str(message.id || message.message_id || message.wamid);
   if (!messageId || !from) return null;
   const { rawText, classifyText, transcription } = messageText(message);
   return {
@@ -592,18 +623,23 @@ function parseKapsoPayload(eventName: string, payload: unknown): KapsoEvent[] {
   if (root.batch === true && Array.isArray(root.data)) {
     return root.data.flatMap((item) => parseKapsoPayload(eventName, item));
   }
-  const message = obj(root.message);
-  const conversation = obj(root.conversation);
-  const phoneNumberId = str(root.phone_number_id || conversation.phone_number_id);
-  const name = eventName || str(root.type || root.event);
+  // Envelope pode vir com a mensagem dentro de data{message,conversation}
+  // ou direto em {message,conversation}; payload.message.from/text.body é
+  // o formato real gravado em whatsapp_events.
+  const dataObj = obj(root.data);
+  const inner = obj(dataObj.message).id || dataObj.conversation ? dataObj : root;
+  const message = obj(inner.message);
+  const conversation = obj(inner.conversation);
+  const phoneNumberId = str(root.phone_number_id || inner.phone_number_id || conversation.phone_number_id);
+  const name = eventName || str(root.type || root.event || inner.type || inner.event);
 
   if (name === "whatsapp.message.received") {
-    const from = str(message.from || conversation.phone_number || conversation.wa_id);
+    const from = str(message.from || message.phone || message.wa_id || conversation.phone_number || conversation.wa_id || conversation.phone);
     const ev = inboundFromMessage(
       phoneNumberId,
       message,
       from,
-      str(conversation.contact_name),
+      str(conversation.contact_name || conversation.name || obj(message.profile).name),
       payload,
     );
     return ev ? [ev] : [];
@@ -615,7 +651,7 @@ function parseKapsoPayload(eventName: string, payload: unknown): KapsoEvent[] {
     const last = obj(statuses[statuses.length - 1]);
     const errors = Array.isArray(last.errors) ? last.errors : [];
     const first = obj(errors[0]);
-    const messageId = str(message.id);
+    const messageId = str(message.id || message.message_id || message.wamid);
     if (!messageId) return [];
     return [{
       kind: "status",
@@ -702,6 +738,24 @@ async function findContact(merchantId: string, fromPhone: string) {
   return data?.[0] || null;
 }
 
+// Cliente que responde sem estar cadastrado não pode sumir: cria contato
+// pendente (não entra em envio até autorizar) e a resposta é registrada.
+async function ensureContact(merchantId: string, ev: KapsoInbound) {
+  const existing = await findContact(merchantId, ev.from);
+  if (existing) return existing;
+  const { data, error } = await supabase.from("contacts").insert({
+    merchant_id: merchantId,
+    name: ev.contactName || normalizePhoneBR(ev.from),
+    phone: normalizePhoneBR(ev.from),
+    consent_status: "pendente",
+  }).select("id, merchant_id, name, phone, consent_status").maybeSingle();
+  if (error) {
+    console.error("kapso-webhook contact", error.message);
+    return await findContact(merchantId, ev.from); // corrida: outro insert criou
+  }
+  return data;
+}
+
 async function handleStatus(ev: KapsoStatus) {
   await supabase.from("whatsapp_events").insert({
     whatsapp_message_id: ev.messageId,
@@ -727,12 +781,16 @@ async function handleMessage(ev: KapsoInbound) {
     event_type: `kapso:message:${ev.type}`,
     payload: ev.payload,
   });
-  if (eventError) return; // entrega duplicada da Kapso: já processamos
+  if (eventError) {
+    if (eventError.code === "23505") return; // duplicada: já processamos
+    console.error("kapso-webhook whatsapp_events", eventError.message);
+    // Falha ao gravar evento não pode perder a resposta do cliente.
+  }
 
   const merchantId = await merchantForNumber(ev.phoneNumberId);
   if (!merchantId) return;
-  const contact = await findContact(merchantId, ev.from);
-  if (!contact) return; // POC: só registra resposta de contato já cadastrado
+  const contact = await ensureContact(merchantId, ev);
+  if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
   const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
   const { data: lastSend } = await supabase
@@ -744,7 +802,7 @@ async function handleMessage(ev: KapsoInbound) {
     .order("created_at", { ascending: false })
     .limit(1);
 
-  const { data: insertedReply } = await supabase.from("replies").insert({
+  const { data: insertedReply, error: replyError } = await supabase.from("replies").insert({
     merchant_id: merchantId,
     contact_id: contact.id,
     send_id: lastSend?.[0]?.id || null,
@@ -754,8 +812,10 @@ async function handleMessage(ev: KapsoInbound) {
     whatsapp_message_id: ev.messageId,
     message_type: ev.type,
     transcription: ev.transcription,
+    suggested_reply: null,
     source: "whatsapp",
   }).select("id").maybeSingle();
+  if (replyError) console.error("kapso-webhook insert replies", replyError.message);
 
   // Cliente quente apita mesmo com o app fechado (push). Falha de push
   // nunca derruba o webhook: a resposta já está gravada.

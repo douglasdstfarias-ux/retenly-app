@@ -49,6 +49,13 @@ assert.equal(classifyReply("tem horário sábado?"), "quer_agendar");
 assert.equal(classifyReply("você tem horário essa semana?"), "quer_agendar");
 assert.equal(classifyReply("sobrou algum encaixe hoje?"), "quer_agendar");
 assert.equal(classifyReply("não tem vaga"), "outra");
+assert.equal(classifyReply("tem vag"), "quer_agendar"); // truncado pelo cliente
+assert.equal(classifyReply("Tem vagav"), "quer_agendar");
+assert.equal(classifyReply("vaga pra sábado?"), "quer_agendar");
+assert.equal(classifyReply("tem horario"), "quer_agendar");
+assert.equal(classifyReply("tem encaixe?"), "quer_agendar");
+assert.notEqual(classifyReply("sem vaga"), "quer_agendar");
+assert.notEqual(classifyReply("sem horário"), "quer_agendar");
 // --- Classificação por IA (mock, sem chamar a API real) ---
 // O mock "entende" como a IA entenderia; o que se testa é o encanamento:
 // prompt/JSON, SAIR sem IA, fallback sem chave/erro/timeout/inválido.
@@ -113,5 +120,15 @@ assert.equal((await classifyWithAI("tem vaga?", null, { apiKey: "x", fetchFn: in
 // IA lendo "sair" numa recusa comum nunca vira opt-out silencioso.
 const aiSair = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: '{"intent":"sair","confidence":0.8}' } }] }) });
 assert.equal((await classifyWithAI("não quero agora", null, { apiKey: "x", fetchFn: aiSair })).intent, "nao_agora");
+
+// Vaga é determinístico ANTES da IA: nem chama, mesmo se a IA diria dúvida.
+let vagaCalls = 0;
+const aiDuvida = async () => { vagaCalls++; return { ok: true, json: async () => ({ choices: [{ message: { content: '{"intent":"duvida","confidence":0.9}' } }] }) }; };
+for (const frase of ["tem vaga", "tem vag", "vaga pra hoje", "tem horario", "tem encaixe"]) {
+  const r = await classifyWithAI(frase, "barbearia", { apiKey: "x", fetchFn: aiDuvida });
+  assert.equal(r.intent, "quer_agendar", frase);
+  assert.equal(r.source, "rules", frase);
+}
+assert.equal(vagaCalls, 0);
 
 console.log("classify: todos os testes passaram");

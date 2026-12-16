@@ -53,9 +53,11 @@ export function messageText(message: Obj): {
 } {
   const type = str(message.type) || "text";
   const kapso = obj(message.kapso);
-  const transcript = str(kapso.transcript).trim() || null;
+  const transcriptRaw = kapso.transcript;
+  const transcript = (typeof transcriptRaw === "string" ? transcriptRaw : str(obj(transcriptRaw).text)).trim() || null;
   if (type === "text") {
-    return { rawText: str(obj(message.text).body), classifyText: null, transcription: null };
+    const body = str(obj(message.text).body) || (typeof message.text === "string" ? message.text : "") || str(message.body) || str(kapso.content);
+    return { rawText: body, classifyText: null, transcription: null };
   }
   if (type === "audio") {
     return {
@@ -113,7 +115,7 @@ function inboundFromMessage(
   contactName: string,
   payload: unknown,
 ): KapsoInbound | null {
-  const messageId = str(message.id);
+  const messageId = str(message.id || message.message_id || message.wamid);
   if (!messageId || !from) return null;
   const { rawText, classifyText, transcription } = messageText(message);
   return {
@@ -185,18 +187,23 @@ export function parseKapsoPayload(eventName: string, payload: unknown): KapsoEve
   if (root.batch === true && Array.isArray(root.data)) {
     return root.data.flatMap((item) => parseKapsoPayload(eventName, item));
   }
-  const message = obj(root.message);
-  const conversation = obj(root.conversation);
-  const phoneNumberId = str(root.phone_number_id || conversation.phone_number_id);
-  const name = eventName || str(root.type || root.event);
+  // Envelope pode vir com a mensagem dentro de data{message,conversation}
+  // ou direto em {message,conversation}; payload.message.from/text.body é
+  // o formato real gravado em whatsapp_events.
+  const dataObj = obj(root.data);
+  const inner = obj(dataObj.message).id || dataObj.conversation ? dataObj : root;
+  const message = obj(inner.message);
+  const conversation = obj(inner.conversation);
+  const phoneNumberId = str(root.phone_number_id || inner.phone_number_id || conversation.phone_number_id);
+  const name = eventName || str(root.type || root.event || inner.type || inner.event);
 
   if (name === "whatsapp.message.received") {
-    const from = str(message.from || conversation.phone_number || conversation.wa_id);
+    const from = str(message.from || message.phone || message.wa_id || conversation.phone_number || conversation.wa_id || conversation.phone);
     const ev = inboundFromMessage(
       phoneNumberId,
       message,
       from,
-      str(conversation.contact_name),
+      str(conversation.contact_name || conversation.name || obj(message.profile).name),
       payload,
     );
     return ev ? [ev] : [];
@@ -208,7 +215,7 @@ export function parseKapsoPayload(eventName: string, payload: unknown): KapsoEve
     const last = obj(statuses[statuses.length - 1]);
     const errors = Array.isArray(last.errors) ? last.errors : [];
     const first = obj(errors[0]);
-    const messageId = str(message.id);
+    const messageId = str(message.id || message.message_id || message.wamid);
     if (!messageId) return [];
     return [{
       kind: "status",

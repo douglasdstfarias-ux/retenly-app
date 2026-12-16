@@ -20,7 +20,7 @@
 // Deploy: supabase functions deploy kapso-webhook --no-verify-jwt
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { classifyWithAI, phoneVariants } from "../_shared/classify.ts";
+import { classifyWithAI, normalizePhoneBR, phoneVariants } from "../_shared/classify.ts";
 import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 import { parseKapsoWebhook, type KapsoInbound, type KapsoStatus } from "../_shared/kapso.ts";
 
@@ -88,6 +88,24 @@ async function findContact(merchantId: string, fromPhone: string) {
   return data?.[0] || null;
 }
 
+// Cliente que responde sem estar cadastrado não pode sumir: cria contato
+// pendente (não entra em envio até autorizar) e a resposta é registrada.
+async function ensureContact(merchantId: string, ev: KapsoInbound) {
+  const existing = await findContact(merchantId, ev.from);
+  if (existing) return existing;
+  const { data, error } = await supabase.from("contacts").insert({
+    merchant_id: merchantId,
+    name: ev.contactName || normalizePhoneBR(ev.from),
+    phone: normalizePhoneBR(ev.from),
+    consent_status: "pendente",
+  }).select("id, merchant_id, name, phone, consent_status").maybeSingle();
+  if (error) {
+    console.error("kapso-webhook contact", error.message);
+    return await findContact(merchantId, ev.from); // corrida: outro insert criou
+  }
+  return data;
+}
+
 async function handleStatus(ev: KapsoStatus) {
   await supabase.from("whatsapp_events").insert({
     whatsapp_message_id: ev.messageId,
@@ -113,12 +131,16 @@ async function handleMessage(ev: KapsoInbound) {
     event_type: `kapso:message:${ev.type}`,
     payload: ev.payload,
   });
-  if (eventError) return; // entrega duplicada da Kapso: já processamos
+  if (eventError) {
+    if (eventError.code === "23505") return; // duplicada: já processamos
+    console.error("kapso-webhook whatsapp_events", eventError.message);
+    // Falha ao gravar evento não pode perder a resposta do cliente.
+  }
 
   const merchantId = await merchantForNumber(ev.phoneNumberId);
   if (!merchantId) return;
-  const contact = await findContact(merchantId, ev.from);
-  if (!contact) return; // POC: só registra resposta de contato já cadastrado
+  const contact = await ensureContact(merchantId, ev);
+  if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
   const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
   const { data: lastSend } = await supabase
@@ -130,7 +152,7 @@ async function handleMessage(ev: KapsoInbound) {
     .order("created_at", { ascending: false })
     .limit(1);
 
-  const { data: insertedReply } = await supabase.from("replies").insert({
+  const { data: insertedReply, error: replyError } = await supabase.from("replies").insert({
     merchant_id: merchantId,
     contact_id: contact.id,
     send_id: lastSend?.[0]?.id || null,
@@ -140,8 +162,10 @@ async function handleMessage(ev: KapsoInbound) {
     whatsapp_message_id: ev.messageId,
     message_type: ev.type,
     transcription: ev.transcription,
+    suggested_reply: null,
     source: "whatsapp",
   }).select("id").maybeSingle();
+  if (replyError) console.error("kapso-webhook insert replies", replyError.message);
 
   // Cliente quente apita mesmo com o app fechado (push). Falha de push
   // nunca derruba o webhook: a resposta já está gravada.

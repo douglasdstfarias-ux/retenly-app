@@ -98,4 +98,21 @@ assert.equal(meta[1].contactName, "João");
 assert.deepEqual(parseKapsoWebhook("whatsapp.conversation.created", { conversation: {} }), []);
 assert.deepEqual(parseKapsoWebhook("whatsapp.message.received", {}), []);
 
+// Envelope data{message,conversation} e variantes message.phone/body
+const enveloped = parseKapsoWebhook("whatsapp.message.received", {
+  data: {
+    phone_number_id: "123456",
+    message: { id: "wamid.8", from: "5581999990000", type: "text", text: { body: "tem vag" } },
+    conversation: { contact_name: "Bio" },
+  },
+});
+assert.equal(enveloped[0].from, "5581999990000");
+assert.equal(enveloped[0].rawText, "tem vag");
+const variant = parseKapsoWebhook("whatsapp.message.received", {
+  message: { message_id: "wamid.9", phone: "5581888880000", type: "text", body: "tem vaga" },
+  conversation: {},
+});
+assert.equal(variant[0].from, "5581888880000");
+assert.equal(variant[0].rawText, "tem vaga");
+
 console.log("kapso.test.mjs OK");

@@ -96,6 +96,31 @@ export function emojiOnlyIntent(signal: EmojiSignal): ReplyIntent | null {
 const MOTIVO =
   /\b(mudei|me mudei|viajando|viagem|doente|doenca|sem dinheiro|sem grana|aperto|desempregad|fiz em outro|fui em outro|ja fiz|ja cortei|ja resolvi|nao moro mais|longe|gravida|gestante|operacao|cirurgia|internad)/;
 
+
+// Cliente quente determinístico: pergunta de vaga/horário/encaixe NUNCA
+// depende da IA (ela já leu "tem vaga" como dúvida e o aviso não disparou).
+// Aceita truncamento/erro comum: "tem vag", "tem vagav", "tem horari".
+// Exceções explícitas: "não tem vaga", "sem vaga/horário/encaixe".
+export function isDeterministicHotReply(raw: string): boolean {
+  const t = normalizeText(raw)
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!t) return false;
+  if (/\b(sair|para de mandar|parar de mandar|nao quero receber|descadastrar)\b/.test(t)) return false;
+  if (/\b(vaga|vagas)\s+(de\s+)?(emprego|estacionamento)\b/.test(t)) return false;
+  if (/\bnao\s+(tem|teria|ha)\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
+  if (/\bsem\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
+  if (/horari\w*\s+de\s+funcionamento|que horas (abre|fecha)/.test(t)) return false;
+  return (
+    /\b(tem|teria|sobrou|ainda tem|voce tem|vc tem|voces tem|consegue)\b[^.]*\b(vag\w*|horari\w*|encaixe)\b/.test(t) ||
+    /\bvag\w*\s+(pra|para|pro|hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(t) ||
+    /\bhorari\w*\s+(pra|para|pro|hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b/.test(t) ||
+    /\bencaixe\b/.test(t) ||
+    /^(vag\w*|horari\w*)\s*\??$/.test(t)
+  );
+}
+
 export function classifyReply(raw: string): ReplyIntent {
   const emoji = analyzeEmoji(raw);
   // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
@@ -111,6 +136,8 @@ export function classifyReply(raw: string): ReplyIntent {
     /\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/
       .test(t)
   ) return "sair";
+
+  if (isDeterministicHotReply(raw)) return "quer_agendar";
 
   const naoAgora = /^(nao)$/.test(clean) ||
     /\b(nao quero|depois eu vejo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao tenho horario|hoje nao|amanha nao|semana que vem eu vejo|mes que vem)\b/
@@ -154,7 +181,7 @@ export function classifyReply(raw: string): ReplyIntent {
   if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
     return "preco";
   }
-  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\bnao\s+(tem|teria)\b/.test(t)) {
+  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\b(nao\s+(tem|teria)|sem\s+(vag\w*|horari\w*|encaixe))\b/.test(t)) {
     return "quer_agendar";
   }
   if (
@@ -222,6 +249,8 @@ export async function classifyWithAI(
   // a regra de emoji já decide; IA não tem o que ler.
   if (byRules === "sair") return rulesResult("sair");
   if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
+  // Vaga/horário/encaixe: determinístico, IA nem é chamada.
+  if (isDeterministicHotReply(raw)) return rulesResult("quer_agendar");
 
   const apiKey = options.apiKey !== undefined
     ? options.apiKey

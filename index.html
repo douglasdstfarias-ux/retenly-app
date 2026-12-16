@@ -222,7 +222,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.12";
+window.RETENLY_VERSION = "20261216.13";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1989,34 +1989,35 @@ function scheduledMessageTemplate(contact,subject,seen){
   const sair=' '+optoutFooter();
   const kind=merchantSegmentKind();
   // "Dar uma olhadinha" só faz sentido se o cliente ainda não viu. Se já viu/
-  // já conversaram, o convite é de avanço (fechar), não de olhar de novo.
+  // já conversaram, a mensagem é de FECHAMENTO: ficou alguma dúvida ou quer
+  // fechar? Nada de agendamento genérico que não vende.
   const jaViu=seen!=='unseen';
   const abertura=`Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}.`;
   if(kind==='loja'){
     // Pronome acompanha o artigo do assunto: "o Corolla" -> nele, "a moto" -> nela.
     const pronome=/^a\s/i.test(assunto)?'nela':(/^os\s/i.test(assunto)?'neles':(/^as\s/i.test(assunto)?'nelas':'nele'));
     return jaViu
-      ? `${abertura} Ficou alguma dúvida? Quer que eu agende um horário para você fazer um test drive e a gente fechar as condições? Me diz o melhor dia para você?${sair}`
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
       : `${abertura} Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}? Me diz o melhor dia para você?${sair}`;
   }
   if(kind==='restaurante')
     return jaViu
-      ? `${abertura} Quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você?${sair}`
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você.${sair}`
       : `${abertura} Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia e horário para você?${sair}`;
   if(kind==='oficina')
     return jaViu
-      ? `${abertura} Quer que eu agende um horário para a gente fazer o serviço? Me diz o melhor dia para você?${sair}`
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para a gente fazer o serviço? Me diz o melhor dia para você trazer o carro.${sair}`
       : `${abertura} Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
   if(kind==='pet')
     return jaViu
-      ? `${abertura} Quer que eu agende um horário para o banho/tosa do seu pet? Me diz o melhor dia para você?${sair}`
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe o banho/tosa do seu pet agendado essa semana? Me diz o melhor dia e horário para você.${sair}`
       : `${abertura} Quer que eu agende um horário para você vir conhecer a gente com seu pet? Me diz o melhor dia para você?${sair}`;
   if(kind==='beleza'||kind==='estetica')
     return jaViu
-      ? `${abertura} Quer que eu agende um horário para você essa semana? Me diz o melhor dia e horário para você?${sair}`
+      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe seu horário reservado essa semana? Me diz o melhor dia e horário para você.${sair}`
       : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia e horário para você?${sair}`;
   return jaViu
-    ? `${abertura} Quer que eu agende um horário para você essa semana? Me diz o melhor dia para você?${sair}`
+    ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você.${sair}`
     : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia para você?${sair}`;
 }
 function scheduledFormFieldError(field){

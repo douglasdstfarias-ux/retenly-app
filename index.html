@@ -246,7 +246,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.17";
+window.RETENLY_VERSION = "20261216.18";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1055,6 +1055,58 @@ function funnelMetrics(){
     optout:uniq(state.replies.filter(r=>effectiveReplyIntent(r)==='sair')),
     optoutTotal:state.contacts.filter(c=>c.consent_status==='optout').length
   };
+}
+
+// Recuperado sem valor: o cliente conta como recuperado (atendido/realizado
+// recente ou recovery_status), mas receita só soma valor > 0. Sem sinalizar,
+// o comerciante vê "recuperado" e receita zerada sem entender. Aqui listamos
+// esses casos para ele registrar o valor — nunca inventamos valor antigo.
+function recoveredWithoutValueEntries(){
+  const hasValue=new Set();
+  (state.appointments||[]).forEach(a=>{
+    if(['atendido','realizado'].includes(String(a.status||'').toLowerCase())&&Number(a.revenue_cents||0)>0)hasValue.add(a.contact_id);
+  });
+  (state.sends||[]).forEach(x=>{if(x.returned_at&&Number(x.revenue_cents||0)>0)hasValue.add(x.contact_id);});
+  (state.serviceHistory||[]).forEach(h=>{if(Number(h.value_cents||0)>0)hasValue.add(h.contact_id);});
+  return (state.contacts||[])
+    .filter(c=>contactRecoveryClass(c)==='recuperado'&&!hasValue.has(c.id))
+    .map(c=>{
+      const zero=(state.appointments||[])
+        .filter(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase())&&!(Number(a.revenue_cents||0)>0))
+        .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0]||null;
+      return {contact:c,appointment:zero,destination:zero&&String(zero.status).toLowerCase()==='realizado'?'Receita de serviços':'Receita recuperada'};
+    });
+}
+function recoveredWithoutValueHtml(){
+  const entries=recoveredWithoutValueEntries();
+  if(!entries.length)return '';
+  const rows=entries.map(({contact:c,appointment:a,destination})=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge hot">recuperado sem valor registrado</span>${a?.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>ao registrar, entra em ${esc(destination)}</span></div></div><div class="compact-actions"><input id="gap-value-${esc(c.id)}" inputmode="decimal" placeholder="Valor R$ (ex.: 45,00)" aria-label="Valor da venda de ${esc(c.name||'cliente')}" style="max-width:150px"><button type="button" onclick="saveRecoveredValue('${esc(c.id)}','${esc(a?.id||'')}')">Registrar valor</button></div></div>`).join('');
+  return `<div class="card" style="margin-top:16px"><h2>⚠️ Recuperados sem valor registrado (${entries.length})</h2><p class="muted">Estes clientes voltaram, mas o atendimento ficou sem valor — por isso contam como recuperados e não aparecem nas receitas. Registre o valor e a receita sobe na hora.</p><div class="compact-list">${rows}</div></div>`;
+}
+async function saveRecoveredValue(contactId,appointmentId){
+  if(previewWriteBlocked()) return;
+  const input=document.getElementById('gap-value-'+contactId);
+  const parsed=parseScheduledBudgetCents(input?.value||'');
+  if(!parsed.valid||parsed.cents<=0){if(input){input.setAttribute('aria-invalid','true');input.focus();}return notify('Informe o valor da venda, ex.: 45,00.');}
+  const appointment=(state.appointments||[]).find(a=>a.id===appointmentId);
+  const destination=appointment&&String(appointment.status).toLowerCase()==='realizado'?'Receita de serviços':'Receita recuperada';
+  if(appointment&&String(appointment.id).startsWith('local-')){
+    appointment.revenue_cents=parsed.cents; render();
+    return notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`);
+  }
+  let error=null;
+  if(appointment){
+    const patch={revenue_cents:parsed.cents};
+    if(String(appointment.status).toLowerCase()==='atendido'){patch.sale_confirmed_at=new Date().toISOString();patch.completed_at=appointment.completed_at||new Date().toISOString();}
+    ({error}=await sb.from('appointments').update(patch).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
+    if(error&&isMissingColumnError(error))({error}=await sb.from('appointments').update({revenue_cents:parsed.cents}).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
+  }else{
+    const row={merchant_id:state.merchant.id,contact_id:contactId,service_name:'Retorno Retenly',status:'atendido',revenue_cents:parsed.cents};
+    ({error}=await sb.from('appointments').insert(row));
+  }
+  if(error)return notify(error.message);
+  await loadMerchantData(state.merchant.id); render();
+  notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`);
 }
 function renderConnectionError(){
   sessionBox.textContent='Conexão indisponível';
@@ -4157,7 +4209,7 @@ function funnelHtml(m){
     ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.replies)],
     ['Agendamentos/pedidos',f.appointments,f.appointmentsTotal+' registro(s), contando clientes únicos aqui.',pct(f.appointments,f.interested)],
     ['Atendimentos concluídos',f.attended,f.attendedTotal+' atendimento(s) marcados como atendidos.',pct(f.attended,f.appointments)],
-    ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.',pct(f.sales,f.attended)],
+    ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
     ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
     ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],
     ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sent)]
@@ -4172,6 +4224,7 @@ function resultsView(m){
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
   return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
+  ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
   <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor.</p>
   <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>

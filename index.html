@@ -125,8 +125,8 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mix(in srgb,var(--danger) 35%,transparent)}
 .client-field{margin-bottom:12px}
 .client-field>label{margin-bottom:0}
-.client-picker{display:block}
-.client-picker input{margin-bottom:0}
+.client-picker,.service-picker{display:block}
+.client-picker input,.service-picker input{margin-bottom:0}
 .client-suggestions{display:block;margin-top:6px;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:4px}
 .client-suggestions[hidden]{display:none}
 .client-suggestion{display:flex;width:100%;min-height:48px;margin:0;padding:9px 11px;border:0;border-radius:9px;background:transparent;color:var(--ink);text-align:left;align-items:center;justify-content:flex-start;font-weight:700}
@@ -886,8 +886,7 @@ function registerServiceFormHtml(){
   const lib=window.RetenlyServiceCycles;
   const profile=lib?lib.resolveSegmentProfile(state.merchant?.segment):null;
   const segmentServices=profile?profile.services:[];
-  const services=segmentServices.map(x=>`<option value="${esc(x.label)}"></option>`).join('');
-  const servicePlaceholder=segmentServices.length?`Ex.: ${segmentServices.slice(0,3).map(x=>x.label).join(', ')}`:'Informe o serviço realizado';
+  const servicePlaceholder=segmentServices.length?`Toque ou digite — ex.: ${segmentServices.slice(0,3).map(x=>x.label).join(', ')}`:'Informe o serviço realizado';
   const values=state.serviceFormValues||{};
   const feedback=state.serviceFormFeedback;
   const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="serviceFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
@@ -906,7 +905,15 @@ function registerServiceFormHtml(){
         <span class="client-picker-hint" id="serviceClientHint">${values.contactId?'Cliente selecionado. Confira o telefone antes de salvar.':'Comece a digitar e toque no cliente certo. Quem pediu SAIR não aparece.'}</span>
         ${serviceFormFieldError('client')}
       </div>
-      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="${esc(servicePlaceholder)}" value="${esc(values.serviceName||'')}" aria-required="true"${serviceFormInvalid('service')}><datalist id="serviceCycleOptions">${services}</datalist>${serviceFormFieldError('service')}</label>
+      <div class="client-field">
+        <label for="serviceNameInput">Serviço realizado</label>
+        <div class="service-picker" onfocusout="serviceNameFocusOut(event)">
+          <input name="service_name" id="serviceNameInput" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="${esc(servicePlaceholder)}" value="${esc(values.serviceName||'')}" role="combobox" aria-expanded="false" aria-controls="serviceNameSuggestions" aria-autocomplete="list" aria-required="true"${serviceFormInvalid('service')} oninput="serviceNameSearch(this)" onfocus="serviceNameSearch(this)" onkeydown="serviceNameKeydown(event)">
+          <div class="client-suggestions" id="serviceNameSuggestions" role="listbox" hidden></div>
+        </div>
+        <span class="client-picker-hint" id="serviceNameHint">Toque no campo para ver os serviços do seu segmento, ou escreva outro serviço — ele usa o ciclo padrão${profile?` de ${profile.defaultCycleDays} dias`:''}.</span>
+        ${serviceFormFieldError('service')}
+      </div>
       <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}" value="${esc(values.professionalName||'')}"></label>
       <label>Data<input name="performed_at" type="date" value="${esc(values.performedAt||today())}" max="${today()}" aria-required="true"${serviceFormInvalid('date')}>${serviceFormFieldError('date')}</label>
       <label>Valor (R$, opcional)<input name="value" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 35,50" value="${esc(values.value||'')}"${serviceFormInvalid('value')}>${serviceFormFieldError('value')}</label>
@@ -997,6 +1004,81 @@ function serviceClientKeydown(event){
     hideServiceClientSuggestions();
   }
 }
+function hideServiceNameSuggestions(){
+  const box=document.getElementById('serviceNameSuggestions');
+  const input=document.getElementById('serviceNameInput');
+  if(box) box.hidden=true;
+  if(input) input.setAttribute('aria-expanded','false');
+}
+function serviceNameFocusOut(event){
+  // Mesmo padrão da busca de cliente: só fecha quando o foco sai de
+  // verdade do campo+lista, para o toque na opção não sumir no meio.
+  if(event.currentTarget.contains(event.relatedTarget)) return;
+  setTimeout(()=>{ if(!document.querySelector('.service-picker:focus-within')) hideServiceNameSuggestions(); },120);
+}
+function segmentServicesForForm(){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&typeof lib.resolveSegmentProfile==='function'){
+    const profile=lib.resolveSegmentProfile(state.merchant?.segment);
+    return {profile,services:profile?profile.services:[]};
+  }
+  if(lib&&typeof lib.listSegmentServices==='function') return {profile:null,services:lib.listSegmentServices(state.merchant?.segment)};
+  return {profile:null,services:[]};
+}
+function serviceNameSearch(input){
+  const box=document.getElementById('serviceNameSuggestions');
+  const hint=document.getElementById('serviceNameHint');
+  if(!box||!input) return;
+  const {profile,services}=segmentServicesForForm();
+  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const query=norm(input.value);
+  // Campo vazio (foco/toque) mostra todos os serviços do segmento;
+  // digitando, filtra já nas primeiras letras por nome, apelido ou chamada.
+  const score=s=>norm(s.label).startsWith(query)?0:norm(s.label).includes(query)?1:(s.aliases||[]).some(v=>norm(v).includes(query))?2:3;
+  const found=!query?services:services
+    .filter(s=>[s.label,s.returnLabel,...(s.aliases||[])].some(v=>norm(v).includes(query)))
+    .sort((a,b)=>score(a)-score(b));
+  if(hint) hint.textContent=found.length
+    ? 'Toque no serviço certo — o ciclo de retorno já vem junto.'
+    : `Nenhum serviço do segmento com esse nome. Pode salvar assim mesmo: usa o ciclo padrão${profile?` de ${profile.defaultCycleDays} dias`:''}.`;
+  box.innerHTML=found.length
+    ? found.map(s=>`<button type="button" class="client-suggestion service-suggestion" role="option" aria-selected="false" data-service-label="${esc(s.label)}" onclick="selectServiceName(this.dataset.serviceLabel)"><span>${esc(s.label)}<small>retorno em ${s.cycleDays} dias — ${esc(s.returnLabel)}</small></span></button>`).join('')
+    : '<div class="list-empty">Serviço fora da lista também é aceito. Confira a escrita e salve normalmente.</div>';
+  box.hidden=false;
+  input.setAttribute('aria-expanded','true');
+}
+function selectServiceName(label){
+  const input=document.getElementById('serviceNameInput');
+  const hint=document.getElementById('serviceNameHint');
+  if(!input||!label) return;
+  input.value=label;
+  input.removeAttribute('aria-invalid');
+  const {services}=segmentServicesForForm();
+  const found=services.find(s=>s.label===label);
+  if(hint) hint.textContent=found?`Serviço selecionado: ${found.label} · retorno em ${found.cycleDays} dias — ${found.returnLabel}.`:'Serviço selecionado.';
+  hideServiceNameSuggestions();
+  document.querySelector('#registerServiceForm [name="professional_name"]')?.focus();
+}
+function serviceNameKeydown(event){
+  const box=document.getElementById('serviceNameSuggestions');
+  if(!box||box.hidden) return;
+  const options=[...box.querySelectorAll('.service-suggestion')];
+  if(!options.length) return;
+  const current=options.findIndex(o=>o.classList.contains('active'));
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=event.key==='ArrowDown'
+      ? Math.min(options.length-1,current+1)
+      : Math.max(0,current<0?0:current-1);
+    options.forEach((o,i)=>{o.classList.toggle('active',i===next);o.setAttribute('aria-selected',i===next?'true':'false');});
+    options[next].scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&current>=0){
+    event.preventDefault();
+    selectServiceName(options[current].dataset.serviceLabel);
+  }else if(event.key==='Escape'){
+    hideServiceNameSuggestions();
+  }
+}
 function friendlyServiceSaveError(err){
   const raw=String(err?.message||err||'erro desconhecido');
   if(/failed to fetch|network|load failed|offline/i.test(raw)) return {message:'Não consegui falar com o servidor. Confira sua internet e toque em salvar de novo — nada foi registrado ainda.',detail:raw};
@@ -1073,6 +1155,7 @@ async function registerService(e){
     document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
     field?.focus({preventScroll:true});
     if(checked.errors.client) serviceClientSearch(document.getElementById('serviceClientQuery'));
+    if(checked.errors.service) serviceNameSearch(document.getElementById('serviceNameInput'));
     return;
   }
   const {contact,serviceName:service,professionalName:professional,performedAt,valueCents}=checked;
@@ -2154,10 +2237,122 @@ function replyResultsHtml(){
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshReplyResults(){const el=document.getElementById('replyResults');if(el)el.innerHTML=replyResultsHtml();else render();}
+function replyClientLabel(c){
+  const lib=window.RetenlyServiceCycles;
+  return (lib&&typeof lib.serviceClientLabel==='function')?lib.serviceClientLabel(c):String(c?.name||'Cliente sem nome')+' — '+formatPhoneBR(c?.phone||'');
+}
+function searchReplyClients(query,limit=8){
+  // Mesmo padrão da busca de cliente do serviço, mas aqui quem pediu SAIR
+  // continua aparecendo (sinalizado): registrar a resposta dele — inclusive
+  // um novo SAIR — precisa continuar possível. Nada é enviado por esta tela.
+  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const q=norm(query); const qDigits=String(query||'').replace(/\D/g,'');
+  const tokens=q.split(' ').filter(Boolean);
+  return state.contacts.slice()
+    .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))
+    .filter(c=>{
+      const name=norm(c.name); const label=norm(replyClientLabel(c));
+      const byName=tokens.length&&tokens.every(t=>name.includes(t)||label.includes(t));
+      const byPhone=qDigits.length>=3&&digits(c.phone).includes(qDigits.replace(/^55(?=\d{10,11}$)/,''));
+      return byName||byPhone;
+    }).slice(0,limit);
+}
+function resolveReplyClient(query,selectedId){
+  // Nunca adivinha entre homônimos: exige o toque na lista (telefone visível).
+  const text=String(query||'').trim();
+  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  if(selectedId){
+    const byId=state.contacts.find(c=>String(c.id)===String(selectedId));
+    if(byId&&(!text||norm(text)===norm(replyClientLabel(byId))||norm(text)===norm(byId.name))) return {contact:byId,error:''};
+  }
+  if(!text) return {contact:null,error:'Digite o nome do cliente e toque no nome certo da lista.'};
+  const exactLabel=state.contacts.filter(c=>norm(replyClientLabel(c))===norm(text));
+  if(exactLabel.length===1) return {contact:exactLabel[0],error:''};
+  const qDigits=digits(text);
+  if(qDigits.length>=8){
+    const byPhone=state.contacts.filter(c=>digits(c.phone)===qDigits||digits(c.phone)==='55'+qDigits);
+    if(byPhone.length===1) return {contact:byPhone[0],error:''};
+    if(byPhone.length>1) return {contact:null,error:'Esse telefone aparece em mais de um cliente. Toque no nome certo da lista.'};
+  }
+  const exactName=state.contacts.filter(c=>norm(c.name)===norm(text));
+  if(exactName.length===1) return {contact:exactName[0],error:''};
+  if(exactName.length>1) return {contact:null,error:'Tem mais de um cliente com esse nome. Toque no certo da lista, conferindo o telefone.'};
+  const found=searchReplyClients(text,50);
+  if(found.length===1) return {contact:found[0],error:''};
+  if(found.length>1) return {contact:null,error:'Achei '+found.length+' clientes parecidos. Toque no nome certo da lista (confira o telefone).'};
+  return {contact:null,error:'Não achei nenhum cliente com esse nome ou telefone. Confira a escrita.'};
+}
+function hideReplyClientSuggestions(){
+  const box=document.getElementById('replyClientSuggestions');
+  const input=document.getElementById('replyContactSearch');
+  if(box) box.hidden=true;
+  if(input) input.setAttribute('aria-expanded','false');
+}
+function replyClientFocusOut(event){
+  if(event.currentTarget.contains(event.relatedTarget)) return;
+  setTimeout(()=>{ if(!document.querySelector('.reply-picker:focus-within')) hideReplyClientSuggestions(); },120);
+}
+function replyClientSearch(input){
+  const box=document.getElementById('replyClientSuggestions');
+  const hidden=document.getElementById('replyContactId');
+  const hint=document.getElementById('replyClientHint');
+  if(!box||!input) return;
+  // Foco num campo já preenchido (ex.: veio do botão Resposta) não apaga a seleção.
+  const selected=hidden?.value?state.contacts.find(c=>String(c.id)===String(hidden.value)):null;
+  if(selected&&input.value.trim()===replyClientLabel(selected)){ hideReplyClientSuggestions(); return; }
+  // Digitou de novo: a seleção anterior não vale mais até tocar num nome.
+  replyContactId=''; if(hidden) hidden.value='';
+  if(hint) hint.textContent='Toque no cliente certo da lista. Confira o telefone se houver nomes repetidos.';
+  const query=input.value.trim();
+  const typed=Math.max(query.replace(/[^\p{L}]/gu,'').length,query.replace(/\D/g,'').length);
+  if(typed<3){
+    if(!query){ hideReplyClientSuggestions(); return; }
+    box.innerHTML='<div class="list-empty">Digite pelo menos 3 letras do nome (ou 3 números do telefone) que as opções aparecem aqui.</div>';
+    box.hidden=false; input.setAttribute('aria-expanded','true');
+    return;
+  }
+  const found=searchReplyClients(query,8);
+  box.innerHTML=found.length
+    ? found.map(c=>`<button type="button" class="client-suggestion reply-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onclick="selectReplyClient(this.dataset.contactId)"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${c.consent_status==='pendente'?' · autorização pendente':''}${c.consent_status==='optout'?' · pediu SAIR':''}</small></span></button>`).join('')
+    : '<div class="list-empty">Nenhum cliente com esse nome ou telefone. Confira a escrita.</div>';
+  box.hidden=false; input.setAttribute('aria-expanded','true');
+}
+function selectReplyClient(contactId){
+  const contact=state.contacts.find(c=>String(c.id)===String(contactId));
+  const input=document.getElementById('replyContactSearch');
+  const hidden=document.getElementById('replyContactId');
+  const hint=document.getElementById('replyClientHint');
+  if(!contact||!input) return;
+  replyContactId=contact.id;
+  input.value=replyClientLabel(contact);
+  if(hidden) hidden.value=contact.id;
+  input.removeAttribute('aria-invalid');
+  if(hint) hint.textContent='Cliente selecionado: '+formatPhoneBR(contact.phone)+(contact.consent_status==='optout'?' (já pediu SAIR — registrar a resposta não reativa o contato)':contact.consent_status==='pendente'?' (autorização pendente)':'');
+  hideReplyClientSuggestions();
+  document.querySelector('#registerReplyForm [name="raw_text"]')?.focus();
+}
+function replyClientKeydown(event){
+  const box=document.getElementById('replyClientSuggestions');
+  if(!box||box.hidden) return;
+  const options=[...box.querySelectorAll('.reply-suggestion')];
+  if(!options.length) return;
+  const current=options.findIndex(o=>o.classList.contains('active'));
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=event.key==='ArrowDown'?Math.min(options.length-1,current+1):Math.max(0,current<0?0:current-1);
+    options.forEach((o,i)=>{o.classList.toggle('active',i===next);o.setAttribute('aria-selected',i===next?'true':'false');});
+    options[next].scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&current>=0){
+    event.preventDefault();
+    selectReplyClient(options[current].dataset.contactId);
+  }else if(event.key==='Escape'){
+    hideReplyClientSuggestions();
+  }
+}
 function pickReplyContact(value){
-  const q=value.trim().toLowerCase();
-  const c=state.contacts.find(x=>(x.name+' — '+x.phone).toLowerCase()===q)||state.contacts.find(x=>digits(x.phone)===digits(value)&&digits(value).length>=10);
-  replyContactId=c?c.id:'';
+  // Compatibilidade: resolve o texto sem adivinhar homônimo.
+  const resolved=resolveReplyClient(value,'');
+  replyContactId=resolved.contact?resolved.contact.id:'';
   const hidden=document.getElementById('replyContactId'); if(hidden)hidden.value=replyContactId;
 }
 function repliesView(){
@@ -2167,10 +2362,16 @@ function repliesView(){
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
-  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form style="margin-top:10px" onsubmit="addReply(event)">
-  <label>Cliente (digite nome ou telefone)<input id="replyContactSearch" list="replyContactOptions" value="${chosen?esc(chosen.name+' — '+chosen.phone):''}" placeholder="Comece a digitar…" oninput="pickReplyContact(this.value)" required></label>
-  <datalist id="replyContactOptions">${state.contacts.slice(0,200).map(c=>`<option value="${esc(c.name+' — '+c.phone)}"></option>`).join('')}</datalist>
-  <input type="hidden" id="replyContactId" name="contact_id" value="${esc(replyContactId)}">
+  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
+  <div class="client-field">
+    <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
+    <div class="client-picker reply-picker" onfocusout="replyClientFocusOut(event)">
+      <input id="replyContactSearch" name="client_query" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" value="${chosen?esc(replyClientLabel(chosen)):''}" placeholder="Digite pelo menos 3 letras…" role="combobox" aria-expanded="false" aria-controls="replyClientSuggestions" aria-autocomplete="list" aria-required="true" oninput="replyClientSearch(this)" onfocus="replyClientSearch(this)" onkeydown="replyClientKeydown(event)">
+      <div class="client-suggestions" id="replyClientSuggestions" role="listbox" hidden></div>
+    </div>
+    <input type="hidden" id="replyContactId" name="contact_id" value="${esc(replyContactId)}">
+    <span class="client-picker-hint" id="replyClientHint">${chosen?'Cliente selecionado. Confira o telefone antes de salvar.':'Digite 3 letras do nome (ou 3 números do telefone) e toque no cliente certo.'}</span>
+  </div>
   <input type="hidden" name="send_id"><label>Mensagem recebida<textarea name="raw_text" placeholder="Cole ou digite qualquer resposta: sim / 👍 / quanto custa? / obrigado, mas... / não quero / SAIR" required></textarea></label>
   <button>Salvar e classificar</button><p class="muted">Toda resposta fica salva com o texto original, mesmo fora das frases prontas. “Sim” e emoji positivo (👍 ❤️ 😍) são cliente quente; figurinha/GIF sem legenda fica registrada como engajamento; agradecimento/recusa e motivo não viram quente nem SAIR. Só SAIR ou “para de mandar” vira opt-out.</p></form></details>
   <details class="fold"><summary>Respostas prontas por intenção</summary><div style="margin-top:10px">${REPLY_INTENTS.map(([i,l])=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${esc(l)}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></details>
@@ -2181,13 +2382,16 @@ function repliesView(){
 }
 async function addReply(e){
   e.preventDefault();
-  const btn=e.target.querySelector('button'); if(btn){btn.disabled=true;btn.textContent='Salvando...';}
-  const f=new FormData(e.target); const contact=state.contacts.find(c=>c.id===f.get('contact_id'));
-  if(!contact){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify('Escolha o cliente da lista antes de salvar a resposta.');}
+  const btn=e.target.querySelector('button[type="submit"],button:not([type])'); if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  const f=new FormData(e.target);
+  const resolved=resolveReplyClient(f.get('client_query'),f.get('contact_id'));
+  const contact=resolved.contact;
+  if(!contact){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}const input=document.getElementById('replyContactSearch'); if(input){input.setAttribute('aria-invalid','true'); replyClientSearch(input); input.focus();} return notify(resolved.error||'Escolha o cliente da lista antes de salvar a resposta.');}
+  replyContactId=contact.id;
   const rawText=String(f.get('raw_text')||'').trim();
   if(!rawText){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify('Cole ou digite a resposta do cliente.');}
   const intent=classify(rawText);
-  const row={merchant_id:state.merchant.id,contact_id:f.get('contact_id'),send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
+  const row={merchant_id:state.merchant.id,contact_id:contact.id,send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
   let {error}=await sb.from('replies').insert(row);
   // Bancos antigos ainda limitam intent; salva como outro sem perder texto/intenção exibida.
   if(error && ['agradecimento','motivo','outra'].includes(intent)){

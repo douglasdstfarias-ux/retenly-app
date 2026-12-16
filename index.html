@@ -249,6 +249,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .date-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .date-shortcuts button{min-height:42px;padding:8px 13px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink)}
 .date-shortcuts button.active{background:var(--brand);border-color:var(--brand);color:#fff}
+.install-box{background:linear-gradient(160deg,#064e3b,#0c5c3f);color:#fff;border-radius:18px;padding:18px;margin:14px 0;box-shadow:0 12px 32px rgba(12,60,40,.18)}
+.install-box h3{margin:0 0 6px;color:#fff}.install-box p{color:#dcefe0;margin:6px 0}
+.install-btn{width:100%;min-height:58px;font-size:1.05rem;font-weight:900;background:#c8f169;color:#20350a;border:0;border-radius:16px;margin-top:10px}
+.install-steps{display:grid;gap:10px;margin-top:14px}
+.install-step{display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.28);border-radius:14px;padding:12px 14px;color:#fff}
+.install-step .is-ico{flex:none;width:44px;height:44px;border-radius:12px;background:#fff;color:#064e3b;display:grid;place-items:center;font-size:1.35rem;font-weight:900}
+.install-step small{display:block;color:#dcefe0}
+.install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-nome-pet"></script>
@@ -258,7 +266,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.39";
+window.RETENLY_VERSION = "20261216.40";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -890,6 +898,72 @@ function pushSupported(){
 function isStandaloneApp(){
   return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone===true;
 }
+
+// ---------- Instalar o Retenly no celular (sem Play Store) ----------
+// Android/Chrome dispara beforeinstallprompt: guardamos e o botão grande
+// abre o prompt nativo com um toque. iPhone/Safari não tem prompt: o botão
+// mostra o passo a passo em 3 toques. Já instalado (standalone): sem botão.
+let deferredInstallPrompt=null;
+let showInstallSteps=false;
+let retenlyInstalled=false;
+function isIosDevice(){ return /iphone|ipad|ipod/i.test(navigator.userAgent||'') || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
+function installStepsHtml(){
+  const ios=isIosDevice();
+  const steps=ios?[
+    ['⬆️','Toque em Compartilhar','O quadradinho com a setinha, embaixo no Safari'],
+    ['➕','Adicionar à Tela de Início','Role a lista até achar essa opção'],
+    ['✅','Toque em Adicionar','O ícone do Retenly aparece junto dos seus apps']
+  ]:[
+    ['⋮','Toque no menu do navegador','Os três pontinhos, no canto de cima'],
+    ['📲','Instalar app / Adicionar à tela inicial','É a opção com o ícone de celular'],
+    ['✅','Toque em Instalar / Adicionar','O ícone do Retenly aparece junto dos seus apps']
+  ];
+  return `<div class="install-steps" aria-label="Passo a passo para instalar">${steps.map((st,i)=>`<div class="install-step"><span class="is-ico" aria-hidden="true">${st[0]}</span><span><strong>${i+1}. ${st[1]}</strong><small>${st[2]}</small></span></div>`).join('')}</div>
+  <p>Depois, abra sempre pelo <strong>ícone do Retenly</strong> e ative o aviso em <strong>⚙️ → Notificações → “Ativar aviso com o app fechado”</strong> — assim cliente quente apita mesmo com o celular no bolso.</p>`;
+}
+function installUiHtml(){
+  if(retenlyInstalled||isStandaloneApp()){
+    return `<div class="install-box"><h3>✅ App instalado</h3><p>Você já está usando o Retenly instalado neste celular.</p><p class="install-done">Falta só o aviso: ative em ⚙️ → Notificações para cliente quente apitar com o app fechado.</p><button type="button" class="install-btn" onclick="openSettingsSection('notificacoes')">🔔 Ativar aviso com o app fechado</button></div>`;
+  }
+  return `<div class="install-box"><h3>📲 Instalar o Retenly no celular</h3><p>Sem Play Store e sem computador: um toque e o Retenly vira app na sua tela inicial, com aviso de cliente quente mesmo fechado.</p>
+  <button type="button" class="install-btn" onclick="installRetenlyApp()">📲 Instalar o Retenly no celular</button>
+  ${showInstallSteps?installStepsHtml():''}</div>`;
+}
+function refreshInstallUi(){
+  document.querySelectorAll('[data-install-ui]').forEach(el=>{ el.innerHTML=installUiHtml(); });
+}
+async function installRetenlyApp(){
+  if(retenlyInstalled||isStandaloneApp()){ refreshInstallUi(); return; }
+  if(deferredInstallPrompt){
+    const promptEvent=deferredInstallPrompt;
+    deferredInstallPrompt=null;
+    try{
+      await promptEvent.prompt();
+      const choice=await promptEvent.userChoice;
+      if(choice&&choice.outcome==='accepted'){
+        retenlyInstalled=true; showInstallSteps=false; refreshInstallUi();
+        notify('✅ Retenly instalado! Abra pelo ícone e ative o aviso em ⚙️ → Notificações.');
+        return;
+      }
+    }catch(e){}
+  }
+  // Sem prompt nativo (iPhone/Safari ou navegador sem suporte): 3 toques.
+  showInstallSteps=true;
+  refreshInstallUi();
+  const box=document.querySelector('[data-install-ui] .install-steps');
+  if(box&&box.scrollIntoView) box.scrollIntoView({behavior:'smooth',block:'center'});
+}
+window.addEventListener('beforeinstallprompt',(event)=>{
+  event.preventDefault();
+  deferredInstallPrompt=event;
+  refreshInstallUi();
+});
+window.addEventListener('appinstalled',()=>{
+  retenlyInstalled=true; deferredInstallPrompt=null; showInstallSteps=false;
+  refreshInstallUi();
+  notify('✅ Retenly instalado! Abra pelo ícone e ative o aviso em ⚙️ → Notificações.');
+});
+try{ window.matchMedia('(display-mode: standalone)').addEventListener?.('change',refreshInstallUi); }catch(e){}
 function urlBase64ToUint8Array(base64String){
   const padding='='.repeat((4-base64String.length%4)%4);
   const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');
@@ -1002,7 +1076,7 @@ function notificationsSettingsHtml(){
     ['off','🔕 Desligado','Nenhum toque nem vibração']
   ];
   return `<div class="card"><h2>🔔 Notificações</h2>
-  <p class="muted">Quando chegar resposta de cliente. Com o app aberto, cliente quente repete o alerta a cada 2 minutos (até 5 vezes) e fica no banner até ser tratado. Com o aviso abaixo ativado, apita também com o app fechado.</p>${pushSettingsHtml()}
+  <p class="muted">Quando chegar resposta de cliente. Com o app aberto, cliente quente repete o alerta a cada 2 minutos (até 5 vezes) e fica no banner até ser tratado. Com o aviso abaixo ativado, apita também com o app fechado.</p><div data-install-ui>${installUiHtml()}</div>${pushSettingsHtml()}
   <div class="option-list" role="radiogroup" aria-label="Modo de notificação">${options.map(([mode,label,desc])=>`<button type="button" class="option-item" role="radio" aria-checked="${replyAlertMode===mode}" onclick="setReplyAlertMode('${mode}')"><span class="oi-main">${label}<small>${desc}</small></span>${replyAlertMode===mode?'<span class="oi-check">✓</span>':''}</button>`).join('')}</div>
   <button type="button" class="secondary" onclick="testReplyAlert()">Testar alerta</button>
   <p class="muted">${notifText}</p></div>`;
@@ -1519,6 +1593,7 @@ function settingsMenuHtml(){
     <div class="gear-account"><span class="ga-email">${esc(state.user?.email||'')}</span><span class="ga-role">${role}</span></div>
     ${state.merchant?`
     ${item('notificacoes','🔔','Notificações',replyAlertModeLabel(replyAlertMode))}
+    ${item('instalar','📲','Instalar no celular',(retenlyInstalled||isStandaloneApp())?'✅ App instalado':'Um toque, sem Play Store')}
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
@@ -5151,8 +5226,8 @@ function tutorialHtml(){
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, marcar “Atendido / venda” ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
   <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
-  ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<ol>
-    <li><strong>Instale o Retenly:</strong> no Android/Chrome, toque em ⋮ → <strong>Adicionar à tela inicial / Instalar app</strong>. No iPhone/Safari, toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>. Depois abra sempre pelo ícone do Retenly.</li>
+  ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<div data-install-ui>${installUiHtml()}</div><ol>
+    <li><strong>Instale o Retenly</strong> pelo botão acima: no Android é um toque; no iPhone são 3 toques (Compartilhar → Adicionar à Tela de Início → Adicionar). Depois abra sempre pelo ícone do Retenly.</li>
     <li>Entre na sua conta e vá em <strong>⚙️ → Notificações</strong>.</li>
     <li>Toque em <strong>“Ativar aviso com o app fechado”</strong> e permita as notificações quando o aparelho perguntar.</li>
     <li>Toque em <strong>“Testar aviso”</strong>, feche o app e confira se o aviso chega. Se não chegar, confira se as notificações do Retenly estão ligadas nas configurações do aparelho e se o modo Não Perturbe está desligado.</li></ol>
@@ -6015,6 +6090,7 @@ function settingsView(){
   const m=state.merchant;
   const head=(title)=>`<div class="settings-head"><button type="button" class="secondary" onclick="openSettingsSection('menu')">← Configurações</button><h2>${title}</h2></div>`;
   if(settingsSection==='notificacoes') return head('🔔 Notificações')+notificationsSettingsHtml();
+  if(settingsSection==='instalar') return head('📲 Instalar no celular')+`<div data-install-ui>${installUiHtml()}</div>`;
   if(settingsSection==='idioma') return head('🌐 Idioma')+languageSettingsHtml();
   if(settingsSection==='suporte') return head('🛟 Suporte')+supportSettingsHtml();
   if(settingsSection==='protecao') return head('🛡️ Proteção do número')+antiBanSettingsHtml();
@@ -6026,6 +6102,7 @@ function settingsView(){
   return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Painel</button><h2>⚙️ Configurações</h2></div>
   <nav class="settings-menu" aria-label="Configurações">
     ${item('notificacoes','🔔','Notificações',replyAlertModeLabel(replyAlertMode))}
+    ${item('instalar','📲','Instalar no celular',(retenlyInstalled||isStandaloneApp())?'✅ App instalado':'Um toque, sem Play Store')}
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}

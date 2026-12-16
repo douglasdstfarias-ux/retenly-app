@@ -9,6 +9,10 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Fetch passthrough: ajuda o Chrome a oferecer a instalação do app
+// (beforeinstallprompt) sem cachear nada — página sempre da rede.
+self.addEventListener('fetch', () => {});
+
 self.addEventListener('push', (event) => {
   let data = {};
   try {

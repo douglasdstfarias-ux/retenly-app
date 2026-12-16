@@ -9,6 +9,11 @@
 <link rel="canonical" href="https://retenly.com.br/convite.html">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Retenly">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Retenly">
 <meta property="og:title" content="Retenly — cliente sumido não é cliente perdido">
@@ -111,6 +116,14 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
   .numbers{grid-template-columns:repeat(4,1fr)}
   .hero{padding:64px 0 56px}
 }
+.install-box{margin-top:18px;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.35);border-radius:18px;padding:18px;text-align:left}
+.install-box h2{font-size:1.25rem;color:#fff;margin:0 0 6px}.install-box p{color:#e6f2e6}
+.install-btn{width:100%;min-height:58px;margin-top:12px;border:0;border-radius:16px;background:#fff;color:var(--deep);font:inherit;font-weight:900;font-size:1.05rem;cursor:pointer}
+.install-steps{display:grid;gap:10px;margin-top:14px}
+.install-step{display:flex;gap:12px;align-items:center;background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.28);border-radius:14px;padding:12px 14px;color:#fff}
+.install-step .is-ico{flex:none;width:44px;height:44px;border-radius:12px;background:#fff;color:var(--deep);display:grid;place-items:center;font-size:1.35rem;font-weight:900}
+.install-step small{display:block;color:#dcefe0}
+.install-done{font-weight:900;color:var(--accent)}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.cta:active{transform:none}}
 </style>
 </head>
@@ -134,6 +147,7 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
     </div>
     <a class="cta" data-cta href="./">Começar meu teste de 30 dias →</a>
     <p class="cta-note">Cria a conta em minutos, direto do celular. Depois do piloto, R$ 49,90/mês no Pix — só continua se fizer sentido.</p>
+    <div class="install-box" data-install-ui></div>
     <p class="invite-ok" id="inviteOk">✅ Convite reconhecido: seu piloto de 30 dias entra automaticamente ao criar a conta por este link.</p>
   </div>
 </div>
@@ -261,7 +275,7 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
     <div class="faq">
       <details><summary>Preciso trocar de número de WhatsApp?</summary><p>Não. Você usa o número do seu comércio, o de sempre. O Retenly prepara a chamada e você envia pelo seu WhatsApp, aprovando cada mensagem.</p></details>
       <details><summary>E se o cliente não quiser receber?</summary><p>Toda mensagem termina com “Se preferir não receber, é só responder SAIR.” Quem responde SAIR sai das chamadas na hora e não é chamado de novo. Só quem autorizou entra na lista.</p></details>
-      <details><summary>Preciso de computador?</summary><p>Não. O Retenly funciona no celular, direto do navegador — foi feito para abrir, bater o olho e chamar quem precisa voltar hoje.</p></details>
+      <details><summary>Preciso de computador? E baixar na Play Store?</summary><p>Não precisa de nenhum dos dois. Toque em “Instalar o Retenly no celular” aqui nesta página: no Android é um toque; no iPhone são 3 toques (Compartilhar → Adicionar à Tela de Início → Adicionar). O Retenly vira app na tela inicial, com aviso de cliente quente mesmo fechado.</p></details>
       <details><summary>Meu número pode ser banido?</summary><p>Nenhum app pode prometer risco zero, e desconfie de quem promete. O Retenly reduz o risco ao máximo: só cliente autorizado, limite diário, lotes pequenos, intervalo entre chamadas e pausa automática se muita gente pedir SAIR.</p></details>
       <details><summary>Como funciona o “Indique e ganhe”?</summary><p>Depois de criar sua conta, você recebe um link próprio em ⚙️ → Indique e ganhe. Se um comerciante entrar pelo seu link, testar os 30 dias e pagar a primeira mensalidade, você ganha 1 mês grátis de crédito. Só cadastro ou piloto não gera recompensa, e autoindicação não conta.</p></details>
       <details><summary>Como cancelo?</summary><p>É só não continuar depois do piloto, ou falar com a gente em <a href="mailto:contato@retenly.com.br">contato@retenly.com.br</a>. Sem multa, sem fidelidade e sem débito automático para cancelar.</p></details>
@@ -321,6 +335,84 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
       if (j !== null) { e.preventDefault(); select(tabs[j], true); }
     });
   });
+})();
+</script>
+
+<script>
+// Instalar o Retenly no celular, sem Play Store: Android/Chrome entrega o
+// prompt nativo (beforeinstallprompt) e o botão abre com um toque; no
+// iPhone/Safari o botão mostra o passo a passo em 3 toques. Já instalado
+// (display-mode standalone), o botão some e fica o aviso de app instalado.
+(function () {
+  var deferredPrompt = null;
+  var showSteps = false;
+  var installed = false;
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function isIos() {
+    return /iphone|ipad|ipod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  function stepsHtml() {
+    var steps = isIos() ? [
+      ['⬆️', 'Toque em Compartilhar', 'O quadradinho com a setinha, embaixo no Safari'],
+      ['➕', 'Adicionar à Tela de Início', 'Role a lista até achar essa opção'],
+      ['✅', 'Toque em Adicionar', 'O ícone do Retenly aparece junto dos seus apps']
+    ] : [
+      ['⋮', 'Toque no menu do navegador', 'Os três pontinhos, no canto de cima'],
+      ['📲', 'Instalar app / Adicionar à tela inicial', 'É a opção com o ícone de celular'],
+      ['✅', 'Toque em Instalar / Adicionar', 'O ícone do Retenly aparece junto dos seus apps']
+    ];
+    return '<div class="install-steps" aria-label="Passo a passo para instalar">' + steps.map(function (st, i) {
+      return '<div class="install-step"><span class="is-ico" aria-hidden="true">' + st[0] + '</span><span><strong>' + (i + 1) + '. ' + st[1] + '</strong><small>' + st[2] + '</small></span></div>';
+    }).join('') + '</div><p style="margin-top:12px">Depois, abra pelo <strong>ícone do Retenly</strong>, entre na sua conta e ative o aviso em <strong>⚙️ → Notificações</strong> — cliente quente apita mesmo com o app fechado.</p>';
+  }
+  function renderInstall() {
+    document.querySelectorAll('[data-install-ui]').forEach(function (box) {
+      if (installed || isStandalone()) {
+        box.innerHTML = '<h2>✅ App instalado</h2><p class="install-done">O Retenly já está instalado neste celular.</p><p>Abra pelo ícone do Retenly, entre na sua conta e ative o aviso em <strong>⚙️ → Notificações</strong> para cliente quente apitar com o app fechado.</p>';
+        return;
+      }
+      box.innerHTML = '<h2>📲 Instalar o Retenly no celular</h2><p>Sem Play Store e sem computador: um toque e o Retenly vira app na sua tela inicial.</p>' +
+        '<button type="button" class="install-btn" data-install-btn>📲 Instalar o Retenly no celular</button>' +
+        (showSteps ? stepsHtml() : '');
+      var btn = box.querySelector('[data-install-btn]');
+      if (btn) btn.addEventListener('click', install);
+    });
+  }
+  function install() {
+    if (installed || isStandalone()) { renderInstall(); return; }
+    if (deferredPrompt) {
+      var promptEvent = deferredPrompt;
+      deferredPrompt = null;
+      promptEvent.prompt();
+      if (promptEvent.userChoice) {
+        promptEvent.userChoice.then(function (choice) {
+          if (choice && choice.outcome === 'accepted') { installed = true; showSteps = false; }
+          else { showSteps = true; }
+          renderInstall();
+        }).catch(function () { showSteps = true; renderInstall(); });
+      }
+      return;
+    }
+    showSteps = true;
+    renderInstall();
+    var steps = document.querySelector('.install-steps');
+    if (steps && steps.scrollIntoView) steps.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  window.addEventListener('beforeinstallprompt', function (event) {
+    event.preventDefault();
+    deferredPrompt = event;
+    renderInstall();
+  });
+  window.addEventListener('appinstalled', function () {
+    installed = true; deferredPrompt = null; showSteps = false;
+    renderInstall();
+  });
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js').catch(function () {});
+  }
+  renderInstall();
 })();
 </script>
 </body>

@@ -1,48 +1,220 @@
-// Retenly — ciclos de retorno por serviço (MVP "retornos por serviço").
-// Módulo puro, sem dependência de DOM/Supabase: roda no navegador
+// Retenly — ciclos de retorno por serviço, POR SEGMENTO do negócio.
+// Barbearia é barbearia, salão é salão, pet shop é pet shop: cada segmento
+// tem serviços próprios, ciclo de retorno, chamada específica e rótulo do
+// profissional. Módulo puro, sem DOM/Supabase: roda no navegador
 // (window.RetenlyServiceCycles) e nos testes Node (module.exports).
 (function (global) {
   'use strict';
 
-  // Catálogo padrão de ciclos. cycleDays = dias esperados até o cliente
-  // precisar voltar; returnLabel = a chamada específica daquele retorno.
-  // aliases são comparados sem acento/caixa; o alias mais longo vence
-  // (ex.: "corte e barba" ganha de "corte").
-  var SERVICE_CYCLES = [
-    // Beleza / salão
-    { key: 'progressiva', label: 'Progressiva', article: 'a', cycleDays: 60, returnLabel: 'o retoque de raiz', aliases: ['progressiva', 'escova progressiva', 'alisamento', 'definitiva'] },
-    { key: 'selagem', label: 'Selagem / botox capilar', article: 'a', cycleDays: 45, returnLabel: 'a manutenção do tratamento', aliases: ['selagem', 'botox capilar', 'botox', 'blindagem'] },
-    { key: 'coloracao', label: 'Coloração / tintura', article: 'a', cycleDays: 35, returnLabel: 'o retoque da cor', aliases: ['coloracao', 'tintura', 'tinta', 'retoque de raiz', 'raiz'] },
-    { key: 'mechas', label: 'Mechas / luzes', article: 'as', cycleDays: 60, returnLabel: 'o retoque das mechas', aliases: ['mechas', 'luzes', 'balayage', 'ombré', 'ombre'] },
-    { key: 'corte-barba', label: 'Corte e barba', article: 'o', cycleDays: 20, returnLabel: 'o corte e a barba', aliases: ['corte e barba', 'corte + barba', 'corte barba', 'combo'] },
-    { key: 'corte', label: 'Corte de cabelo', article: 'o', cycleDays: 25, returnLabel: 'o próximo corte', aliases: ['corte', 'corte de cabelo', 'cabelo', 'degrade', 'degradê'] },
-    { key: 'barba', label: 'Barba', article: 'a', cycleDays: 14, returnLabel: 'a barba', aliases: ['barba', 'barboterapia'] },
-    { key: 'escova', label: 'Escova / hidratação', article: 'a', cycleDays: 15, returnLabel: 'a escova', aliases: ['escova', 'hidratacao', 'hidratação', 'tratamento capilar', 'reconstrucao'] },
-    { key: 'manicure', label: 'Manicure / unhas', article: 'a', cycleDays: 15, returnLabel: 'as unhas', aliases: ['manicure', 'unha', 'unhas', 'esmalte', 'alongamento de unha'] },
-    { key: 'pedicure', label: 'Pedicure', article: 'a', cycleDays: 20, returnLabel: 'o pedicure', aliases: ['pedicure', 'pe', 'pé'] },
-    { key: 'sobrancelha', label: 'Sobrancelha', article: 'a', cycleDays: 20, returnLabel: 'o design de sobrancelha', aliases: ['sobrancelha', 'design de sobrancelha', 'henna'] },
-    { key: 'cilios', label: 'Cílios', article: 'os', cycleDays: 20, returnLabel: 'a manutenção dos cílios', aliases: ['cilios', 'cílios', 'extensao de cilios', 'lash'] },
-    { key: 'depilacao', label: 'Depilação', article: 'a', cycleDays: 25, returnLabel: 'a depilação', aliases: ['depilacao', 'depilação', 'cera'] },
-    // Estética
-    { key: 'limpeza-pele', label: 'Limpeza de pele', article: 'a', cycleDays: 30, returnLabel: 'a limpeza de pele', aliases: ['limpeza de pele', 'limpeza facial'] },
-    { key: 'peeling', label: 'Peeling', article: 'o', cycleDays: 30, returnLabel: 'a próxima sessão de peeling', aliases: ['peeling'] },
-    { key: 'massagem', label: 'Massagem', article: 'a', cycleDays: 30, returnLabel: 'a massagem', aliases: ['massagem', 'drenagem', 'drenagem linfatica'] },
-    { key: 'estetica-corporal', label: 'Tratamento corporal', article: 'o', cycleDays: 15, returnLabel: 'a próxima sessão', aliases: ['radiofrequencia', 'criolipolise', 'lipo sem corte', 'tratamento corporal'] },
-    // Pet
-    { key: 'banho-pet', label: 'Banho pet', article: 'o', cycleDays: 15, returnLabel: 'o banho do seu pet', aliases: ['banho', 'banho pet', 'banho e tosa'] },
-    { key: 'tosa-pet', label: 'Tosa pet', article: 'a', cycleDays: 30, returnLabel: 'a tosa do seu pet', aliases: ['tosa'] },
-    { key: 'vermifugo-pet', label: 'Vermífugo pet', article: 'o', cycleDays: 90, returnLabel: 'o vermífugo do seu pet', aliases: ['vermifugo', 'vermífugo'] },
-    { key: 'vacina-pet', label: 'Vacina pet', article: 'a', cycleDays: 365, returnLabel: 'a vacina anual do seu pet', aliases: ['vacina', 'v10', 'antirrabica'] },
-    // Oficina / lava-jato
-    { key: 'troca-oleo', label: 'Troca de óleo', article: 'a', cycleDays: 90, returnLabel: 'a troca de óleo', aliases: ['troca de oleo', 'troca de óleo', 'oleo', 'óleo'] },
-    { key: 'revisao-carro', label: 'Revisão do carro', article: 'a', cycleDays: 180, returnLabel: 'a revisão do carro', aliases: ['revisao', 'revisão', 'revisao completa'] },
-    { key: 'alinhamento', label: 'Alinhamento / balanceamento', article: 'o', cycleDays: 90, returnLabel: 'o alinhamento', aliases: ['alinhamento', 'balanceamento', 'geometria'] },
-    { key: 'lavagem-carro', label: 'Lavagem do carro', article: 'a', cycleDays: 15, returnLabel: 'a lavagem do carro', aliases: ['lavagem', 'lava jato', 'lava-jato', 'higienizacao'] },
-    // Restaurante / loja
-    { key: 'almoco', label: 'Almoço', article: 'o', cycleDays: 14, returnLabel: 'aquele almoço', aliases: ['almoco', 'almoço', 'refeicao', 'marmita'] },
-    { key: 'pizza', label: 'Pizza', article: 'a', cycleDays: 21, returnLabel: 'aquela pizza', aliases: ['pizza'] },
-    { key: 'compra-loja', label: 'Compra na loja', article: 'a', cycleDays: 45, returnLabel: 'as novidades da loja', aliases: ['compra', 'roupa', 'calcado', 'calçado'] }
-  ];
+  function S(key, label, article, cycleDays, returnLabel, aliases) {
+    return { key: key, label: label, article: article, cycleDays: cycleDays, returnLabel: returnLabel, aliases: aliases };
+  }
+
+  // ---- Perfis por segmento -------------------------------------------------
+  // cycleDays = dias esperados até o cliente precisar voltar;
+  // returnLabel = a chamada específica daquele retorno;
+  // aliases são comparados sem acento/caixa/plural; o alias mais longo vence
+  // (ex.: "corte e barba" ganha de "corte", "banho e tosa" ganha de "banho").
+  var SEGMENT_PROFILES = {
+    barbearia: {
+      key: 'barbearia', label: 'Barbearia',
+      professionalLabel: 'barbeiro', professionalExample: 'Ex.: Douglas',
+      defaultCycleDays: 25,
+      example: 'Ex.: João cortou o cabelo com o Douglas hoje. Daqui a 25 dias ele aparece aqui para a chamada do próximo corte.',
+      messageExample: 'Oi, João! Já faz 4 semanas do seu corte com Douglas — que tal agendar o próximo corte essa semana?',
+      services: [
+        S('corte-barba', 'Corte e barba', 'o', 20, 'o corte e a barba', ['corte e barba', 'corte + barba', 'corte barba', 'combo']),
+        S('corte', 'Corte de cabelo', 'o', 25, 'o próximo corte', ['corte', 'corte de cabelo', 'cabelo', 'degrade', 'degradê', 'navalhado', 'social']),
+        S('barba', 'Barba', 'a', 14, 'a barba', ['barba', 'barboterapia', 'barbear']),
+        S('pigmentacao', 'Pigmentação', 'a', 20, 'o retoque da pigmentação', ['pigmentacao', 'pigmentação']),
+        S('sobrancelha', 'Sobrancelha', 'a', 20, 'o design de sobrancelha', ['sobrancelha', 'design de sobrancelha', 'henna']),
+        S('platinado', 'Platinado / descoloração', 'o', 30, 'o retoque do platinado', ['platinado', 'descoloracao', 'descoloração', 'nevou', 'luzes masculina']),
+        S('relaxamento', 'Relaxamento', 'o', 30, 'o retoque do relaxamento', ['relaxamento', 'alisamento masculino'])
+      ]
+    },
+    salao: {
+      key: 'salao', label: 'Salão de beleza',
+      professionalLabel: 'cabeleireira(o)', professionalExample: 'Ex.: Ana',
+      defaultCycleDays: 30,
+      example: 'Ex.: Maria fez progressiva com a Ana hoje. Daqui a 60 dias ela aparece aqui para a chamada de retoque de raiz.',
+      messageExample: 'Oi, Maria! Já faz 2 meses da sua progressiva com Ana — que tal agendar o retoque de raiz essa semana?',
+      services: [
+        S('progressiva', 'Progressiva', 'a', 60, 'o retoque de raiz', ['progressiva', 'escova progressiva', 'alisamento', 'definitiva', 'organica', 'orgânica']),
+        S('coloracao', 'Coloração / tintura', 'a', 35, 'o retoque da cor', ['coloracao', 'coloração', 'tintura', 'tinta', 'retoque de raiz', 'raiz']),
+        S('mechas', 'Mechas / luzes', 'as', 60, 'o retoque das mechas', ['mechas', 'luzes', 'balayage', 'ombré', 'ombre', 'morena iluminada']),
+        S('corte-feminino', 'Corte feminino', 'o', 45, 'o próximo corte', ['corte feminino', 'corte', 'corte de cabelo', 'cabelo', 'franja']),
+        S('hidratacao', 'Hidratação', 'a', 21, 'a hidratação', ['hidratacao', 'hidratação', 'tratamento capilar', 'reconstrucao', 'reconstrução', 'cronograma capilar']),
+        S('escova', 'Escova', 'a', 7, 'a escova', ['escova', 'escova modelada', 'babyliss']),
+        S('selagem', 'Selagem / botox capilar', 'a', 45, 'a manutenção do tratamento', ['selagem', 'botox capilar', 'botox', 'blindagem']),
+        S('penteado', 'Penteado', 'o', 30, 'o próximo penteado', ['penteado', 'tranca', 'trança', 'coque']),
+        S('sobrancelha', 'Sobrancelha', 'a', 20, 'o design de sobrancelha', ['sobrancelha', 'design de sobrancelha', 'henna'])
+      ]
+    },
+    manicure: {
+      key: 'manicure', label: 'Manicure / Unhas',
+      professionalLabel: 'manicure', professionalExample: 'Ex.: Juliana',
+      defaultCycleDays: 15,
+      example: 'Ex.: Carla fez alongamento com a Juliana hoje. Daqui a 21 dias ela aparece aqui para a chamada de manutenção.',
+      messageExample: 'Oi, Carla! Já faz 3 semanas do seu alongamento com Juliana — que tal agendar a manutenção essa semana?',
+      services: [
+        S('alongamento', 'Alongamento de unhas', 'o', 21, 'a manutenção do alongamento', ['alongamento', 'alongamento de unha', 'alongamento de unhas', 'fibra de vidro', 'gel moldado', 'acrilico', 'acrílico']),
+        S('esmaltacao-gel', 'Esmaltação em gel', 'a', 21, 'a manutenção da esmaltação em gel', ['esmaltação em gel', 'esmaltacao em gel', 'gel', 'blindagem de unha']),
+        S('manicure', 'Manicure', 'a', 15, 'as unhas', ['manicure', 'unha', 'unhas', 'esmalte', 'esmaltação', 'esmaltacao']),
+        S('pedicure', 'Pedicure', 'a', 20, 'o pedicure', ['pedicure', 'pe', 'pé']),
+        S('spa-pes', 'Spa dos pés', 'o', 30, 'o spa dos pés', ['spa dos pes', 'spa dos pés', 'spa']),
+        S('nail-art', 'Nail art / decoração', 'a', 15, 'a nova decoração das unhas', ['nail art', 'decoracao', 'decoração', 'francesinha'])
+      ]
+    },
+    estetica: {
+      key: 'estetica', label: 'Estética',
+      professionalLabel: 'esteticista', professionalExample: 'Ex.: Camila',
+      defaultCycleDays: 30,
+      example: 'Ex.: Paula fez limpeza de pele com a Camila hoje. Daqui a 30 dias ela aparece aqui para a próxima sessão.',
+      messageExample: 'Oi, Paula! Já faz 1 mês da sua limpeza de pele com Camila — que tal agendar a próxima sessão essa semana?',
+      services: [
+        S('limpeza-pele', 'Limpeza de pele', 'a', 30, 'a limpeza de pele', ['limpeza de pele', 'limpeza facial']),
+        S('peeling', 'Peeling', 'o', 30, 'a próxima sessão de peeling', ['peeling', 'peeling quimico', 'peeling químico']),
+        S('drenagem', 'Drenagem linfática', 'a', 14, 'a próxima drenagem', ['drenagem', 'drenagem linfatica', 'drenagem linfática']),
+        S('massagem', 'Massagem', 'a', 21, 'a massagem', ['massagem', 'massagem relaxante', 'massagem modeladora']),
+        S('depilacao', 'Depilação', 'a', 25, 'a depilação', ['depilacao', 'depilação', 'cera', 'laser']),
+        S('sobrancelha', 'Design de sobrancelha', 'o', 20, 'o design de sobrancelha', ['sobrancelha', 'design de sobrancelha', 'henna', 'micropigmentacao', 'micropigmentação']),
+        S('cilios', 'Extensão de cílios', 'a', 20, 'a manutenção dos cílios', ['cilios', 'cílios', 'extensao de cilios', 'extensão de cílios', 'lash', 'lash lifting']),
+        S('estetica-corporal', 'Tratamento corporal', 'o', 15, 'a próxima sessão', ['radiofrequencia', 'radiofrequência', 'criolipolise', 'criolipólise', 'lipo sem corte', 'tratamento corporal', 'corrente russa'])
+      ]
+    },
+    petshop: {
+      key: 'petshop', label: 'Pet shop',
+      professionalLabel: 'tosador(a)', professionalExample: 'Ex.: Rafael',
+      defaultCycleDays: 15,
+      example: 'Ex.: o Thor tomou banho com o Rafael hoje. Daqui a 15 dias ele aparece aqui para a chamada do próximo banho.',
+      messageExample: 'Oi, Maria! Já faz 2 semanas do banho do Thor — que tal agendar o próximo banho essa semana?',
+      services: [
+        S('banho-tosa-pet', 'Banho e tosa', 'o', 21, 'o banho e a tosa do seu pet', ['banho e tosa', 'banho + tosa', 'banho tosa']),
+        S('banho-pet', 'Banho pet', 'o', 15, 'o banho do seu pet', ['banho', 'banho pet']),
+        S('tosa-pet', 'Tosa pet', 'a', 30, 'a tosa do seu pet', ['tosa', 'tosa higienica', 'tosa higiênica', 'tosa na tesoura', 'tosa na maquina', 'tosa na máquina']),
+        S('hidratacao-pet', 'Hidratação pet', 'a', 30, 'a hidratação do seu pet', ['hidratacao pet', 'hidratação pet', 'hidratacao', 'hidratação']),
+        S('vermifugo-pet', 'Vermífugo pet', 'o', 90, 'o vermífugo do seu pet', ['vermifugo', 'vermífugo']),
+        S('vacina-pet', 'Vacina pet', 'a', 365, 'a vacina anual do seu pet', ['vacina', 'v10', 'antirrabica', 'antirrábica']),
+        S('consulta-pet', 'Consulta veterinária', 'a', 365, 'o check-up anual do seu pet', ['consulta', 'consulta veterinaria', 'consulta veterinária', 'checkup', 'check-up'])
+      ]
+    },
+    mecanico: {
+      key: 'mecanico', label: 'Mecânico / Oficina',
+      professionalLabel: 'mecânico', professionalExample: 'Ex.: Carlos',
+      defaultCycleDays: 90,
+      example: 'Ex.: o carro do Roberto trocou o óleo com o Carlos hoje. Daqui a 90 dias ele aparece aqui para a chamada da próxima troca.',
+      messageExample: 'Oi, Roberto! Já faz 3 meses da troca de óleo do seu carro — que tal agendar a revisão preventiva essa semana?',
+      services: [
+        S('troca-oleo', 'Troca de óleo', 'a', 90, 'a próxima troca de óleo', ['troca de oleo', 'troca de óleo', 'oleo', 'óleo', 'oleo e filtro', 'óleo e filtro']),
+        S('revisao-carro', 'Revisão preventiva', 'a', 180, 'a revisão preventiva do carro', ['revisao', 'revisão', 'revisao completa', 'revisão completa', 'revisao preventiva', 'revisão preventiva']),
+        S('alinhamento', 'Alinhamento', 'o', 90, 'o alinhamento', ['alinhamento', 'geometria']),
+        S('balanceamento', 'Balanceamento', 'o', 90, 'o balanceamento', ['balanceamento']),
+        S('freios', 'Freios', 'os', 180, 'a revisão dos freios', ['freio', 'freios', 'pastilha de freio', 'disco de freio']),
+        S('ar-condicionado', 'Ar-condicionado', 'o', 180, 'a manutenção do ar-condicionado', ['ar condicionado', 'ar-condicionado', 'higienizacao do ar', 'higienização do ar']),
+        S('suspensao', 'Suspensão', 'a', 180, 'a revisão da suspensão', ['suspensao', 'suspensão', 'amortecedor']),
+        S('bateria', 'Bateria', 'a', 365, 'o teste da bateria', ['bateria'])
+      ]
+    },
+    lavajato: {
+      key: 'lavajato', label: 'Lava-jato',
+      professionalLabel: 'equipe', professionalExample: 'Ex.: equipe do lava-jato',
+      defaultCycleDays: 15,
+      example: 'Ex.: o carro da Fernanda foi lavado hoje. Daqui a 15 dias ela aparece aqui para a chamada da próxima lavagem.',
+      messageExample: 'Oi, Fernanda! Já faz 2 semanas da lavagem do seu carro — que tal agendar a próxima essa semana?',
+      services: [
+        S('higienizacao-interna', 'Higienização interna', 'a', 60, 'a higienização interna', ['higienizacao interna', 'higienização interna', 'higienizacao', 'higienização', 'limpeza interna']),
+        S('enceramento', 'Enceramento', 'o', 45, 'o enceramento', ['enceramento', 'cera', 'polimento', 'cristalizacao', 'cristalização', 'vitrificacao', 'vitrificação']),
+        S('lavagem-carro', 'Lavagem do carro', 'a', 15, 'a lavagem do carro', ['lavagem', 'lava jato', 'lava-jato', 'lavagem completa', 'ducha'])
+      ]
+    },
+    restaurante: {
+      key: 'restaurante', label: 'Restaurante',
+      professionalLabel: 'equipe', professionalExample: 'Ex.: equipe da cozinha',
+      defaultCycleDays: 14,
+      example: 'Ex.: o Marcos almoçou aqui hoje. Daqui a 14 dias ele aparece aqui para o convite de voltar.',
+      messageExample: 'Oi, Marcos! Já faz 2 semanas do seu almoço aqui — que tal passar aqui essa semana?',
+      services: [
+        S('almoco', 'Almoço / marmita', 'o', 14, 'aquele almoço caprichado', ['almoco', 'almoço', 'refeicao', 'refeição', 'marmita', 'quentinha', 'prato feito', 'pf']),
+        S('rodizio', 'Rodízio', 'o', 30, 'aquele rodízio', ['rodizio', 'rodízio']),
+        S('pizza', 'Pizza', 'a', 21, 'aquela pizza', ['pizza']),
+        S('jantar', 'Jantar', 'o', 21, 'aquele jantar', ['jantar']),
+        S('lanche', 'Lanche / hambúrguer', 'o', 14, 'aquele lanche', ['lanche', 'hamburguer', 'hambúrguer', 'burger', 'sanduiche', 'sanduíche']),
+        S('cafe', 'Café da manhã', 'o', 14, 'aquele café da manhã', ['cafe da manha', 'café da manhã', 'cafe', 'café'])
+      ]
+    },
+    loja: {
+      key: 'loja', label: 'Loja',
+      professionalLabel: 'vendedor(a)', professionalExample: 'Ex.: Beatriz',
+      defaultCycleDays: 30,
+      example: 'Ex.: a Juliana comprou com a Beatriz hoje. Daqui a 30 dias ela aparece aqui para ver as novidades.',
+      messageExample: 'Oi, Juliana! Chegaram novidades por aqui — que tal passar na loja essa semana?',
+      services: [
+        S('compra-loja', 'Compra na loja', 'a', 45, 'as novidades da loja', ['compra', 'roupa', 'calcado', 'calçado', 'tenis', 'tênis', 'vestido', 'camisa']),
+        S('atendimento-loja', 'Atendimento na loja', 'o', 30, 'as novidades da loja', ['atendimento', 'visita', 'prova'])
+      ]
+    },
+    servicos: {
+      key: 'servicos', label: 'Serviços',
+      professionalLabel: 'profissional', professionalExample: 'Ex.: nome de quem atendeu',
+      defaultCycleDays: 30,
+      example: 'Ex.: registre o serviço, quem atendeu e a data. O Retenly chama o cliente de volta quando o ciclo vencer.',
+      messageExample: 'Oi! Já faz um tempo do seu último atendimento — que tal agendar o retorno essa semana?',
+      services: [
+        S('atendimento', 'Atendimento', 'o', 30, 'o próximo atendimento', ['atendimento']),
+        S('consulta', 'Consulta', 'a', 30, 'a consulta de retorno', ['consulta', 'retorno']),
+        S('sessao', 'Sessão', 'a', 15, 'a próxima sessão', ['sessao', 'sessão']),
+        S('manutencao', 'Manutenção', 'a', 90, 'a manutenção preventiva', ['manutencao', 'manutenção'])
+      ]
+    }
+  };
+
+  // Perfis de transição para segmentos antigos combinados. Quem tem esses
+  // segmentos deve escolher o segmento certo nas configurações; até lá, o
+  // catálogo une os dois lados sem misturar os ciclos (corte = barbearia).
+  function unionProfile(key, label, professionalLabel, defaultCycleDays, example, messageExample, profileKeys) {
+    var seen = {};
+    var services = [];
+    profileKeys.forEach(function (pk) {
+      SEGMENT_PROFILES[pk].services.forEach(function (entry) {
+        if (!seen[entry.key]) { seen[entry.key] = true; services.push(entry); }
+      });
+    });
+    return {
+      key: key, label: label, professionalLabel: professionalLabel,
+      professionalExample: 'Ex.: Ana', defaultCycleDays: defaultCycleDays,
+      example: example, messageExample: messageExample, services: services, legacy: true
+    };
+  }
+  SEGMENT_PROFILES['barbearia-salao'] = unionProfile(
+    'barbearia-salao', 'Barbearia/Salão', 'profissional', 30,
+    'Ex.: Maria fez progressiva com a Ana hoje. Daqui a 60 dias ela aparece aqui para a chamada de retoque de raiz. Dica: ajuste o segmento nas configurações para Barbearia ou Salão de beleza.',
+    SEGMENT_PROFILES.salao.messageExample, ['barbearia', 'salao', 'manicure']);
+  SEGMENT_PROFILES['oficina-lavajato'] = unionProfile(
+    'oficina-lavajato', 'Oficina/Lava-jato', 'profissional', 30,
+    'Ex.: o carro do Roberto trocou o óleo hoje. Daqui a 90 dias ele aparece aqui para a chamada da próxima troca. Dica: ajuste o segmento nas configurações para Mecânico/Oficina ou Lava-jato.',
+    SEGMENT_PROFILES.mecanico.messageExample, ['mecanico', 'lavajato']);
+
+  // Catálogo genérico (chamadas sem segmento): união de todos os perfis,
+  // primeira ocorrência vence — "corte" genérico é o da barbearia (25d).
+  var SERVICE_CYCLES = [];
+  (function () {
+    var seen = {};
+    ['barbearia', 'salao', 'manicure', 'estetica', 'petshop', 'mecanico', 'lavajato', 'restaurante', 'loja', 'servicos']
+      .forEach(function (pk) {
+        SEGMENT_PROFILES[pk].services.forEach(function (entry) {
+          if (!seen[entry.key]) { seen[entry.key] = true; SERVICE_CYCLES.push(entry); }
+        });
+      });
+  })();
+
+  var GENERIC_PROFILE = {
+    key: 'generico', label: 'Genérico',
+    professionalLabel: 'profissional', professionalExample: 'Ex.: nome de quem atendeu',
+    defaultCycleDays: 30,
+    example: 'Ex.: registre o serviço, quem atendeu e a data. O Retenly chama o cliente de volta quando o ciclo vencer.',
+    messageExample: 'Oi! Já faz um tempo do seu último atendimento — que tal agendar o retorno essa semana?',
+    services: SERVICE_CYCLES
+  };
 
   function normalizeServiceName(value) {
     return String(value || '')
@@ -56,6 +228,33 @@
       .join(' ');
   }
 
+  // Resolve o segmento do merchant (rótulo do cadastro, chave do perfil ou
+  // objeto merchant) para o perfil. Desconhecido/vazio cai no genérico.
+  function resolveSegmentProfile(segment) {
+    if (segment && typeof segment === 'object') segment = segment.segment;
+    var raw = String(segment || '').trim();
+    if (SEGMENT_PROFILES[raw]) return SEGMENT_PROFILES[raw];
+    var seg = normalizeServiceName(raw);
+    if (!seg) return GENERIC_PROFILE;
+    if (/manicure|unha|nail/.test(seg)) return SEGMENT_PROFILES.manicure;
+    if (/barbearia/.test(seg) && /salao/.test(seg)) return SEGMENT_PROFILES['barbearia-salao'];
+    if (/barbearia|barbeiro/.test(seg)) return SEGMENT_PROFILES.barbearia;
+    if (/salao|cabeleir|beleza/.test(seg)) return SEGMENT_PROFILES.salao;
+    if (/estetica/.test(seg)) return SEGMENT_PROFILES.estetica;
+    if (/pet|veterin/.test(seg)) return SEGMENT_PROFILES.petshop;
+    if (/(oficina|mecanica|mecanico)/.test(seg) && /lava/.test(seg)) return SEGMENT_PROFILES['oficina-lavajato'];
+    if (/lava/.test(seg)) return SEGMENT_PROFILES.lavajato;
+    if (/oficina|mecanica|mecanico|automot|borracharia|auto center/.test(seg)) return SEGMENT_PROFILES.mecanico;
+    if (/restaurante|lanchonete|pizzaria|comida|delivery|marmita|bar\b/.test(seg)) return SEGMENT_PROFILES.restaurante;
+    if (/loja|varejo|roupa|calcado|moda/.test(seg)) return SEGMENT_PROFILES.loja;
+    if (/servico/.test(seg)) return SEGMENT_PROFILES.servicos;
+    return GENERIC_PROFILE;
+  }
+
+  function listSegmentServices(segment) {
+    return resolveSegmentProfile(segment).services.slice();
+  }
+
   // Remove o sufixo "— com Profissional" gravado em appointments.service_name.
   function splitServiceAndProfessional(serviceName) {
     var raw = String(serviceName || '').trim();
@@ -64,12 +263,17 @@
     return { service: raw, professional: '' };
   }
 
-  function findServiceCycle(serviceName) {
+  // Com segmento conhecido, só procura nos serviços DAQUELE segmento:
+  // "corte" na barbearia é 25d, no salão é 45d, e "progressiva" não é
+  // reconhecida numa barbearia. Sem segmento, usa o catálogo genérico.
+  function findServiceCycle(serviceName, segment) {
     var name = normalizeServiceName(splitServiceAndProfessional(serviceName).service);
     if (!name) return null;
+    var profile = (segment === undefined || segment === null || segment === '')
+      ? GENERIC_PROFILE : resolveSegmentProfile(segment);
     var padded = ' ' + name + ' ';
     var best = null;
-    SERVICE_CYCLES.forEach(function (entry) {
+    profile.services.forEach(function (entry) {
       entry.aliases.forEach(function (alias) {
         var a = normalizeServiceName(alias);
         if (!a) return;
@@ -79,7 +283,19 @@
         }
       });
     });
-    return best ? best.entry : null;
+    return best ? Object.assign({}, best.entry, { segment: profile.key }) : null;
+  }
+
+  // Serviço fora do catálogo do segmento continua aceito: ciclo padrão do
+  // segmento (configurável via options.defaultCycleDays).
+  function defaultServiceCycle(serviceName, segment, defaultCycleDays) {
+    var profile = resolveSegmentProfile(segment);
+    var label = splitServiceAndProfessional(serviceName).service || 'Serviço';
+    return {
+      key: 'personalizado', label: label, article: 'o',
+      cycleDays: Number(defaultCycleDays) > 0 ? Number(defaultCycleDays) : profile.defaultCycleDays,
+      returnLabel: 'o retorno', aliases: [], segment: profile.key, custom: true
+    };
   }
 
   function parseDateOnly(value) {
@@ -100,18 +316,27 @@
     return Math.floor((to - from) / 86400000);
   }
 
-  // Status do retorno de um contato. Retorna null quando não dá para
-  // calcular (sem serviço reconhecido ou sem data válida).
-  function serviceReturnStatus(contact, today) {
+  // Status do retorno de um contato. `segment` pode ser o segmento do
+  // merchant ou um objeto de opções {segment, defaultCycleDays}. Sem
+  // segmento, serviço desconhecido retorna null (compatibilidade); com
+  // segmento, serviço fora do catálogo usa o ciclo padrão do segmento.
+  function serviceReturnStatus(contact, today, segment) {
     if (!contact) return null;
-    var cycle = findServiceCycle(contact.last_service);
-    if (!cycle) return null;
+    var options = (segment && typeof segment === 'object' && !segment.segment && segment.defaultCycleDays !== undefined)
+      ? segment : { segment: segment };
+    var hasSegment = !(options.segment === undefined || options.segment === null || options.segment === '');
+    var cycle = findServiceCycle(contact.last_service, hasSegment ? options.segment : undefined);
+    if (!cycle) {
+      if (!hasSegment || !splitServiceAndProfessional(contact.last_service).service) return null;
+      cycle = defaultServiceCycle(contact.last_service, options.segment, options.defaultCycleDays);
+    }
     var daysSince = daysBetween(contact.last_visit_date, today);
     if (daysSince === null || daysSince < 0) return null;
     var dueInDays = cycle.cycleDays - daysSince;
     var status = dueInDays <= 0 ? 'vencido' : (dueInDays <= 7 ? 'vencendo' : 'em_dia');
     return {
       cycle: cycle,
+      segment: cycle.segment,
       serviceName: splitServiceAndProfessional(contact.last_service).service,
       professional: contact.professional_name || splitServiceAndProfessional(contact.last_service).professional || '',
       lastDate: String(contact.last_visit_date).slice(0, 10),
@@ -126,8 +351,8 @@
   var STATUS_RANK = { vencido: 0, vencendo: 1, em_dia: 2 };
 
   // Lista priorizada: só autorizados (nunca opt-out), vencidos primeiro.
-  // historyRows/appointments opcionais enriquecem serviço/profissional/data
-  // quando são mais recentes que o snapshot em contacts.
+  // options.segment = segmento do merchant; history/appointments opcionais
+  // enriquecem serviço/profissional/data quando mais recentes que contacts.
   function buildServiceReturns(contacts, options) {
     options = options || {};
     var today = options.today || new Date();
@@ -180,7 +405,7 @@
           && normalizeServiceName(appt.service) === normalizeServiceName(splitServiceAndProfessional(enriched.last_service).service)) {
           enriched = Object.assign({}, enriched, { professional_name: appt.professional });
         }
-        var ret = serviceReturnStatus(enriched, today);
+        var ret = serviceReturnStatus(enriched, today, options.segment);
         return ret ? { contact: enriched, ret: ret } : null;
       })
       .filter(Boolean)
@@ -202,9 +427,11 @@
     return daysSince + ' dias';
   }
 
-  // Mensagem personalizada citando serviço, profissional e retorno específico.
+  // Mensagem personalizada no tom do segmento, citando serviço,
+  // profissional e a chamada específica daquele retorno.
   function serviceReturnMessage(contact, ret, merchant) {
     merchant = merchant || {};
+    var profile = resolveSegmentProfile(merchant.segment || ret.segment);
     var first = String(contact.name || '').split(' ')[0] || 'tudo bem';
     var cycle = ret.cycle;
     var possessive = cycle.article === 'a' ? 'da sua' : cycle.article === 'as' ? 'das suas' : cycle.article === 'os' ? 'dos seus' : 'do seu';
@@ -212,18 +439,40 @@
     var professional = ret.professional ? ' com ' + ret.professional : '';
     var business = merchant.business_name ? ' Aqui é do ' + merchant.business_name + '.' : '';
     var booking = merchant.booking_url ? ' Agenda aqui: ' + merchant.booking_url : '';
+    var returnLabel = cycle.returnLabel;
+    var petName = String(contact.pet_name || '').trim();
+    if (profile.key === 'petshop' && petName) {
+      returnLabel = returnLabel.replace(/seu pet/g, petName);
+      serviceLabel = serviceLabel.replace(/\s*pet$/, '') + ' do ' + petName;
+    }
+    var callToAction;
+    if (profile.key === 'restaurante') {
+      callToAction = 'que tal passar aqui para ' + returnLabel + ' essa semana?';
+    } else if (profile.key === 'loja') {
+      callToAction = 'que tal passar na loja para ver ' + returnLabel + ' essa semana?';
+    } else if (profile.key === 'mecanico' || profile.key === 'oficina-lavajato') {
+      callToAction = 'que tal agendar ' + returnLabel + ' essa semana e rodar tranquilo?';
+    } else {
+      callToAction = 'que tal agendar ' + returnLabel + ' essa semana?';
+    }
     return 'Oi, ' + first + '!' + business
       + ' Já faz ' + timePhrase(ret.daysSince) + ' ' + possessive + ' ' + serviceLabel + professional
-      + ' — que tal agendar ' + cycle.returnLabel + ' essa semana?'
+      + ' — ' + callToAction
       + ' Responde ' + (merchant.booking_keyword || 'QUERO') + ' que eu te passo os horários.' + booking
       + ' Se não quiser receber, responde ' + (merchant.optout_keyword || 'SAIR') + '.';
   }
 
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
+    SEGMENT_PROFILES: SEGMENT_PROFILES,
+    GENERIC_PROFILE: GENERIC_PROFILE,
     normalizeServiceName: normalizeServiceName,
+    resolveSegmentProfile: resolveSegmentProfile,
+    getSegmentProfile: resolveSegmentProfile,
+    listSegmentServices: listSegmentServices,
     splitServiceAndProfessional: splitServiceAndProfessional,
     findServiceCycle: findServiceCycle,
+    defaultServiceCycle: defaultServiceCycle,
     daysBetween: daysBetween,
     serviceReturnStatus: serviceReturnStatus,
     buildServiceReturns: buildServiceReturns,

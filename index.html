@@ -290,7 +290,7 @@ function effectiveReplyIntent(reply){
   if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
   return classify(reply?.raw_text||'');
 }
-const BUSINESS_SEGMENTS=['Barbearia/Salão','Estética','Pet shop','Oficina/Lava-jato','Loja','Restaurante','Serviços'];
+const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Loja','Serviços'];
 function segmentOptionsHtml(selected){
   const current=String(selected||'Serviços');
   const options=BUSINESS_SEGMENTS.includes(current)?BUSINESS_SEGMENTS:[current,...BUSINESS_SEGMENTS];
@@ -298,10 +298,10 @@ function segmentOptionsHtml(selected){
 }
 function merchantSegmentKind(){
   const seg=String(state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-  if(/barbearia|salao|cabelo|beleza/.test(seg))return 'beleza';
+  if(/barbearia|salao|cabelo|beleza|manicure|unha/.test(seg))return 'beleza';
   if(/estetica/.test(seg))return 'estetica';
   if(/pet|veterin|banho|tosa/.test(seg))return 'pet';
-  if(/oficina|lava|mecanica|automot|borracharia/.test(seg))return 'oficina';
+  if(/oficina|lava|mecanica|mecanico|automot|borracharia/.test(seg))return 'oficina';
   if(/restaurante|lanchonete|pizzaria|comida|delivery|marmita/.test(seg))return 'restaurante';
   if(/loja|varejo|roupa|calcado|moda/.test(seg))return 'loja';
   return 'servicos';
@@ -612,7 +612,7 @@ function renderAuth(){
   ${inviteBanner}
   <div class="split">
     <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
-    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment"><option>Barbearia/Salão</option><option>Estética</option><option>Restaurante</option><option>Pet shop</option><option>Oficina/Lava-jato</option><option>Loja</option><option>Serviços</option></select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
+    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia')}</select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
     <div class="card"><h3>Sem sistema? Cliente se cadastra pelo seu link/QR</h3><p class="muted">Coloque o link na bio, status e balcão. Cliente novo deixa nome, WhatsApp e autorização, e entra direto na sua lista. Quem já é cliente você importa do sistema, do grupo/etiqueta Clientes ou colando a lista.</p></div>
@@ -658,7 +658,7 @@ function existingMerchantsList(){
 function noMerchantView(){
   return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. A aba Admin Douglas continua disponível para monitorar todos.</p>
   <h3>Negócios existentes</h3>${existingMerchantsList()}
-  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia/Salão')}</select></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
+  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia')}</select></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
 }
 function renderApp(){
   if(!state.merchant){
@@ -853,7 +853,7 @@ function defaultMessage(c){
 function serviceReturnsData(){
   const lib=window.RetenlyServiceCycles;
   if(!lib) return [];
-  return lib.buildServiceReturns(state.contacts,{history:state.serviceHistory,appointments:state.appointments});
+  return lib.buildServiceReturns(state.contacts,{history:state.serviceHistory,appointments:state.appointments,segment:state.merchant?.segment});
 }
 function serviceReturnStatusBadge(ret){
   if(ret.status==='vencido') return `<span class="badge hot">vencido há ${ret.overdueDays} dia(s)</span>`;
@@ -863,14 +863,17 @@ function serviceReturnStatusBadge(ret){
 function registerServiceFormHtml(){
   const lib=window.RetenlyServiceCycles;
   const clients=state.contacts.filter(c=>c.consent_status!=='optout').slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
-  const services=lib?lib.SERVICE_CYCLES.map(x=>`<option value="${esc(x.label)}"></option>`).join(''):'';
+  const profile=lib?lib.resolveSegmentProfile(state.merchant?.segment):null;
+  const segmentServices=profile?profile.services:[];
+  const services=segmentServices.map(x=>`<option value="${esc(x.label)}"></option>`).join('');
+  const servicePlaceholder=segmentServices.length?`Ex.: ${segmentServices.slice(0,3).map(x=>x.label).join(', ')}`:'Informe o serviço realizado';
   return `<details class="fold" style="margin-top:14px"><summary>Registrar serviço realizado</summary>
   <form style="margin-top:10px" onsubmit="registerService(event)">
-    <p class="muted">Ex.: Maria fez progressiva com a Ana hoje. O Retenly guarda serviço, profissional e data — e daqui a 60 dias ela aparece aqui para a chamada de retoque de raiz.</p>
+    <p class="muted">${esc(profile?profile.example:'O Retenly guarda serviço, profissional e data — e chama o cliente de volta quando o ciclo do serviço vencer.')} Serviço fora da lista também é aceito e usa o ciclo padrão do segmento${profile?` (${profile.defaultCycleDays} dias)`:''}.</p>
     <div class="split">
       <label>Cliente<select name="contact_id" required><option value="">Escolha o cliente</option>${clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(formatPhoneBR(c.phone))}</option>`).join('')}</select></label>
-      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="Ex.: Progressiva, Corte, Coloração" required><datalist id="serviceCycleOptions">${services}</datalist></label>
-      <label>Profissional<input name="professional_name" placeholder="Ex.: Ana"></label>
+      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="${esc(servicePlaceholder)}" required><datalist id="serviceCycleOptions">${services}</datalist></label>
+      <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}"></label>
       <label>Data<input name="performed_at" type="date" value="${today()}" required></label>
       <label>Valor (R$, opcional)<input name="value" type="number" step="0.01" min="0" placeholder="0,00"></label>
     </div>
@@ -898,8 +901,9 @@ function serviceReturnsHtml(){
       <a class="btn" ${waAttrs()} href="${waLink(c.phone,lib.serviceReturnMessage(c,ret,state.merchant))}">WhatsApp</a>
     </div>
   </div>`).join('');
+  const profile=lib.resolveSegmentProfile(state.merchant?.segment);
   return `<div class="card" style="margin-top:16px"><h2>Retornos por serviço</h2>
-  <p class="muted">O Retenly cruza o último serviço, o profissional e a data para saber quem já passou do ciclo de retorno — ex.: progressiva há 2 meses vira chamada para retoque de raiz. Só clientes autorizados entram; quem pediu SAIR nunca aparece. ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias.</p>
+  <p class="muted">Segmento: <strong>${esc(profile.label)}</strong>. O Retenly cruza o último serviço, o profissional (${esc(profile.professionalLabel)}) e a data para saber quem já passou do ciclo de retorno de cada serviço do seu segmento. Só clientes autorizados entram; quem pediu SAIR nunca aparece. ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias.</p>
   ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço realizado abaixo (ou cadastre último serviço + data no cliente) e o ciclo aparece aqui automaticamente.</p>'}
   ${registerServiceFormHtml()}
   </div>`;
@@ -945,7 +949,8 @@ async function registerService(e){
     }
     if(upd.error) throw upd.error;
     await loadMerchantData(state.merchant.id); render();
-    const cycle=window.RetenlyServiceCycles?.findServiceCycle(service);
+    const lib=window.RetenlyServiceCycles;
+    const cycle=lib?(lib.findServiceCycle(service,state.merchant?.segment)||lib.defaultServiceCycle(service,state.merchant?.segment)):null;
     notify(cycle?`Serviço registrado. ${contact.name.split(' ')[0]} volta para a lista em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:'Serviço registrado no histórico do cliente.');
   }catch(err){
     if(btn){btn.disabled=false;btn.textContent='Salvar serviço e programar retorno';}

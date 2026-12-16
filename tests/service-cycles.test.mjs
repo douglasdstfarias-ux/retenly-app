@@ -7,6 +7,8 @@ const {
   serviceReturnStatus,
   buildServiceReturns,
   serviceReturnMessage,
+  resolveSegmentProfile,
+  listSegmentServices,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -134,5 +136,109 @@ const retroativo = buildServiceReturns(
 assert.equal(retroativo[0].ret.daysSince, 61);
 assert.equal(retroativo[0].ret.status, "vencido");
 assert.equal(retroativo[0].ret.professional, "Ana");
+
+// ---- Por segmento: barbearia é barbearia, salão é salão ------------------
+// Mesmo serviço, ciclos diferentes por segmento
+assert.equal(findServiceCycle("Corte", "Barbearia").cycleDays, 25);
+assert.equal(findServiceCycle("Corte", "Salão de beleza").cycleDays, 45);
+assert.equal(findServiceCycle("Corte", "Barbearia").segment, "barbearia");
+assert.equal(findServiceCycle("Barba", "Barbearia").cycleDays, 14);
+assert.equal(findServiceCycle("Pigmentação", "Barbearia").cycleDays, 20);
+
+// Progressiva só existe no salão (com retoque de raiz); na barbearia não
+// "rouba" o matching
+assert.equal(findServiceCycle("Progressiva", "Salão de beleza").returnLabel, "o retoque de raiz");
+assert.equal(findServiceCycle("Progressiva", "Barbearia"), null);
+assert.equal(findServiceCycle("Escova", "Salão de beleza").cycleDays, 7);
+assert.equal(findServiceCycle("Hidratação", "Salão de beleza").cycleDays, 21);
+
+// Manicure/unhas tem perfil próprio
+assert.equal(resolveSegmentProfile("Manicure/Unhas").key, "manicure");
+assert.equal(resolveSegmentProfile("Manicure/Unhas").professionalLabel, "manicure");
+assert.equal(findServiceCycle("Manicure", "Manicure/Unhas").cycleDays, 15);
+assert.equal(findServiceCycle("Alongamento", "Manicure/Unhas").returnLabel, "a manutenção do alongamento");
+assert.equal(findServiceCycle("Esmaltação em gel", "Manicure/Unhas").cycleDays, 21);
+assert.equal(findServiceCycle("Unhas", "Manicure/Unhas").key, "manicure");
+
+// Estética, pet shop, mecânico, lava-jato, restaurante
+assert.equal(findServiceCycle("Limpeza de pele", "Estética").cycleDays, 30);
+assert.equal(findServiceCycle("Drenagem", "Estética").cycleDays, 14);
+assert.equal(findServiceCycle("Cílios", "Estética").returnLabel, "a manutenção dos cílios");
+assert.equal(findServiceCycle("Banho", "Pet shop").cycleDays, 15);
+assert.equal(findServiceCycle("Banho e tosa", "Pet shop").cycleDays, 21);
+assert.equal(findServiceCycle("Tosa", "Pet shop").cycleDays, 30);
+assert.equal(findServiceCycle("Troca de óleo", "Mecânico/Oficina").cycleDays, 90);
+assert.equal(findServiceCycle("Revisão", "Mecânico/Oficina").cycleDays, 180);
+assert.equal(findServiceCycle("Freios", "Mecânico/Oficina").cycleDays, 180);
+assert.equal(findServiceCycle("Lavagem", "Lava-jato").cycleDays, 15);
+assert.equal(findServiceCycle("Enceramento", "Lava-jato").cycleDays, 45);
+assert.equal(findServiceCycle("Almoço", "Restaurante").cycleDays, 14);
+assert.equal(findServiceCycle("Rodízio", "Restaurante").cycleDays, 30);
+
+// Rótulo do profissional por segmento
+assert.equal(resolveSegmentProfile("Barbearia").professionalLabel, "barbeiro");
+assert.equal(resolveSegmentProfile("Salão de beleza").professionalLabel, "cabeleireira(o)");
+assert.equal(resolveSegmentProfile("Pet shop").professionalLabel, "tosador(a)");
+assert.equal(resolveSegmentProfile("Mecânico/Oficina").professionalLabel, "mecânico");
+assert.equal(resolveSegmentProfile("Estética").professionalLabel, "esteticista");
+
+// Datalist só com serviços do segmento
+assert.ok(listSegmentServices("Barbearia").every((s) => s.key !== "progressiva"));
+assert.ok(listSegmentServices("Salão de beleza").some((s) => s.key === "progressiva"));
+assert.ok(listSegmentServices("Pet shop").some((s) => s.key === "banho-pet"));
+
+// Segmento desconhecido cai no genérico; legado combinado continua achando
+// os dois lados sem misturar ciclo (corte = barbearia, progressiva = salão)
+assert.equal(resolveSegmentProfile("Segmento Inventado XYZ").key, "generico");
+assert.equal(findServiceCycle("Corte", "Segmento Inventado XYZ").cycleDays, 25);
+assert.equal(findServiceCycle("Corte", "Barbearia/Salão").cycleDays, 25);
+assert.equal(findServiceCycle("Progressiva", "Barbearia/Salão").cycleDays, 60);
+assert.equal(findServiceCycle("Troca de óleo", "Oficina/Lava-jato").cycleDays, 90);
+assert.equal(findServiceCycle("Lavagem", "Oficina/Lava-jato").cycleDays, 15);
+
+// Status por segmento: corte há 30 dias está vencido na barbearia e em
+// dia no salão
+const corte30 = { last_service: "Corte", last_visit_date: "2026-11-16" };
+assert.equal(serviceReturnStatus(corte30, TODAY, "Barbearia").status, "vencido");
+assert.equal(serviceReturnStatus(corte30, TODAY, "Salão de beleza").status, "em_dia");
+
+// Serviço fora do catálogo do segmento usa o ciclo padrão do segmento
+const foraDoCatalogo = serviceReturnStatus(
+  { last_service: "Trança nagô", last_visit_date: "2026-11-16" },
+  TODAY,
+  "Barbearia",
+);
+assert.equal(foraDoCatalogo.cycleDays, 25);
+assert.equal(foraDoCatalogo.cycle.custom, true);
+
+// Lista por segmento mantém opt-out fora e usa o ciclo do segmento
+const listaBarbearia = buildServiceReturns(
+  [
+    { id: "b1", name: "João", consent_status: "autorizado", last_service: "Corte", last_visit_date: "2026-11-16", professional_name: "Douglas" },
+    { id: "b2", name: "Pediu SAIR", consent_status: "optout", last_service: "Corte", last_visit_date: "2026-10-01" },
+  ],
+  { today: TODAY, segment: "Barbearia" },
+);
+assert.equal(listaBarbearia.length, 1);
+assert.equal(listaBarbearia[0].ret.status, "vencido");
+const msgBarbearia = serviceReturnMessage(
+  listaBarbearia[0].contact,
+  listaBarbearia[0].ret,
+  { business_name: "Barbearia Douglas Santos", segment: "Barbearia" },
+);
+assert.match(msgBarbearia, /João/);
+assert.match(msgBarbearia, /corte com Douglas/);
+assert.match(msgBarbearia, /próximo corte/);
+
+// Pet: mensagem cita o pet pelo nome quando houver
+const thor = {
+  id: "p1", name: "Maria", pet_name: "Thor", consent_status: "autorizado",
+  last_service: "Banho", last_visit_date: "2026-11-30", professional_name: "Rafael",
+};
+const thorRet = serviceReturnStatus(thor, TODAY, "Pet shop");
+assert.equal(thorRet.status, "vencido");
+const msgPet = serviceReturnMessage(thor, thorRet, { business_name: "Pet Feliz", segment: "Pet shop" });
+assert.match(msgPet, /banho do Thor/);
+assert.doesNotMatch(msgPet, /seu pet/);
 
 console.log("service-cycles: todos os testes passaram");

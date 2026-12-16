@@ -266,13 +266,13 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.40";
+window.RETENLY_VERSION = "20261216.41";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
   supabaseAnonKey: "sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ",
   supportWhatsApp: "5581979050902",
-  vapidPublicKey: "BGei7xHFS0Mb3TSsRKGArwPPYdjvzLMAZoVDb1Y1MbcNz7Bp-_KceYdH9jxKPqnaRM4RT__Zxd2d7i0mKo_mNHQ"
+  vapidPublicKey: "BGXmsHk1Xp15QSsFvLkJul0Wc4ktFXwtHiliyvBsVZukvspW_SZVeVOsspcopb_5xdmsBfNe2dPk4aSaM86sGcQ"
 };
 // Convite/recuperação chegam com type=invite|recovery no endereço; guarda antes do Supabase consumir o link.
 window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/, '')).get('type') || '';

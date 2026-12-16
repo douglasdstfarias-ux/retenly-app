@@ -15,6 +15,7 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { classifyReply, phoneVariants } from "../_shared/classify.ts";
+import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -193,7 +194,7 @@ async function handleMessage(
     .order("created_at", { ascending: false })
     .limit(1);
 
-  await supabase.from("replies").insert({
+  const { data: insertedReply } = await supabase.from("replies").insert({
     merchant_id: merchantId,
     contact_id: contact.id,
     send_id: lastSend?.[0]?.id || null,
@@ -204,7 +205,21 @@ async function handleMessage(
     message_type: type,
     transcription,
     source: "whatsapp",
-  });
+  }).select("id").maybeSingle();
+
+  // Cliente quente apita mesmo com o app fechado (push). Falha de push
+  // nunca derruba o webhook: a resposta já está gravada.
+  if (intent === "quer_agendar") {
+    try {
+      await sendPushToMerchant(
+        supabase,
+        merchantId,
+        hotReplyPush(contact.name || "Cliente", insertedReply?.id || null),
+      );
+    } catch (pushError) {
+      console.warn("push cliente quente falhou", String(pushError).slice(0, 200));
+    }
+  }
 
   const now = new Date();
   await supabase

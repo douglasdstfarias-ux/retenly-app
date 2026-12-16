@@ -258,12 +258,13 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.38";
+window.RETENLY_VERSION = "20261216.39";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
   supabaseAnonKey: "sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ",
-  supportWhatsApp: "5581979050902"
+  supportWhatsApp: "5581979050902",
+  vapidPublicKey: "BGei7xHFS0Mb3TSsRKGArwPPYdjvzLMAZoVDb1Y1MbcNz7Bp-_KceYdH9jxKPqnaRM4RT__Zxd2d7i0mKo_mNHQ"
 };
 // Convite/recuperação chegam com type=invite|recovery no endereço; guarda antes do Supabase consumir o link.
 window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/, '')).get('type') || '';
@@ -328,6 +329,7 @@ if(sb && typeof sb.from==='function'){
 document.addEventListener('submit',(e)=>{ if(isPreviewing()){ e.preventDefault(); e.stopPropagation(); notify(PREVIEW_WRITE_MSG); } },true);
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
+const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
@@ -876,6 +878,118 @@ function testReplyAlert(){
     :replyAlertMode==='sound'?'Esse é o toque de cliente quente: só som, sem vibração. Se não ouviu, confira o volume.'
     :'Esse é o alerta de cliente quente: toque e vibração.');
 }
+
+// ---------- Push: aviso de cliente quente com o app fechado ----------
+// Service worker (sw.js) + inscrição Web Push guardada no Supabase
+// (push_subscriptions, migração 008). O servidor dispara o push quando
+// chega resposta quer_agendar; tocar no aviso abre a janela de resposta.
+let pushState = { supported:false, permission:'default', subscribed:false, busy:false, error:'' };
+function pushSupported(){
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+function isStandaloneApp(){
+  return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone===true;
+}
+function urlBase64ToUint8Array(base64String){
+  const padding='='.repeat((4-base64String.length%4)%4);
+  const base64=(base64String+padding).replace(/-/g,'+').replace(/_/g,'/');
+  const raw=window.atob(base64);
+  const output=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) output[i]=raw.charCodeAt(i);
+  return output;
+}
+async function registerServiceWorker(){
+  if(!('serviceWorker' in navigator)) return null;
+  try{
+    const reg=await navigator.serviceWorker.register('sw.js');
+    navigator.serviceWorker.addEventListener('message',(event)=>{
+      if(event.data?.type==='retenly-open-reply'){
+        const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
+        if(state.user&&state.merchant) openHotReply(id||undefined);
+      }
+    });
+    return reg;
+  }catch(e){ return null; }
+}
+async function refreshPushState(){
+  pushState.supported=pushSupported();
+  pushState.permission=('Notification' in window)?Notification.permission:'unsupported';
+  if(!pushState.supported) return pushState;
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    pushState.subscribed=Boolean(sub);
+  }catch(e){ pushState.subscribed=false; }
+  return pushState;
+}
+async function savePushSubscription(sub){
+  if(!sb||!state.user||!state.merchant) throw new Error('Entre no seu negócio para ativar o aviso.');
+  const json=sub.toJSON();
+  const row={
+    merchant_id:state.merchant.id,
+    user_id:state.user.id,
+    endpoint:json.endpoint,
+    p256dh:json.keys?.p256dh||'',
+    auth:json.keys?.auth||'',
+    user_agent:navigator.userAgent||'',
+    updated_at:new Date().toISOString(),
+    last_seen_at:new Date().toISOString()
+  };
+  const {error}=await sb.from('push_subscriptions').upsert(row,{onConflict:'endpoint'});
+  if(error) throw error;
+}
+async function enablePushNotifications(){
+  if(previewWriteBlocked()) return;
+  if(pushState.busy) return;
+  pushState.busy=true; pushState.error=''; render();
+  try{
+    if(!pushSupported()) throw new Error('Este navegador não suporta aviso com o app fechado. Instale o Retenly na tela inicial e tente de novo.');
+    const permission=await Notification.requestPermission();
+    pushState.permission=permission;
+    if(permission!=='granted') throw new Error('Permissão de notificação negada. Libere nas configurações do aparelho/navegador e tente de novo.');
+    const reg=await registerServiceWorker()||await navigator.serviceWorker.ready;
+    const publicKey=cfg.vapidPublicKey||'';
+    if(!publicKey) throw new Error('Chave de notificação não configurada no app.');
+    let sub=await reg.pushManager.getSubscription();
+    if(!sub){
+      sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(publicKey)});
+    }
+    await savePushSubscription(sub);
+    pushState.subscribed=true;
+    notify('✅ Aviso com o app fechado ativado neste aparelho. Cliente quente vai apitar mesmo no bolso.');
+  }catch(e){
+    pushState.error=String(e?.message||e||'Não foi possível ativar o aviso.');
+    notify(pushState.error);
+  }finally{
+    pushState.busy=false;
+    await refreshPushState().catch(()=>{});
+    render();
+  }
+}
+async function testPushNotification(){
+  if(previewWriteBlocked()) return;
+  if(!pushState.subscribed){ notify('Ative primeiro o aviso com o app fechado neste aparelho.'); return; }
+  try{
+    const {data,error}=await sb.functions.invoke('push-test',{body:{merchant_id:state.merchant?.id||''}});
+    if(error) throw error;
+    notify(data?.sent>0?'🔔 Push de teste enviado. Feche o app e veja o aviso chegar.':'Push de teste não saiu: confira se o aviso está ativado neste aparelho.');
+  }catch(e){
+    notify('Não consegui enviar o teste agora. '+(e?.message||''));
+  }
+}
+function pushSettingsHtml(){
+  const ios=/iphone|ipad|ipod/i.test(navigator.userAgent||'');
+  if(!pushSupported()){
+    return `<p class="muted">📱 <strong>Aviso com o app fechado:</strong> este navegador não suporta. ${ios?'No iPhone, adicione o Retenly à tela inicial (Compartilhar → Adicionar à Tela de Início), abra pelo ícone e volte aqui.':'Instale o Retenly na tela inicial e abra pelo ícone.'}</p>`;
+  }
+  if(pushState.subscribed&&pushState.permission==='granted'){
+    return `<p class="muted">✅ <strong>Aviso com o app fechado ativo neste aparelho.</strong> Cliente quente apita mesmo com o Retenly fechado.</p>
+    <button type="button" class="secondary" onclick="testPushNotification()">Testar aviso (feche o app depois)</button>`;
+  }
+  return `<p class="muted">📱 <strong>Aviso com o app fechado:</strong> ative para cliente quente apitar mesmo com o Retenly fechado e o celular no bolso.${ios&&!isStandaloneApp()?' No iPhone, primeiro adicione à tela inicial e abra pelo ícone.':''}</p>
+  <button type="button" onclick="enablePushNotifications()" ${pushState.busy?'disabled':''}>${pushState.busy?'Ativando…':'Ativar aviso com o app fechado'}</button>
+  ${pushState.error?`<p class="muted" role="alert">⚠️ ${esc(pushState.error)}</p>`:''}`;
+}
 function notificationsSettingsHtml(){
   const notif=('Notification' in window)?Notification.permission:'unsupported';
   const notifText=notif==='granted'?'Notificação do navegador ativa.'
@@ -888,7 +1002,7 @@ function notificationsSettingsHtml(){
     ['off','🔕 Desligado','Nenhum toque nem vibração']
   ];
   return `<div class="card"><h2>🔔 Notificações</h2>
-  <p class="muted">Quando chegar resposta de cliente com o Retenly aberto. Cliente quente repete o alerta a cada 2 minutos (até 5 vezes) e fica no banner até ser tratado.</p>
+  <p class="muted">Quando chegar resposta de cliente. Com o app aberto, cliente quente repete o alerta a cada 2 minutos (até 5 vezes) e fica no banner até ser tratado. Com o aviso abaixo ativado, apita também com o app fechado.</p>${pushSettingsHtml()}
   <div class="option-list" role="radiogroup" aria-label="Modo de notificação">${options.map(([mode,label,desc])=>`<button type="button" class="option-item" role="radio" aria-checked="${replyAlertMode===mode}" onclick="setReplyAlertMode('${mode}')"><span class="oi-main">${label}<small>${desc}</small></span>${replyAlertMode===mode?'<span class="oi-check">✓</span>':''}</button>`).join('')}</div>
   <button type="button" class="secondary" onclick="testReplyAlert()">Testar alerta</button>
   <p class="muted">${notifText}</p></div>`;
@@ -5037,6 +5151,12 @@ function tutorialHtml(){
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, marcar “Atendido / venda” ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
   <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
+  ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<ol>
+    <li><strong>Instale o Retenly:</strong> no Android/Chrome, toque em ⋮ → <strong>Adicionar à tela inicial / Instalar app</strong>. No iPhone/Safari, toque em <strong>Compartilhar → Adicionar à Tela de Início</strong>. Depois abra sempre pelo ícone do Retenly.</li>
+    <li>Entre na sua conta e vá em <strong>⚙️ → Notificações</strong>.</li>
+    <li>Toque em <strong>“Ativar aviso com o app fechado”</strong> e permita as notificações quando o aparelho perguntar.</li>
+    <li>Toque em <strong>“Testar aviso”</strong>, feche o app e confira se o aviso chega. Se não chegar, confira se as notificações do Retenly estão ligadas nas configurações do aparelho e se o modo Não Perturbe está desligado.</li></ol>
+  <p>Com isso, <strong>cliente quente apita mesmo com o Retenly fechado</strong> e o celular no bolso. Tocando no aviso, o app abre direto na janela de responder daquele cliente. Ative em cada aparelho que você usa no dia a dia.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>
     <li>Preço, dúvida, “não agora”, agradecimento e motivo têm classificação própria — não viram quente nem SAIR.</li>
@@ -5059,7 +5179,7 @@ function tutorialHtml(){
   ${topic('🎁 Indique e ganhe 1 mês',`<p>Em <strong>⚙️ → Indique e ganhe</strong> fica seu link próprio de indicação. Envie para outro comerciante: ele testa o Retenly por <strong>30 dias grátis</strong> e, <strong>quando pagar a primeira mensalidade</strong>, você ganha <strong>1 mês grátis</strong> de crédito na sua renovação.</p>
   <p>Sem pirâmide e sem pegadinha: cadastro gratuito e piloto <strong>não</strong> geram recompensa, autoindicação (mesmo negócio, e-mail ou telefone) não conta, e cada indicado pagante gera <strong>um</strong> crédito. Seus indicados e créditos aparecem na mesma tela.</p>`)}
   ${topic('🔒 Dados, privacidade e SAIR',`<p>Em Clientes você corrige cadastro, exporta CSV e exclui contato com confirmação. Origem, autorização e qualidade da data da última visita ficam visíveis. Quem pede SAIR fica em opt-out persistente. Sem data confiável, o cliente é “histórico desconhecido”, não inativo confirmado.</p>
-  <p>O envio nesta fase é assistido pelo seu WhatsApp. Leitura automática das respostas e aviso com o app fechado chegam com a automação oficial, em fase seguinte.</p>`)}`;
+  <p>O envio nesta fase é assistido pelo seu WhatsApp. Com a automação ligada e o aviso ativado em ⚙️ → Notificações, cliente quente apita mesmo com o app fechado.</p>`)}`;
 }
 function tutorialView(){
   return `<div class="card" style="margin-top:16px"><h2>📘 Tutorial</h2><p class="muted">Toque num assunto para abrir. Precisa de ajuda de pessoa? ⚙️ → Suporte.</p>${tutorialHtml()}</div>`;
@@ -5952,7 +6072,12 @@ function renderTerms(){
 }
 window.addEventListener('hashchange',render);
 if(sb) sb.auth.onAuthStateChange((event)=>{ if(event==='PASSWORD_RECOVERY'){ state.needsPassword=true; load(); } });
-load();
+registerServiceWorker();
+load().then(async()=>{
+  await refreshPushState().catch(()=>{});
+  if(pushReplyId&&state.user&&state.merchant) openHotReply(pushReplyId);
+  else if(pushReplyId) state.tab='respostas';
+}).catch(()=>{});
 if(window.RetenlyVersionCheck && window.RetenlyVersionCheck.start) window.RetenlyVersionCheck.start();
 
 </script>

@@ -210,6 +210,10 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .scheduled-row .compact-actions{justify-content:flex-start;margin-top:10px}
 .scheduled-when{font-weight:900}
 .scheduled-when.overdue{color:var(--danger)}
+.scheduled-row.budget-urgent{background:var(--warn-bg);border-left:5px solid #e0a800}
+.scheduled-budget{font-weight:800}
+.scheduled-budget-warning{background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn-ink);border-radius:12px;padding:10px 12px;font-weight:700;margin:0 0 12px}
+.scheduled-budget-warning[hidden]{display:none}
 .date-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
 .date-shortcuts button{min-height:42px;padding:8px 13px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink)}
 .date-shortcuts button.active{background:var(--brand);border-color:var(--brand);color:#fff}
@@ -222,7 +226,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.14";
+window.RETENLY_VERSION = "20261216.15";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1942,7 +1946,8 @@ async function registerService(e){
 // ainda não há tabela adequada no Supabase — appointments contaria como
 // agendamento/receita e inflaria métricas. Produção ideal, quando houver
 // acesso ao Supabase: tabela scheduled_calls (id, merchant_id, contact_id,
-// subject, message, scheduled_date, scheduled_time, status, created_at,
+// subject, budget_cents, budget_valid_until, message, scheduled_date,
+// scheduled_time, status, created_at,
 // done_at) com RLS do dono, para a chamada seguir o comerciante em
 // qualquer aparelho e alimentar o push da automação oficial.
 // Limitação honesta do piloto: fica só neste navegador/aparelho.
@@ -2004,6 +2009,75 @@ function scheduledDueCalls(){
 function scheduledAlertDueCalls(){
   return scheduledPendingCalls().filter(scheduledCallDueNow);
 }
+// ---------- Orçamento da chamada programada ----------
+// Venda/orçamento: o cliente pediu valor de serviço ou produto e ficou de
+// pensar. Valor e validade são opcionais e só entram na mensagem se o
+// comerciante digitou — o Retenly nunca promete preço nem prazo por ele.
+function parseScheduledBudgetCents(raw){
+  const text=String(raw??'').trim().replace(/^R\$\s*/i,'').replace(/\s+/g,'');
+  if(!text) return {cents:0,valid:true,empty:true};
+  let normalized='';
+  if(/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(text)) normalized=text.replace(/\./g,'').replace(',','.');
+  else if(/^\d+(,\d{1,2})?$/.test(text)) normalized=text.replace(',','.');
+  else if(/^\d+\.\d{1,2}$/.test(text)) normalized=text;
+  else return {cents:0,valid:false,empty:false};
+  const cents=Math.round(Number(normalized)*100);
+  if(!Number.isFinite(cents)||cents<=0||cents>999999999) return {cents:0,valid:false,empty:false};
+  return {cents,valid:true,empty:false};
+}
+function scheduledBudgetCentsOf(source){
+  if(!source) return 0;
+  const cents=Number(source.budget_cents||0);
+  if(Number.isFinite(cents)&&cents>0) return Math.round(cents);
+  const parsed=parseScheduledBudgetCents(source.budget_value??source.budgetValue??'');
+  return parsed.valid?parsed.cents:0;
+}
+function scheduledBudgetValidUntilOf(source){
+  const key=String(source?.budget_valid_until||source?.budgetValidUntil||'').slice(0,10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(key)&&!isNaN(new Date(key+'T12:00:00'))?key:'';
+}
+function scheduledDateFull(key){
+  const parts=String(key||'').split('-');
+  return parts.length===3?parts[2]+'/'+parts[1]+'/'+parts[0]:String(key||'');
+}
+function scheduledBudgetStatus(item){
+  const validUntil=scheduledBudgetValidUntilOf(item);
+  if(!validUntil) return '';
+  const todayKey=scheduledTodayKey();
+  if(validUntil<todayKey) return 'vencido';
+  if(validUntil===todayKey) return 'vence-hoje';
+  if(validUntil===addDaysToKey(todayKey,1)) return 'vence-amanha';
+  return 'vigente';
+}
+function scheduledBudgetExpiringSoon(item){
+  const status=scheduledBudgetStatus(item);
+  return status==='vence-hoje'||status==='vence-amanha';
+}
+function scheduledCallAfterBudget(item){
+  const validUntil=scheduledBudgetValidUntilOf(item);
+  return !!(validUntil&&item?.date&&String(item.date)>validUntil);
+}
+function scheduledBudgetLabel(item){
+  const cents=scheduledBudgetCentsOf(item);
+  const validUntil=scheduledBudgetValidUntilOf(item);
+  if(!cents&&!validUntil) return '';
+  const parts=[];
+  if(cents) parts.push('orçamento '+money(cents));
+  if(validUntil){
+    const status=scheduledBudgetStatus(item);
+    const prefix=cents?'':'orçamento ';
+    parts.push(status==='vence-hoje'?prefix+'vence hoje'
+      :status==='vence-amanha'?prefix+'vence amanhã'
+      :status==='vencido'?prefix+'venceu em '+scheduledDateShort(validUntil)
+      :'válido até '+scheduledDateShort(validUntil));
+  }
+  return parts.join(' · ');
+}
+// Orçamento vencendo hoje/amanhã entra no mesmo alerta da chamada, mesmo
+// se o dia da chamada ainda não chegou: chamar depois da validade é tarde.
+function scheduledBudgetAlertCalls(){
+  return scheduledPendingCalls().filter(scheduledBudgetExpiringSoon);
+}
 function scheduledWhenLabel(item){
   const status=scheduledCallStatus(item);
   const time=item.time?' às '+item.time:'';
@@ -2026,49 +2100,65 @@ function scheduledSubjectPlaceholder(){
     servicos:'Ex.: o orçamento que te passei'
   }[merchantSegmentKind()]||'Ex.: o que vocês conversaram';
 }
-function scheduledMessageTemplate(contact,subject,seen){
+function scheduledMessageTemplate(contact,subject,seen,budget){
   const m=state.merchant||{};
   const first=String(contact?.name||'').split(' ')[0]||'tudo bem';
   const negocio=m.business_name||'aqui';
   const assunto=String(subject||'').trim();
-  const sobre=assunto?('sobre '+assunto):'sobre o que conversamos';
+  const budgetCents=scheduledBudgetCentsOf(budget);
+  const budgetValidUntil=scheduledBudgetValidUntilOf(budget);
+  const sobre=assunto?('sobre '+assunto):(budgetCents||budgetValidUntil?'sobre o orçamento que te passei':'sobre o que conversamos');
+  const valor=budgetCents?(', que ficou em '+money(budgetCents)):'';
+  // Só cita validade que o comerciante informou; sem valor, fala do
+  // orçamento sem inventar preço.
+  const validade=budgetValidUntil
+    ? ' Consigo manter '+(budgetCents?'esse valor':'esse orçamento')+' até '+scheduledDateFull(budgetValidUntil)+'.'
+    : '';
   const sair=' '+optoutFooter();
   const kind=merchantSegmentKind();
   // "Dar uma olhadinha" só faz sentido se o cliente ainda não viu. Se já viu/
   // já conversaram, a mensagem é de FECHAMENTO: ficou alguma dúvida ou quer
   // fechar? Nada de agendamento genérico que não vende.
   const jaViu=seen!=='unseen';
-  const abertura=`Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}.`;
+  const abertura=`Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}${valor}.`;
+  let acao='', dia='';
   if(kind==='loja'){
     // Pronome acompanha o artigo do assunto: "o Corolla" -> nele, "a moto" -> nela.
     const pronome=/^a\s/i.test(assunto)?'nela':(/^os\s/i.test(assunto)?'neles':(/^as\s/i.test(assunto)?'nelas':'nele'));
-    return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
-      : `${abertura} Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}? Me diz o melhor dia para você?${sair}`;
-  }
-  if(kind==='restaurante')
-    return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você.${sair}`
-      : `${abertura} Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia e horário para você?${sair}`;
-  if(kind==='oficina')
-    return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para a gente fazer o serviço? Me diz o melhor dia para você trazer o carro.${sair}`
-      : `${abertura} Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
-  if(kind==='pet'){
+    acao=jaViu
+      ? 'Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos?'
+      : `Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}?`;
+    dia=jaViu?'Me diz o melhor dia para você passar aqui e a gente resolve.':'Me diz o melhor dia para você?';
+  }else if(kind==='restaurante'){
+    acao=jaViu
+      ? 'Ficou alguma dúvida ou quer que eu já deixe sua mesa reservada?'
+      : 'Quer que eu agende um horário para você vir conhecer?';
+    dia='Me diz o melhor dia e horário para você'+(jaViu?'.':'?');
+  }else if(kind==='oficina'){
+    acao=jaViu
+      ? 'Ficou alguma dúvida ou quer que eu já deixe tudo pronto para a gente fazer o serviço?'
+      : 'Quer que eu agende um horário para você trazer o carro para uma avaliação?';
+    dia=jaViu?'Me diz o melhor dia para você trazer o carro.':'Me diz o melhor dia para você?';
+  }else if(kind==='pet'){
     const pet=petNameOf(contact);
     const doPet=pet?('do '+pet):'do seu pet';
     const comPet=pet?('com o '+pet):'com seu pet';
-    return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe o banho/tosa ${doPet} agendado essa semana? Me diz o melhor dia e horário para você.${sair}`
-      : `${abertura} Quer que eu agende um horário para você vir conhecer a gente ${comPet}? Me diz o melhor dia para você?${sair}`;
+    acao=jaViu
+      ? `Ficou alguma dúvida ou quer que eu já deixe o banho/tosa ${doPet} agendado essa semana?`
+      : `Quer que eu agende um horário para você vir conhecer a gente ${comPet}?`;
+    dia=jaViu?'Me diz o melhor dia e horário para você.':'Me diz o melhor dia para você?';
+  }else if(kind==='beleza'||kind==='estetica'){
+    acao=jaViu
+      ? 'Ficou alguma dúvida ou quer que eu já deixe seu horário reservado essa semana?'
+      : 'Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente?';
+    dia='Me diz o melhor dia e horário para você'+(jaViu?'.':'?');
+  }else{
+    acao=jaViu
+      ? 'Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos?'
+      : 'Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente?';
+    dia='Me diz o melhor dia para você'+(jaViu?'.':'?');
   }
-  if(kind==='beleza'||kind==='estetica')
-    return jaViu
-      ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe seu horário reservado essa semana? Me diz o melhor dia e horário para você.${sair}`
-      : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia e horário para você?${sair}`;
-  return jaViu
-    ? `${abertura} Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você.${sair}`
-    : `${abertura} Quer que eu agende um horário para você vir conhecer e a gente conversar pessoalmente? Me diz o melhor dia para você?${sair}`;
+  return `${abertura} ${acao}${validade} ${dia}${sair}`;
 }
 function scheduledFormFieldError(field){
   const msg=scheduledForm.feedback?.errors?.[field];
@@ -2084,6 +2174,14 @@ function scheduledCallRowHtml(item){
   const consent=String(contact?.consent_status||'').toLowerCase();
   const status=scheduledCallStatus(item);
   const due=status!=='futura';
+  const budgetLabel=scheduledBudgetLabel(item);
+  const budgetSoon=scheduledBudgetExpiringSoon(item);
+  const budgetStatus=scheduledBudgetStatus(item);
+  const afterBudget=scheduledCallAfterBudget(item);
+  const budgetBadge=budgetSoon
+    ? `<span class="badge warn-badge">💰 orçamento ${budgetStatus==='vence-hoje'?'vence hoje':'vence amanhã'}</span>`
+    : budgetStatus==='vencido'?'<span class="badge hot">💰 orçamento vencido</span>':'';
+  const afterBudgetBadge=afterBudget?'<span class="badge warn-badge">⚠️ chamada depois da validade do orçamento</span>':'';
   const badge=status==='vencida'?'<span class="badge hot">⏰ vencida</span>'
     :status==='hoje'?'<span class="badge warn-badge">📅 hoje</span>'
     :'<span class="badge">programada</span>';
@@ -2091,10 +2189,10 @@ function scheduledCallRowHtml(item){
     ? `<a class="btn" ${waAttrs()} href="${waLink(phone,softenOptoutFooter(item.message))}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
     : consent==='optout'?'<span class="badge">pediu SAIR — não chamar</span>'
     : '<span class="badge warn-badge">autorização pendente — não chamar</span>';
-  return `<div class="scheduled-row${due?' due':''}">
+  return `<div class="scheduled-row${due?' due':''}${budgetSoon||afterBudget?' budget-urgent':''}">
     <div class="compact-main">
       <div class="compact-title">${esc(name)}${item.subject?' · '+esc(item.subject):''}</div>
-      <div class="compact-meta">${badge}<span class="scheduled-when${status==='vencida'?' overdue':''}">${esc(scheduledWhenLabel(item))}</span><span>${esc(formatPhoneBR(phone))}</span></div>
+      <div class="compact-meta">${badge}${budgetBadge}${afterBudgetBadge}<span class="scheduled-when${status==='vencida'?' overdue':''}">${esc(scheduledWhenLabel(item))}</span>${budgetLabel?`<span class="scheduled-budget">💰 ${esc(budgetLabel)}</span>`:''}<span>${esc(formatPhoneBR(phone))}</span></div>
       <details class="inline-fold"><summary>Mensagem pronta</summary><p class="muted" style="white-space:pre-wrap">${esc(item.message)}</p></details>
     </div>
     <div class="compact-actions">${whats}
@@ -2112,9 +2210,12 @@ function scheduledCallsHtml(){
   const todayKey=scheduledTodayKey();
   const dateValue=values.date||addDaysToKey(todayKey,1);
   const chosen=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
+  const budgetValues={budget_value:values.budgetValue||'',budget_valid_until:values.budgetValidUntil||''};
+  const budgetOpen=!!(values.budgetValue||values.budgetValidUntil||scheduledForm.feedback?.errors?.budgetValue||scheduledForm.feedback?.errors?.budgetValidUntil);
   const messageValue=values.message!==undefined&&values.message!==null
     ? values.message
-    : scheduledMessageTemplate(chosen,values.subject||'',values.seen||scheduledForm.seen||'seen');
+    : scheduledMessageTemplate(chosen,values.subject||'',values.seen||scheduledForm.seen||'seen',budgetValues);
+  const afterBudgetWarning=scheduledCallAfterBudget({date:dateValue,budget_valid_until:values.budgetValidUntil||''});
   const feedback=scheduledForm.feedback;
   const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="scheduledFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
   const shortcuts=[[1,'Amanhã'],[2,'Em 2 dias'],[3,'Em 3 dias'],[7,'Em 1 semana']];
@@ -2145,11 +2246,22 @@ function scheduledCallsHtml(){
     </div>
     <div class="client-field">
       <label for="scheduledDate">Dia da chamada</label>
-      <div class="date-shortcuts">${shortcuts.map(([days,label])=>`<button type="button" class="${dateValue===addDaysToKey(todayKey,days)?'active':''}" onclick="setScheduledShortcut(${days})">${label}</button>`).join('')}</div>
+      <div class="date-shortcuts scheduled-date-shortcuts">${shortcuts.map(([days,label])=>`<button type="button" class="${dateValue===addDaysToKey(todayKey,days)?'active':''}" onclick="setScheduledShortcut(${days},this)">${label}</button>`).join('')}</div>
       <input name="date" id="scheduledDate" type="date" value="${esc(dateValue)}" min="${todayKey}" aria-required="true"${scheduledFormInvalid('date')} onchange="scheduledTemplateChanged()">
       ${scheduledFormFieldError('date')}
     </div>
     <label>Hora (opcional)<input name="time" id="scheduledTime" type="time" value="${esc(values.time||'')}"${scheduledFormInvalid('time')}>${scheduledFormFieldError('time')}</label>
+    <details class="fold" style="margin:0 0 12px" ${budgetOpen?'open':''}><summary>💰 Orçamento (opcional)</summary>
+      <p class="muted">Cliente pediu orçamento de serviço ou valor de produto? Informe o valor e a validade que a mensagem cita os dois — só o que você digitar aqui.</p>
+      <label>Valor do orçamento (opcional)<input name="budget_value" id="scheduledBudgetValue" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 1.250,00" value="${esc(values.budgetValue||'')}"${scheduledFormInvalid('budgetValue')} oninput="scheduledTemplateChanged()">${scheduledFormFieldError('budgetValue')}</label>
+      <div class="client-field">
+        <label for="scheduledBudgetValidUntil">Validade do orçamento (opcional)</label>
+        <div class="date-shortcuts scheduled-budget-shortcuts">${[[3,'Em 3 dias'],[7,'Em 7 dias'],[15,'Em 15 dias']].map(([days,label])=>`<button type="button" class="${values.budgetValidUntil===addDaysToKey(todayKey,days)?'active':''}" onclick="setScheduledBudgetShortcut(${days},this)">${label}</button>`).join('')}<button type="button" onclick="setScheduledBudgetShortcut(0,this)">Sem validade</button></div>
+        <input name="budget_valid_until" id="scheduledBudgetValidUntil" type="date" value="${esc(values.budgetValidUntil||'')}" min="${todayKey}"${scheduledFormInvalid('budgetValidUntil')} onchange="scheduledTemplateChanged()">
+        ${scheduledFormFieldError('budgetValidUntil')}
+      </div>
+    </details>
+    <p class="scheduled-budget-warning" id="scheduledBudgetWarning" role="alert" ${afterBudgetWarning?'':'hidden'}>⚠️ A chamada é depois da validade do orçamento. Antecipe a chamada ou estenda a validade para não chamar com o valor vencido.</p>
     <label>Mensagem pronta (pode editar)<textarea name="message" id="scheduledMessage" style="min-height:120px" aria-required="true"${scheduledFormInvalid('message')} oninput="scheduledForm.messageDirty=true">${esc(messageValue)}</textarea>${scheduledFormFieldError('message')}</label>
     <button type="submit">Salvar chamada programada</button>
   </form></details>
@@ -2229,12 +2341,27 @@ function scheduledClientKeydown(event){
     hideScheduledClientSuggestions();
   }
 }
-function setScheduledShortcut(days){
+function setScheduledShortcut(days,btn){
   const input=document.getElementById('scheduledDate');
   if(input){ input.value=addDaysToKey(scheduledTodayKey(),days); input.removeAttribute('aria-invalid'); }
-  document.querySelectorAll('.date-shortcuts button').forEach(b=>b.classList.remove('active'));
-  if(typeof event!=='undefined'&&event?.target) event.target.classList.add('active');
+  document.querySelectorAll('.scheduled-date-shortcuts button').forEach(b=>b.classList.toggle('active',b===btn));
   scheduledTemplateChanged();
+}
+function setScheduledBudgetShortcut(days,btn){
+  const input=document.getElementById('scheduledBudgetValidUntil');
+  if(input){
+    input.value=Number(days)>0?addDaysToKey(scheduledTodayKey(),days):'';
+    input.removeAttribute('aria-invalid');
+  }
+  document.querySelectorAll('.scheduled-budget-shortcuts button').forEach(b=>b.classList.toggle('active',Number(days)>0&&b===btn));
+  scheduledTemplateChanged();
+}
+function refreshScheduledBudgetWarning(){
+  const warning=document.getElementById('scheduledBudgetWarning');
+  if(!warning) return;
+  const date=document.getElementById('scheduledDate')?.value||'';
+  const validUntil=document.getElementById('scheduledBudgetValidUntil')?.value||'';
+  warning.hidden=!scheduledCallAfterBudget({date,budget_valid_until:validUntil});
 }
 function setScheduledSeen(value,btn){
   scheduledForm.seen=value==='unseen'?'unseen':'seen';
@@ -2247,12 +2374,18 @@ function setScheduledSeen(value,btn){
   scheduledTemplateChanged();
 }
 function scheduledTemplateChanged(){
+  // O aviso de validade aparece mesmo se a mensagem foi editada na mão.
+  refreshScheduledBudgetWarning();
   if(scheduledForm.messageDirty) return;
   const textarea=document.getElementById('scheduledMessage');
   if(!textarea) return;
   const contact=scheduledForm.clientId?state.contacts.find(c=>String(c.id)===String(scheduledForm.clientId)):null;
   const subject=document.getElementById('scheduledSubject')?.value||'';
-  textarea.value=scheduledMessageTemplate(contact,subject,scheduledForm.seen||'seen');
+  const budget={
+    budget_value:document.getElementById('scheduledBudgetValue')?.value||'',
+    budget_valid_until:document.getElementById('scheduledBudgetValidUntil')?.value||''
+  };
+  textarea.value=scheduledMessageTemplate(contact,subject,scheduledForm.seen||'seen',budget);
 }
 function validateScheduledCall(values){
   const errors={};
@@ -2275,12 +2408,20 @@ function validateScheduledCall(values){
     const hhmm=String(now.getHours()).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0');
     if(values.time<=hhmm) errors.time='Essa hora de hoje já passou. Escolha uma hora mais tarde ou deixe sem hora.';
   }
+  const budget=parseScheduledBudgetCents(values.budgetValue||'');
+  if(!budget.valid) errors.budgetValue='Confira o valor do orçamento. Use só números, ex.: 1.250,00.';
+  if(values.budgetValidUntil){
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(values.budgetValidUntil)||isNaN(new Date(values.budgetValidUntil+'T12:00:00')))
+      errors.budgetValidUntil='Confira a validade do orçamento.';
+    else if(values.budgetValidUntil<todayKey)
+      errors.budgetValidUntil='Essa validade já passou. Escolha hoje ou um dia futuro.';
+  }
   if(!String(values.message||'').trim()) errors.message='A mensagem não pode ficar vazia. Escreva o que você vai mandar.';
   if(contact&&!errors.client&&!errors.date){
     const duplicate=scheduledPendingCalls().find(x=>String(x.contact_id)===String(contact.id)&&String(x.date)===values.date);
     if(duplicate) errors.date='Já existe uma chamada programada para '+String(contact.name||'esse cliente').split(' ')[0]+' nesse dia. Adie ou cancele a outra antes.';
   }
-  return {ok:!Object.keys(errors).length,errors,contact};
+  return {ok:!Object.keys(errors).length,errors,contact,budgetCents:budget.valid?budget.cents:0};
 }
 function addScheduledCall(e){
   e.preventDefault();
@@ -2290,6 +2431,8 @@ function addScheduledCall(e){
     clientQuery:String(f.get('client_query')||'').trim(),
     contactId:String(f.get('contact_id')||scheduledForm.clientId||''),
     subject:String(f.get('subject')||'').trim(),
+    budgetValue:String(f.get('budget_value')||'').trim(),
+    budgetValidUntil:String(f.get('budget_valid_until')||'').slice(0,10),
     date:String(f.get('date')||'').slice(0,10),
     time:String(f.get('time')||'').slice(0,5),
     message:String(f.get('message')||'').trim(),
@@ -2301,7 +2444,7 @@ function addScheduledCall(e){
   if(!checked.ok){
     scheduledForm.feedback={type:'error',message:'Falta conferir: '+Object.values(checked.errors).join(' '),errors:checked.errors};
     render();
-    const firstField=checked.errors.client?'client_query':checked.errors.date?'date':checked.errors.time?'time':'message';
+    const firstField=checked.errors.client?'client_query':checked.errors.budgetValue?'budget_value':checked.errors.budgetValidUntil?'budget_valid_until':checked.errors.date?'date':checked.errors.time?'time':'message';
     document.getElementById('scheduledFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
     document.querySelector(`#scheduledCallForm [name="${firstField}"]`)?.focus({preventScroll:true});
     if(checked.errors.client) scheduledClientSearch(document.getElementById('scheduledClientQuery'));
@@ -2314,6 +2457,8 @@ function addScheduledCall(e){
     contact_name:contact.name||'',
     phone:contact.phone||'',
     subject:values.subject,
+    budget_cents:checked.budgetCents||0,
+    budget_valid_until:values.budgetValidUntil||'',
     seen:values.seen,
     message:values.message,
     date:values.date,
@@ -2328,7 +2473,9 @@ function addScheduledCall(e){
   };
   const list=loadScheduledCalls(); list.push(item); saveScheduledCalls(list);
   const first=String(contact.name||'Cliente').split(' ')[0];
-  const success='Chamada programada para '+first+': '+scheduledWhenLabel(item).toLowerCase()+(values.subject?' · '+values.subject:'')+'. O Retenly avisa na data com a mensagem pronta.';
+  const budgetLabel=scheduledBudgetLabel(item);
+  const success='Chamada programada para '+first+': '+scheduledWhenLabel(item).toLowerCase()+(values.subject?' · '+values.subject:'')+(budgetLabel?' · '+budgetLabel:'')+'. O Retenly avisa na data com a mensagem pronta.'
+    +(scheduledCallAfterBudget(item)?' ⚠️ Atenção: a chamada é depois da validade do orçamento.':'');
   scheduledForm={open:false,feedback:{type:'success',message:success},values:null,clientId:'',messageDirty:false,seen:'seen'};
   render();
   document.getElementById('scheduledCallsCard')?.scrollIntoView({behavior:'smooth',block:'start'});
@@ -2407,7 +2554,8 @@ function postponeScheduledCall(id,days){
   const updated=updateScheduledCall(id,{date:newDate,alerted_for:''});
   scheduledForm.feedback=null;
   render();
-  notify('Chamada adiada: '+(String(item.contact_name||'Cliente').split(' ')[0])+' · '+scheduledWhenLabel(updated).toLowerCase()+'.');
+  notify('Chamada adiada: '+(String(item.contact_name||'Cliente').split(' ')[0])+' · '+scheduledWhenLabel(updated).toLowerCase()+'.'
+    +(scheduledCallAfterBudget(updated)?' ⚠️ Atenção: ficou depois da validade do orçamento ('+scheduledBudgetLabel(updated)+').':''));
 }
 function cancelScheduledCall(id){
   if(previewWriteBlocked()) return;
@@ -2434,17 +2582,27 @@ function showScheduledNotification(title,body){
 }
 function refreshScheduledAlert(){
   const banner=document.getElementById('scheduledAlertBanner');
-  const due=(state.user&&state.merchant)?scheduledAlertDueCalls():[];
+  const dueCalls=(state.user&&state.merchant)?scheduledAlertDueCalls():[];
+  const budgetDue=(state.user&&state.merchant)?scheduledBudgetAlertCalls():[];
+  // União sem duplicar: chamada de hoje com orçamento vencendo alerta uma vez.
+  const due=[...dueCalls,...budgetDue.filter(x=>!dueCalls.some(y=>String(y.id)===String(x.id)))];
   if(!due.length){
     if(banner){ banner.hidden=true; banner.innerHTML=''; }
     return due;
   }
   const names=due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]+(x.subject?' ('+x.subject+')':''));
   const extra=due.length>3?' e mais '+(due.length-3):'';
-  const overdue=due.some(x=>scheduledCallStatus(x)==='vencida');
-  const headline=due.length===1
+  const overdue=dueCalls.some(x=>scheduledCallStatus(x)==='vencida');
+  const budgetNames=budgetDue.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]+' ('+scheduledBudgetLabel(x)+')');
+  const budgetExtra=budgetDue.length>3?' e mais '+(budgetDue.length-3):'';
+  const headline=dueCalls.length===1
     ? '📅 Chamada programada '+(overdue?'vencida':'para hoje')+': '+names[0]
-    : '📅 '+due.length+' chamadas programadas para hoje'+(overdue?' (tem vencida!)':'')+': '+names.join(', ')+extra;
+    : dueCalls.length>1
+    ? '📅 '+dueCalls.length+' chamadas programadas para hoje'+(overdue?' (tem vencida!)':'')+': '+names.join(', ')+extra
+    : '💰 Orçamento '+(budgetDue.some(x=>scheduledBudgetStatus(x)==='vence-hoje')?'vencendo hoje':'vencendo amanhã')+': '+budgetNames.join(', ')+budgetExtra;
+  const subline=budgetDue.length
+    ? 'Orçamento vencendo: '+budgetNames.join(', ')+budgetExtra+'. Chame antes de vencer para não perder a venda.'
+    : 'Cliente quente não espera: abra a mensagem pronta e chame agora.';
   if(banner){
     banner.hidden=false;
     // Se o banner de cliente quente também estiver na tela, este fica
@@ -2452,7 +2610,7 @@ function refreshScheduledAlert(){
     const hotBanner=document.getElementById('hotAlertBanner');
     const baseTop=(window.innerWidth&&window.innerWidth<=760)?104:57;
     banner.style.top=(hotBanner&&!hotBanner.hidden?baseTop+(hotBanner.offsetHeight||0)+8:baseTop)+'px';
-    banner.innerHTML=`<div><strong>${esc(headline)}</strong><br><small>Cliente quente não espera: abra a mensagem pronta e chame agora.</small></div><button type="button" onclick="goScheduledCalls()">Ver chamadas</button>`;
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong><br><small>${esc(subline)}</small></div><button type="button" onclick="goScheduledCalls()">Ver chamadas</button>`;
   }
   // Som/vibração/notificação uma vez por chamada por dia — sem repetir sem
   // parar. O banner fica até tratar, mesmo no silencioso. Na prévia do
@@ -2464,7 +2622,8 @@ function refreshScheduledAlert(){
     list.forEach(x=>{ if(fresh.some(f=>String(f.id)===String(x.id))) x.alerted_for=todayKey; });
     saveScheduledCalls(list);
     playReplyAlertSound(true);
-    showScheduledNotification('📅 Chamada programada para hoje',names.join(', ')+extra+' — abra o Retenly e chame agora.');
+    showScheduledNotification(budgetDue.length?'💰 Orçamento vencendo':'📅 Chamada programada para hoje',
+      (budgetDue.length?budgetNames.join(', ')+budgetExtra+' — chame antes de vencer.':names.join(', ')+extra+' — abra o Retenly e chame agora.'));
   }
   return due;
 }
@@ -4020,7 +4179,7 @@ function tutorialHtml(){
     <li>Pendente e SAIR ficam fora da fila, sem botão de forçar.</li></ul>`)}
   ${topic('🔁 Registrar serviço e retornos',`<p>Em <strong>Clientes → Registrar serviço realizado</strong>, informe cliente, serviço, profissional, data e valor (opcional). O Retenly sabe o ciclo de cada serviço do seu segmento — por exemplo, progressiva pede retoque de raiz em cerca de 2 meses — e mostra quem venceu o ciclo em “Retornos por serviço” e no Painel, em “Quem precisa voltar hoje”, já com a mensagem pronta citando o serviço e o profissional.</p>
   <p>Serviço fora da lista também é aceito e usa o ciclo padrão do segmento. Quem pediu SAIR nunca aparece nos retornos.</p>`)}
-  ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto, diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
+  ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto — se o cliente pediu <strong>orçamento</strong>, informe também o <strong>valor</strong> e a <strong>validade</strong> (3, 7 ou 15 dias) que a mensagem cita os dois e o Retenly avisa quando o orçamento estiver vencendo — diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
   <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>

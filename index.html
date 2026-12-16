@@ -32,10 +32,10 @@ a{color:var(--brand)}
 .session button{min-height:40px;padding:7px 13px}
 .gear-btn{width:44px;height:44px;min-height:44px;padding:0;border-radius:999px;font-size:1.25rem;line-height:1;vertical-align:middle}
 .gear-wrap{position:relative;display:inline-block;vertical-align:middle}
-.gear-popover{position:absolute;top:calc(100% + 10px);right:0;width:min(300px,calc(100vw - 24px));background:#ffffff;color:#14231a;border:2px solid #0c5c3f;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.38),0 4px 14px rgba(0,0,0,.22);z-index:200;overflow:hidden;text-align:left;transform-origin:top right;animation:gearPop .16s ease-out}
+.gear-popover{position:fixed;left:12px;top:12px;width:min(260px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;background:#ffffff;color:#14231a;border:2px solid #0c5c3f;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.38),0 4px 14px rgba(0,0,0,.22);z-index:200;text-align:left;transform-origin:top right;animation:gearPop .16s ease-out}
 .gear-popover[hidden]{display:none}
-.gear-popover-head{padding:12px 16px 8px;font-weight:800;font-size:.95rem;color:#0c5c3f;border-bottom:1px solid #d8e2d8;background:#eef4ee}
-.gear-popover .settings-item{min-height:52px;padding:10px 14px;background:#ffffff;color:#14231a;border-bottom:1px solid #e3ece3}
+.gear-popover-head{padding:10px 14px 7px;font-weight:800;font-size:.95rem;color:#0c5c3f;border-bottom:1px solid #d8e2d8;background:#eef4ee}
+.gear-popover .settings-item{min-height:48px;padding:8px 12px;gap:9px;background:#ffffff;color:#14231a;border-bottom:1px solid #e3ece3}
 .gear-popover .settings-item:last-child{border-bottom:0}
 .gear-popover .settings-item:active,.gear-popover .settings-item:hover{background:#eef4ee}
 .gear-popover .settings-item .si-main small{color:#5a6b5f}
@@ -159,7 +159,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
 .badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
 .badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
-.preview-bar{position:fixed;right:14px;bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
+.preview-bar{position:fixed;right:12px;max-width:calc(100vw - 24px);bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
 .preview-bar[hidden]{display:none}
 .preview-bar button{margin:0;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap;font-size:.88rem}
 .merchant-cover{text-align:center;padding:6px 0 2px}
@@ -205,7 +205,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.7";
+window.RETENLY_VERSION = "20261216.8";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -961,6 +961,8 @@ function render(){
   sessionBox.innerHTML = state.user
     ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?` <span class="gear-wrap"><button type="button" id="gearBtn" class="secondary gear-btn" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="${settingsMenuOpen?'true':'false'}" onclick="toggleSettingsMenu(event)">⚙️</button>${settingsMenuHtml()}</span>`:''} <button class="secondary" onclick="logout()">Sair</button>`
     : 'Piloto de 30 dias';
+  if(settingsMenuOpen && (!state.user || !state.merchant)) settingsMenuOpen=false;
+  if(settingsMenuOpen) requestAnimationFrame(()=>syncSettingsMenu());
   if(location.hash === '#termos') return renderTerms();
   if(!state.user) return renderAuth();
   if(state.needsPassword) return renderSetPassword();
@@ -1071,11 +1073,40 @@ function settingsMenuHtml(){
     ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
   </div>`;
 }
+function positionSettingsMenu(){
+  const pop=document.getElementById('settingsPopover');
+  const gear=document.getElementById('gearBtn');
+  if(!pop || !gear || !settingsMenuOpen) return;
+  // Fora do topo (que tem backdrop-filter e viraria referência do fixed):
+  // no body, left/top são coordenadas reais da tela.
+  if(pop.parentElement!==document.body) document.body.appendChild(pop);
+  const vv=window.visualViewport;
+  const vw=vv?vv.width:window.innerWidth;
+  const vh=vv?vv.height:window.innerHeight;
+  const vx=vv?vv.offsetLeft:0;
+  const vy=vv?vv.offsetTop:0;
+  const margin=12;
+  const width=Math.min(260,Math.max(0,vw-margin*2));
+  const rect=gear.getBoundingClientRect();
+  // Alinhada à direita da engrenagem, mas sempre inteira na tela:
+  // se a engrenagem está no meio (ao lado de "Sair"), a janela desliza
+  // para a direita em vez de vazar cortada pela esquerda.
+  const left=Math.min(Math.max(rect.right-width,vx+margin),vx+vw-width-margin);
+  const top=rect.bottom+8;
+  pop.style.width=width+'px';
+  pop.style.left=left+'px';
+  pop.style.top=top+'px';
+  pop.style.maxHeight=Math.max(160,vy+vh-top-margin)+'px';
+}
 function syncSettingsMenu(){
   const pop=document.getElementById('settingsPopover');
+  // A janela aberta mora no body; ao re-renderizar o topo nasce outra.
+  // Remove as antigas para nunca existirem duas janelas ao mesmo tempo.
+  document.querySelectorAll('#settingsPopover').forEach(el=>{ if(el!==pop) el.remove(); });
   if(pop) pop.hidden=!settingsMenuOpen;
   const gear=document.getElementById('gearBtn');
   if(gear) gear.setAttribute('aria-expanded',settingsMenuOpen?'true':'false');
+  if(settingsMenuOpen) positionSettingsMenu();
 }
 function toggleSettingsMenu(event){
   if(event) event.stopPropagation();
@@ -1092,11 +1123,18 @@ function chooseSettingsSection(section){
   openSettingsSection(section);
 }
 document.addEventListener('click',(event)=>{
-  if(settingsMenuOpen && !event.target.closest('.gear-wrap')) closeSettingsMenu();
+  if(settingsMenuOpen && !event.target.closest('.gear-wrap,#settingsPopover')) closeSettingsMenu();
 });
 document.addEventListener('keydown',(event)=>{
   if(event.key==='Escape' && settingsMenuOpen){ closeSettingsMenu(); document.getElementById('gearBtn')?.focus(); }
 });
+window.addEventListener('resize',()=>{ if(settingsMenuOpen) positionSettingsMenu(); });
+window.addEventListener('orientationchange',()=>{ if(settingsMenuOpen) positionSettingsMenu(); });
+window.addEventListener('scroll',()=>{ if(settingsMenuOpen) positionSettingsMenu(); },{passive:true,capture:true});
+if(window.visualViewport){
+  window.visualViewport.addEventListener('resize',()=>{ if(settingsMenuOpen) positionSettingsMenu(); });
+  window.visualViewport.addEventListener('scroll',()=>{ if(settingsMenuOpen) positionSettingsMenu(); });
+}
 function openSettings(section){ closeSettingsMenu(); settingsSection=section||'menu'; setTab('ajustes'); }
 function openSettingsSection(section){ settingsSection=section||'menu'; state.tab='ajustes'; render(); }
 async function setTab(tab){

@@ -249,12 +249,12 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.25";
+window.RETENLY_VERSION = "20261216.26";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
   supabaseAnonKey: "sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ",
-  supportWhatsApp: "5581996971788"
+  supportWhatsApp: "5581979050902"
 };
 // Convite/recuperação chegam com type=invite|recovery no endereço; guarda antes do Supabase consumir o link.
 window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/, '')).get('type') || '';
@@ -4748,12 +4748,12 @@ function tutorialView(){
 function supportSettingsHtml(){
   // WhatsApp de suporte só quando o Retenly tiver número próprio; até lá,
   // placeholder honesto em vez de expor número pessoal/da barbearia.
-  const supportWhats=String(cfg.supportWhatsAppNumber||'').replace(/\D/g,'');
+  const supportWhats=String(cfg.supportWhatsApp||'').replace(/\D/g,'');
   return `<div class="card"><h2>🛟 Suporte</h2>
   <div class="option-list">
     <a class="option-item" style="text-decoration:none" href="mailto:contato@retenly.com.br"><span class="oi-main">✉️ E-mail<small>contato@retenly.com.br</small></span><span class="oi-check">›</span></a>
     ${supportWhats
-      ? `<a class="option-item" style="text-decoration:none" ${waAttrs()} href="${waLink(supportWhats,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}"><span class="oi-main">💬 WhatsApp de suporte<small>Chamar agora</small></span><span class="oi-check">›</span></a>`
+      ? `<a class="option-item" style="text-decoration:none" ${waAttrs()} href="${waLink(supportWhats,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}"><span class="oi-main">💬 WhatsApp de suporte<small>(81) 97905-0902 · chamar agora</small></span><span class="oi-check">›</span></a>`
       : `<button type="button" class="option-item" disabled><span class="oi-main">💬 WhatsApp de suporte<small>Em breve — número próprio do Retenly ainda não ativado</small></span></button>`}
   </div>
   <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details></div>`;
@@ -5518,7 +5518,7 @@ function subscriptionPaymentHtml(sub){
   return `<h3 style="margin-top:14px">Como pagar</h3>
   ${paymentCodeBoxHtml(state.merchant.id)}
   ${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}
-  <div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}), código deste ciclo ${merchantPaymentCode(state.merchant.id,sub)} (se esqueci de colocar na descrição, identificam pelo valor/data/pagador). Segue o comprovante.`)}">Enviar comprovante</a></div>`
+  <div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581979050902',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}), código deste ciclo ${merchantPaymentCode(state.merchant.id,sub)} (se esqueci de colocar na descrição, identificam pelo valor/data/pagador). Segue o comprovante.`)}">Enviar comprovante</a></div>`
   :'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar — e mesmo assim já pode declarar abaixo se já tiver pago.</p>'}
   ${declarePaymentFormHtml(sub)}`;
 }

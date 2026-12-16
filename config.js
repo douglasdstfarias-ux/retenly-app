@@ -2,5 +2,5 @@
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
   supabaseAnonKey: "sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ",
-  supportWhatsApp: "5581996971788"
+  supportWhatsApp: "5581979050902"
 };

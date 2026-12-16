@@ -8,13 +8,14 @@
 //   WHATSAPP_VERIFY_TOKEN   token que você inventa e cola na tela da Meta
 //   WHATSAPP_ACCESS_TOKEN   token do app na Meta for Developers
 //   WHATSAPP_APP_SECRET     (opcional, recomendado) valida a assinatura
-//   OPENAI_API_KEY          (opcional) transcrição de áudio
+//   OPENAI_API_KEY          (opcional) transcrição de áudio e classificação
+//                           de intenção por IA; sem ela, regras
 //   RETENLY_POC_MERCHANT_ID (opcional) comerciante dono do número de teste,
 //                           enquanto whatsapp_numbers não estiver preenchida
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { classifyReply, phoneVariants } from "../_shared/classify.ts";
+import { classifyWithAI, phoneVariants } from "../_shared/classify.ts";
 import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 
 const supabase = createClient(
@@ -50,6 +51,22 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
     .eq("active", true)
     .maybeSingle();
   return data?.merchant_id || Deno.env.get("RETENLY_POC_MERCHANT_ID") || null;
+}
+
+// Segmento do negócio para a IA classificar no contexto certo (barbearia,
+// salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
+// nunca bloqueia a resposta.
+async function merchantSegment(merchantId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("merchants")
+      .select("segment")
+      .eq("id", merchantId)
+      .maybeSingle();
+    return data?.segment || null;
+  } catch {
+    return null;
+  }
 }
 
 async function findContact(merchantId: string, fromPhone: string) {
@@ -182,7 +199,10 @@ async function handleMessage(
     classifyText = "";
   }
 
-  const intent = classifyReply(classifyText ?? transcription ?? rawText);
+  const { intent } = await classifyWithAI(
+    classifyText ?? transcription ?? rawText,
+    await merchantSegment(merchantId),
+  );
 
   // Liga a resposta ao envio mais recente deste contato, se houver.
   const { data: lastSend } = await supabase

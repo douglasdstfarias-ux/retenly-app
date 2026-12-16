@@ -16,8 +16,9 @@
 // WHATSAPP_SEND_SECRET. Nunca expor a chave no frontend.
 // Deploy: supabase functions deploy kapso-send --no-verify-jwt
 // VERSAO DE ARQUIVO UNICO para colar no editor do painel do Supabase
-// (Edge Functions > Deploy, Verify JWT desligado). Gerado de
+// (Edge Functions > Deploy). Gerado por scripts/build-single.mjs de
 // kapso-send/index.ts + _shared/ embutido; comportamento identico.
+
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 
@@ -186,6 +187,134 @@ function classifyReply(raw: string): ReplyIntent {
       .test(t)
   ) return "duvida";
   return "outra";
+}
+
+// --- Classificação por IA ---------------------------------------------------
+// Cliente não fala por palavra-chave: "tá livre sábado?", "me encaixa aí",
+// "meu cabelo tá horrível, preciso de você". A IA lê a mensagem inteira e
+// entende a intenção; as regras acima ficam como reserva (sem chave, erro,
+// timeout ou resposta inválida). SAIR explícito e resposta só de emoji nem
+// chamam a IA: regra decide na hora, sem custo e sem risco de a IA suavizar
+// um opt-out. Ativa com o secret OPENAI_API_KEY nas Edge Functions.
+
+interface AIClassification {
+  intent: ReplyIntent;
+  confidence: number; // 0..1
+  source: "ai" | "rules";
+}
+
+interface ClassifyAIOptions {
+  apiKey?: string | null;
+  model?: string;
+  timeoutMs?: number;
+  // Injetável para teste com mock, sem chamar a API real.
+  fetchFn?: typeof fetch;
+}
+
+const AI_INTENTS: ReplyIntent[] = [
+  "quer_agendar",
+  "preco",
+  "duvida",
+  "nao_agora",
+  "agradecimento",
+  "motivo",
+  "sair",
+  "outra",
+];
+
+function envValue(name: string): string | null {
+  const deno = (globalThis as { Deno?: { env?: { get?: (n: string) => string | undefined } } }).Deno;
+  try {
+    return deno?.env?.get?.(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function rulesResult(intent: ReplyIntent): AIClassification {
+  return { intent, confidence: 1, source: "rules" };
+}
+
+async function classifyWithAI(
+  texto: string,
+  segmento?: string | null,
+  options: ClassifyAIOptions = {},
+): Promise<AIClassification> {
+  const raw = String(texto || "");
+  const byRules = classifyReply(raw);
+
+  // SAIR explícito sempre vence, sem IA. Sem texto (emoji/figurinha/vazio)
+  // a regra de emoji já decide; IA não tem o que ler.
+  if (byRules === "sair") return rulesResult("sair");
+  if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
+
+  const apiKey = options.apiKey !== undefined
+    ? options.apiKey
+    : envValue("OPENAI_API_KEY");
+  if (!apiKey) return rulesResult(byRules);
+
+  const model = options.model || envValue("OPENAI_CLASSIFY_MODEL") || "gpt-4o-mini";
+  const timeoutMs = options.timeoutMs ?? 4000;
+  const fetchFn = options.fetchFn || fetch;
+  const seg = String(segmento || "").trim();
+
+  const system = [
+    "Você classifica a intenção de uma resposta de cliente no WhatsApp para um comércio local brasileiro" +
+      (seg ? ` do segmento ${seg}` : "") +
+      ", depois de uma mensagem chamando o cliente de volta.",
+    "Entenda gíria, erro de digitação e jeito informal de falar. Responda só JSON: {\"intent\":\"...\",\"confidence\":0.0}",
+    "intent é um destes:",
+    "quer_agendar = quer marcar, pergunta vaga/horário/disponibilidade, pede encaixe, aceita voltar (ex.: 'tá livre sábado?', 'me encaixa aí', 'preciso de você essa semana');",
+    "preco = pergunta preço/valor; duvida = outra pergunta (endereço, horário de funcionamento, pagamento);",
+    "nao_agora = recusa ou adia sem pedir para parar de receber (ex.: 'agora não', 'depois eu vejo');",
+    "agradecimento = só agradece; motivo = explica por que sumiu (mudou, viajando, sem dinheiro, já fez em outro);",
+    "sair = pede explicitamente para parar de receber mensagens; outra = nada disso ou incompreensível.",
+    "Na dúvida entre quer_agendar e outra, se houver qualquer sinal de querer o serviço, escolha quer_agendar.",
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 40,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: raw.slice(0, 500) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return rulesResult(byRules);
+    const json = await res.json();
+    const content = json?.choices?.[0]?.message?.content;
+    const parsed = typeof content === "string" ? JSON.parse(content) : content;
+    const intent = parsed?.intent as ReplyIntent;
+    if (!AI_INTENTS.includes(intent)) return rulesResult(byRules);
+    // Opt-out só com palavra explícita (já tratado acima): se a IA ler
+    // "sair" numa recusa comum, vira nao_agora, nunca opt-out silencioso.
+    if (intent === "sair") return { intent: "nao_agora", confidence: 0.5, source: "ai" };
+    const confidence = Number(parsed?.confidence);
+    return {
+      intent,
+      confidence: Number.isFinite(confidence)
+        ? Math.min(1, Math.max(0, confidence))
+        : 0.5,
+      source: "ai",
+    };
+  } catch {
+    return rulesResult(byRules); // timeout, rede, JSON inválido: regras decidem
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // ===== kapso-send/index.ts =====

@@ -2,13 +2,26 @@
 // O comerciante logado toca em "Testar aviso com o app fechado"
 // (⚙️ → Notificações) e recebe um push de teste nos próprios aparelhos.
 // Deploy: Verify JWT LIGADO (padrão) — só usuário logado chama.
-// VERSAO DE ARQUIVO UNICO para colar no editor do painel do Supabase
-// (Edge Functions > nova função push-test, Verify JWT LIGADO).
 // Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT (ver _shared/push.ts).
+// VERSAO DE ARQUIVO UNICO para colar no editor do painel do Supabase
+// (Edge Functions > Deploy). Gerado por scripts/build-single.mjs de
+// push-test/index.ts + _shared/ embutido; comportamento identico.
+
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+
 import webpush from "npm:web-push@3.6.7";
+
 // ===== _shared/push.ts (embutido) =====
+// Retenly — envio de notificação push (Web Push / VAPID)
+//
+// Secrets necessários (Edge Functions → Secrets no painel do Supabase):
+//   VAPID_PUBLIC_KEY   mesma chave pública que está no config.js do app
+//   VAPID_PRIVATE_KEY  chave privada do par (NUNCA vai para o repositório)
+//   VAPID_SUBJECT      mailto:contato@retenly.com.br
+// Sem os secrets, sendPushToMerchant apenas registra no log e retorna 0 —
+// o webhook continua gravando a resposta normalmente.
+
 
 interface PushPayload {
   title: string;
@@ -81,6 +94,7 @@ function hotReplyPush(contactName: string, replyId: string | null): PushPayload 
   };
 }
 
+// ===== push-test/index.ts =====
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
   Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,

@@ -117,3 +117,41 @@ Ativação (painéis, sem expor secrets no chat/repo):
    figurinha/SAIR para o sandbox; conferir `replies` classificado e
    opt-out; responder via `kapso-send` com texto.
 Regras: só sandbox na POC; nunca conectar número real/barbearia; nada pago.
+
+## Classificação por IA (16/12/2026)
+
+Cliente não fala por palavra-chave ("tá livre sábado?", "me encaixa aí",
+"meu cabelo tá horrível, preciso de você"). Os dois webhooks
+(`kapso-webhook` e `whatsapp-webhook`) classificam com
+`classifyWithAI(texto, segmento)` de `_shared/classify.ts`: a IA
+(OpenAI `gpt-4o-mini`, prompt curto em pt-BR com o segmento do negócio)
+lê a mensagem inteira e devolve JSON `{intent, confidence}` entre
+`quer_agendar`, `preco`, `duvida`, `nao_agora`, `agradecimento`,
+`motivo`, `sair`, `outra`. Timeout de 4s.
+
+Guardrails:
+- **SAIR explícito sempre vence sem IA** (regra decide, opt-out na hora);
+  resposta só de emoji/figurinha também não chama a IA.
+- IA lendo "sair" numa recusa comum vira `nao_agora`, nunca opt-out
+  silencioso — opt-out só com palavra explícita.
+- Sem chave, erro, timeout ou JSON inválido: volta para o classificador
+  por regras (`classifyReply`), comportamento anterior intacto.
+
+Ativação: cadastrar o secret **`OPENAI_API_KEY`** em Supabase →
+Edge Functions → Secrets (mesma chave já usada para transcrição no
+caminho Meta direto) e republicar `kapso-webhook` e `whatsapp-webhook`
+(pelos `.single.ts` gerados com `node scripts/build-single.mjs`,
+Verify JWT desligado). Modelo trocável pelo secret opcional
+`OPENAI_CLASSIFY_MODEL`.
+
+Custo estimado: prompt + mensagem curta ≈ 300 tokens de entrada e
+~20 de saída por resposta no `gpt-4o-mini` ≈ **US$ 0,00006 por
+mensagem** (menos de R$ 0,001). Mil respostas classificadas ≈
+US$ 0,06 — desprezível perto do custo da mensagem da Meta.
+
+Teste após ativar (mandar para o sandbox, uma de cada vez, e conferir
+`replies.intent` + alerta de cliente quente nas de agendamento):
+"tá livre sábado?", "me encaixa aí",
+"meu cabelo tá horrível preciso de você" → `quer_agendar`;
+"quanto tá o corte?" → `preco`; "agora não" → `nao_agora`;
+"SAIR" → `sair` + opt-out (sem chamar a IA).

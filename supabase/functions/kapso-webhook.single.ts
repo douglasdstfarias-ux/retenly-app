@@ -12,90 +12,20 @@
 //
 // Secrets (supabase secrets set):
 //   KAPSO_WEBHOOK_SECRET    secret_key escolhido ao registrar o webhook
+//   OPENAI_API_KEY          (opcional) classificação de intenção por IA;
+//                           sem ela, vale o classificador por regras
 //   RETENLY_POC_MERCHANT_ID (opcional) comerciante dono do número sandbox,
 //                           enquanto whatsapp_numbers não estiver preenchida
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
 // Deploy: supabase functions deploy kapso-webhook --no-verify-jwt
 // VERSAO DE ARQUIVO UNICO para colar no editor do painel do Supabase
-// (Edge Functions > Deploy, Verify JWT desligado). Gerado de
+// (Edge Functions > Deploy). Gerado por scripts/build-single.mjs de
 // kapso-webhook/index.ts + _shared/ embutido; comportamento identico.
 
+
 import { createClient } from "npm:@supabase/supabase-js@2";
+
 import webpush from "npm:web-push@3.6.7";
-// ===== _shared/push.ts (embutido) =====
-
-interface PushPayload {
-  title: string;
-  body: string;
-  url: string;
-  tag?: string;
-}
-
-let vapidReady = false;
-
-function ensureVapid(): boolean {
-  if (vapidReady) return true;
-  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
-  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
-  const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:contato@retenly.com.br";
-  if (!publicKey || !privateKey) {
-    console.warn("push: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY não configurados; push desligado");
-    return false;
-  }
-  webpush.setVapidDetails(subject, publicKey, privateKey);
-  vapidReady = true;
-  return true;
-}
-
-// Envia para todos os aparelhos inscritos do negócio. Inscrição morta
-// (404/410) é apagada para não tentar de novo. Retorna quantos receberam.
-// deno-lint-ignore no-explicit-any
-async function sendPushToMerchant(
-  supabase: any,
-  merchantId: string,
-  payload: PushPayload,
-): Promise<number> {
-  if (!merchantId || !ensureVapid()) return 0;
-  const { data: subs, error } = await supabase
-    .from("push_subscriptions")
-    .select("id, endpoint, p256dh, auth")
-    .eq("merchant_id", merchantId);
-  if (error) {
-    console.warn("push: tabela push_subscriptions indisponível", error.message);
-    return 0;
-  }
-  let sent = 0;
-  for (const sub of subs || []) {
-    try {
-      await webpush.sendNotification(
-        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        JSON.stringify(payload),
-        { TTL: 60 * 60, urgency: "high" },
-      );
-      sent++;
-    } catch (err) {
-      const status = (err as { statusCode?: number })?.statusCode;
-      if (status === 404 || status === 410) {
-        await supabase.from("push_subscriptions").delete().eq("id", sub.id);
-      } else {
-        console.warn("push: falha ao enviar", status, String(err).slice(0, 200));
-      }
-    }
-  }
-  return sent;
-}
-
-function hotReplyPush(contactName: string, replyId: string | null): PushPayload {
-  const first = String(contactName || "Cliente").trim().split(/\s+/)[0] || "Cliente";
-  return {
-    title: `🔥 ${first} quer agendar`,
-    body: "Cliente quente esperando. Toque para responder agora e não perder a venda.",
-    url: replyId ? `./?resposta=${encodeURIComponent(replyId)}` : "./?resposta=",
-    tag: replyId ? `retenly-quente-${replyId}` : "retenly-cliente-quente",
-  };
-}
-
-
 
 // ===== _shared/classify.ts (embutido) =====
 // Classificação de intenções das respostas — mesma lógica do painel (index.html),
@@ -262,6 +192,216 @@ function classifyReply(raw: string): ReplyIntent {
       .test(t)
   ) return "duvida";
   return "outra";
+}
+
+// --- Classificação por IA ---------------------------------------------------
+// Cliente não fala por palavra-chave: "tá livre sábado?", "me encaixa aí",
+// "meu cabelo tá horrível, preciso de você". A IA lê a mensagem inteira e
+// entende a intenção; as regras acima ficam como reserva (sem chave, erro,
+// timeout ou resposta inválida). SAIR explícito e resposta só de emoji nem
+// chamam a IA: regra decide na hora, sem custo e sem risco de a IA suavizar
+// um opt-out. Ativa com o secret OPENAI_API_KEY nas Edge Functions.
+
+interface AIClassification {
+  intent: ReplyIntent;
+  confidence: number; // 0..1
+  source: "ai" | "rules";
+}
+
+interface ClassifyAIOptions {
+  apiKey?: string | null;
+  model?: string;
+  timeoutMs?: number;
+  // Injetável para teste com mock, sem chamar a API real.
+  fetchFn?: typeof fetch;
+}
+
+const AI_INTENTS: ReplyIntent[] = [
+  "quer_agendar",
+  "preco",
+  "duvida",
+  "nao_agora",
+  "agradecimento",
+  "motivo",
+  "sair",
+  "outra",
+];
+
+function envValue(name: string): string | null {
+  const deno = (globalThis as { Deno?: { env?: { get?: (n: string) => string | undefined } } }).Deno;
+  try {
+    return deno?.env?.get?.(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function rulesResult(intent: ReplyIntent): AIClassification {
+  return { intent, confidence: 1, source: "rules" };
+}
+
+async function classifyWithAI(
+  texto: string,
+  segmento?: string | null,
+  options: ClassifyAIOptions = {},
+): Promise<AIClassification> {
+  const raw = String(texto || "");
+  const byRules = classifyReply(raw);
+
+  // SAIR explícito sempre vence, sem IA. Sem texto (emoji/figurinha/vazio)
+  // a regra de emoji já decide; IA não tem o que ler.
+  if (byRules === "sair") return rulesResult("sair");
+  if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
+
+  const apiKey = options.apiKey !== undefined
+    ? options.apiKey
+    : envValue("OPENAI_API_KEY");
+  if (!apiKey) return rulesResult(byRules);
+
+  const model = options.model || envValue("OPENAI_CLASSIFY_MODEL") || "gpt-4o-mini";
+  const timeoutMs = options.timeoutMs ?? 4000;
+  const fetchFn = options.fetchFn || fetch;
+  const seg = String(segmento || "").trim();
+
+  const system = [
+    "Você classifica a intenção de uma resposta de cliente no WhatsApp para um comércio local brasileiro" +
+      (seg ? ` do segmento ${seg}` : "") +
+      ", depois de uma mensagem chamando o cliente de volta.",
+    "Entenda gíria, erro de digitação e jeito informal de falar. Responda só JSON: {\"intent\":\"...\",\"confidence\":0.0}",
+    "intent é um destes:",
+    "quer_agendar = quer marcar, pergunta vaga/horário/disponibilidade, pede encaixe, aceita voltar (ex.: 'tá livre sábado?', 'me encaixa aí', 'preciso de você essa semana');",
+    "preco = pergunta preço/valor; duvida = outra pergunta (endereço, horário de funcionamento, pagamento);",
+    "nao_agora = recusa ou adia sem pedir para parar de receber (ex.: 'agora não', 'depois eu vejo');",
+    "agradecimento = só agradece; motivo = explica por que sumiu (mudou, viajando, sem dinheiro, já fez em outro);",
+    "sair = pede explicitamente para parar de receber mensagens; outra = nada disso ou incompreensível.",
+    "Na dúvida entre quer_agendar e outra, se houver qualquer sinal de querer o serviço, escolha quer_agendar.",
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 40,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: raw.slice(0, 500) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return rulesResult(byRules);
+    const json = await res.json();
+    const content = json?.choices?.[0]?.message?.content;
+    const parsed = typeof content === "string" ? JSON.parse(content) : content;
+    const intent = parsed?.intent as ReplyIntent;
+    if (!AI_INTENTS.includes(intent)) return rulesResult(byRules);
+    // Opt-out só com palavra explícita (já tratado acima): se a IA ler
+    // "sair" numa recusa comum, vira nao_agora, nunca opt-out silencioso.
+    if (intent === "sair") return { intent: "nao_agora", confidence: 0.5, source: "ai" };
+    const confidence = Number(parsed?.confidence);
+    return {
+      intent,
+      confidence: Number.isFinite(confidence)
+        ? Math.min(1, Math.max(0, confidence))
+        : 0.5,
+      source: "ai",
+    };
+  } catch {
+    return rulesResult(byRules); // timeout, rede, JSON inválido: regras decidem
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ===== _shared/push.ts (embutido) =====
+// Retenly — envio de notificação push (Web Push / VAPID)
+//
+// Secrets necessários (Edge Functions → Secrets no painel do Supabase):
+//   VAPID_PUBLIC_KEY   mesma chave pública que está no config.js do app
+//   VAPID_PRIVATE_KEY  chave privada do par (NUNCA vai para o repositório)
+//   VAPID_SUBJECT      mailto:contato@retenly.com.br
+// Sem os secrets, sendPushToMerchant apenas registra no log e retorna 0 —
+// o webhook continua gravando a resposta normalmente.
+
+
+interface PushPayload {
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+}
+
+let vapidReady = false;
+
+function ensureVapid(): boolean {
+  if (vapidReady) return true;
+  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:contato@retenly.com.br";
+  if (!publicKey || !privateKey) {
+    console.warn("push: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY não configurados; push desligado");
+    return false;
+  }
+  webpush.setVapidDetails(subject, publicKey, privateKey);
+  vapidReady = true;
+  return true;
+}
+
+// Envia para todos os aparelhos inscritos do negócio. Inscrição morta
+// (404/410) é apagada para não tentar de novo. Retorna quantos receberam.
+// deno-lint-ignore no-explicit-any
+async function sendPushToMerchant(
+  supabase: any,
+  merchantId: string,
+  payload: PushPayload,
+): Promise<number> {
+  if (!merchantId || !ensureVapid()) return 0;
+  const { data: subs, error } = await supabase
+    .from("push_subscriptions")
+    .select("id, endpoint, p256dh, auth")
+    .eq("merchant_id", merchantId);
+  if (error) {
+    console.warn("push: tabela push_subscriptions indisponível", error.message);
+    return 0;
+  }
+  let sent = 0;
+  for (const sub of subs || []) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify(payload),
+        { TTL: 60 * 60, urgency: "high" },
+      );
+      sent++;
+    } catch (err) {
+      const status = (err as { statusCode?: number })?.statusCode;
+      if (status === 404 || status === 410) {
+        await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      } else {
+        console.warn("push: falha ao enviar", status, String(err).slice(0, 200));
+      }
+    }
+  }
+  return sent;
+}
+
+function hotReplyPush(contactName: string, replyId: string | null): PushPayload {
+  const first = String(contactName || "Cliente").trim().split(/\s+/)[0] || "Cliente";
+  return {
+    title: `🔥 ${first} quer agendar`,
+    body: "Cliente quente esperando. Toque para responder agora e não perder a venda.",
+    url: replyId ? `./?resposta=${encodeURIComponent(replyId)}` : "./?resposta=",
+    tag: replyId ? `retenly-quente-${replyId}` : "retenly-cliente-quente",
+  };
 }
 
 // ===== _shared/kapso.ts (embutido) =====
@@ -536,6 +676,22 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
   return Deno.env.get("RETENLY_POC_MERCHANT_ID") || null;
 }
 
+// Segmento do negócio para a IA classificar no contexto certo (barbearia,
+// salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
+// nunca bloqueia a resposta.
+async function merchantSegment(merchantId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("merchants")
+      .select("segment")
+      .eq("id", merchantId)
+      .maybeSingle();
+    return data?.segment || null;
+  } catch {
+    return null;
+  }
+}
+
 async function findContact(merchantId: string, fromPhone: string) {
   const { data } = await supabase
     .from("contacts")
@@ -578,7 +734,7 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await findContact(merchantId, ev.from);
   if (!contact) return; // POC: só registra resposta de contato já cadastrado
 
-  const intent = classifyReply(ev.classifyText);
+  const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")

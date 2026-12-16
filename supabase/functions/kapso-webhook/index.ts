@@ -12,13 +12,15 @@
 //
 // Secrets (supabase secrets set):
 //   KAPSO_WEBHOOK_SECRET    secret_key escolhido ao registrar o webhook
+//   OPENAI_API_KEY          (opcional) classificação de intenção por IA;
+//                           sem ela, vale o classificador por regras
 //   RETENLY_POC_MERCHANT_ID (opcional) comerciante dono do número sandbox,
 //                           enquanto whatsapp_numbers não estiver preenchida
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
 // Deploy: supabase functions deploy kapso-webhook --no-verify-jwt
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { classifyReply, phoneVariants } from "../_shared/classify.ts";
+import { classifyWithAI, phoneVariants } from "../_shared/classify.ts";
 import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 import { parseKapsoWebhook, type KapsoInbound, type KapsoStatus } from "../_shared/kapso.ts";
 
@@ -58,6 +60,22 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
     if (data?.merchant_id) return data.merchant_id;
   }
   return Deno.env.get("RETENLY_POC_MERCHANT_ID") || null;
+}
+
+// Segmento do negócio para a IA classificar no contexto certo (barbearia,
+// salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
+// nunca bloqueia a resposta.
+async function merchantSegment(merchantId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("merchants")
+      .select("segment")
+      .eq("id", merchantId)
+      .maybeSingle();
+    return data?.segment || null;
+  } catch {
+    return null;
+  }
 }
 
 async function findContact(merchantId: string, fromPhone: string) {
@@ -102,7 +120,7 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await findContact(merchantId, ev.from);
   if (!contact) return; // POC: só registra resposta de contato já cadastrado
 
-  const intent = classifyReply(ev.classifyText);
+  const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")

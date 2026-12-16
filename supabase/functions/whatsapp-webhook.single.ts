@@ -1,0 +1,685 @@
+// Retenly — webhook da WhatsApp Cloud API (prova de conceito)
+//
+// Recebe da Meta: status de entrega/leitura e respostas de texto, áudio,
+// figurinha, imagem/GIF, vídeo e reação (emoji).
+// Grava em sends/replies, classifica a intenção e respeita o SAIR (opt-out).
+//
+// Secrets necessários (supabase secrets set):
+//   WHATSAPP_VERIFY_TOKEN   token que você inventa e cola na tela da Meta
+//   WHATSAPP_ACCESS_TOKEN   token do app na Meta for Developers
+//   WHATSAPP_APP_SECRET     (opcional, recomendado) valida a assinatura
+//   OPENAI_API_KEY          (opcional) transcrição de áudio e classificação
+//                           de intenção por IA; sem ela, regras
+//   RETENLY_POC_MERCHANT_ID (opcional) comerciante dono do número de teste,
+//                           enquanto whatsapp_numbers não estiver preenchida
+// SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
+// VERSAO DE ARQUIVO UNICO para colar no editor do painel do Supabase
+// (Edge Functions > Deploy). Gerado por scripts/build-single.mjs de
+// whatsapp-webhook/index.ts + _shared/ embutido; comportamento identico.
+
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+import webpush from "npm:web-push@3.6.7";
+
+// ===== _shared/classify.ts (embutido) =====
+// Classificação de intenções das respostas — mesma lógica do painel (index.html),
+// compartilhada pelas Edge Functions do WhatsApp.
+
+type ReplyIntent =
+  | "quer_agendar"
+  | "preco"
+  | "duvida"
+  | "nao_agora"
+  | "agradecimento"
+  | "motivo"
+  | "sair"
+  | "outra";
+
+function normalizeText(value: string): string {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function digits(value: string): string {
+  return String(value || "").replace(/\D/g, "");
+}
+
+// Telefone brasileiro no formato internacional que a Meta usa (55 + DDD + número).
+function normalizePhoneBR(value: string): string {
+  let d = digits(value);
+  if (d.startsWith("0")) d = d.replace(/^0+/, "");
+  if (!d.startsWith("55") && (d.length === 10 || d.length === 11)) d = "55" + d;
+  return d;
+}
+
+// Variantes para procurar o contato no banco (com/sem 55, com/sem nono dígito).
+function phoneVariants(value: string): string[] {
+  const full = normalizePhoneBR(value);
+  const variants = new Set<string>([full]);
+  if (full.startsWith("55")) variants.add(full.slice(2));
+  // Celular BR: 55 + DDD + 9 + 8 dígitos. Alguns cadastros antigos não têm o 9.
+  if (full.length === 13 && full[4] === "9") {
+    variants.add(full.slice(0, 4) + full.slice(5));
+    variants.add(full.slice(2, 4) + full.slice(5));
+  }
+  if (full.length === 12) {
+    variants.add(full.slice(0, 4) + "9" + full.slice(4));
+  }
+  return [...variants].filter(Boolean);
+}
+
+// --- Respostas só com emoji -------------------------------------------------
+// No contexto da chamada (QUERO/SAIR), emoji positivo forte sozinho é um "sim":
+// cliente quente. Emoji negativo nunca vira SAIR (opt-out só com palavra
+// explícita, por segurança/LGPD). Ambíguo é registrado como "outra".
+const EMOJI_POSITIVE = new Set([..."👍❤😍🔥👏🙌💪😊😀🤩✅👌🫶"]);
+const EMOJI_NEGATIVE = new Set([..."👎😡😤🙄😒"]);
+const EMOJI_THANKS = new Set([..."🙏"]);
+const EMOJI_AMBIGUOUS = new Set([..."😂🤣😅🤔👀"]);
+
+interface EmojiSignal {
+  positive: number;
+  negative: number;
+  thanks: number;
+  ambiguous: number;
+  hasText: boolean;
+}
+
+// Remove variation selectors, ZWJ e tons de pele para reconhecer 👍🏽, ❤️ etc.
+function analyzeEmoji(raw: string): EmojiSignal {
+  const stripped = String(raw || "").replace(/[\uFE0E\uFE0F\u200D\u{1F3FB}-\u{1F3FF}]/gu, "");
+  const signal: EmojiSignal = {
+    positive: 0,
+    negative: 0,
+    thanks: 0,
+    ambiguous: 0,
+    hasText: /[\p{L}\p{N}]/u.test(stripped),
+  };
+  for (const ch of stripped) {
+    if (EMOJI_POSITIVE.has(ch)) signal.positive++;
+    else if (EMOJI_NEGATIVE.has(ch)) signal.negative++;
+    else if (EMOJI_THANKS.has(ch)) signal.thanks++;
+    else if (EMOJI_AMBIGUOUS.has(ch)) signal.ambiguous++;
+  }
+  return signal;
+}
+
+// Intenção de uma resposta sem texto (só emoji/símbolos). null = sem sinal.
+function emojiOnlyIntent(signal: EmojiSignal): ReplyIntent | null {
+  if (signal.positive > signal.negative) return "quer_agendar";
+  if (signal.negative > signal.positive) return "nao_agora";
+  if (signal.positive > 0) return "outra"; // positivo e negativo empatados
+  if (signal.thanks > 0) return "agradecimento";
+  if (signal.ambiguous > 0) return "outra";
+  return null;
+}
+
+const MOTIVO =
+  /\b(mudei|me mudei|viajando|viagem|doente|doenca|sem dinheiro|sem grana|aperto|desempregad|fiz em outro|fui em outro|ja fiz|ja cortei|ja resolvi|nao moro mais|longe|gravida|gestante|operacao|cirurgia|internad)/;
+
+function classifyReply(raw: string): ReplyIntent {
+  const emoji = analyzeEmoji(raw);
+  // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
+  const t = normalizeText(raw)
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const clean = t.replace(/[.!?]+$/, "").trim();
+  if (!emoji.hasText) return emojiOnlyIntent(emoji) || "outra";
+
+  // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
+  if (
+    /\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/
+      .test(t)
+  ) return "sair";
+
+  const naoAgora = /^(nao)$/.test(clean) ||
+    /\b(nao quero|depois eu vejo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao tenho horario|hoje nao|amanha nao|semana que vem eu vejo|mes que vem)\b/
+      .test(t);
+  const alternativa =
+    /(?:^|[\s,])(mas|porem|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/
+      .test(t) ||
+    /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/
+      .test(t);
+  if (naoAgora && alternativa) return "quer_agendar";
+
+  if (
+    /^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora|quero)$/
+      .test(clean)
+  ) return "quer_agendar";
+  if (
+    /\b(sim quero|quero sim|pode marcar|com certeza|quero agendar|quero marcar|pode reservar|reserva pra mim|reserva para mim)\b/
+      .test(t)
+  ) return "quer_agendar";
+  if (/\b(marcar|agendar|reservar|quero um horario)\b/.test(t) && !naoAgora) {
+    return "quer_agendar";
+  }
+  // "Tem vaga?", "vaga pra hoje?", "tem horario sabado?" = cliente quente.
+  const perguntaVaga =
+    /(\b(tem|teria|sobrou|consegue|ainda tem|voce tem|vc tem|voces tem)\b[^.]*\b(vaga|horario|encaixe)\b|\b(vaga|horario|encaixe)\b[^.]*\b(hoje|amanha|sabado|domingo|segunda|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vaga|horario)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vaga|horario|encaixe)\b)/
+      .test(t);
+  if (perguntaVaga && !naoAgora && !/\bnao\s+(tem|teria)\b/.test(t)) {
+    return "quer_agendar";
+  }
+
+  const agradecimento =
+    /\b(obrigado|obrigada|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
+  const motivo = MOTIVO.test(t);
+  if (
+    agradecimento &&
+    (motivo || /\b(mas|porem|mesmo assim|nao vou|nao quero|nao preciso)\b/.test(t))
+  ) return "agradecimento";
+  if (motivo) return "motivo";
+  if (agradecimento) return "agradecimento";
+  if (naoAgora) return "nao_agora";
+  if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
+    return "preco";
+  }
+  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\bnao\s+(tem|teria)\b/.test(t)) {
+    return "quer_agendar";
+  }
+  if (
+    /(\?|onde fica|endereco|que horas|abre|fecha|funciona|aceita|pix|cartao|como faco|duvida|informacao)/
+      .test(t)
+  ) return "duvida";
+  return "outra";
+}
+
+// --- Classificação por IA ---------------------------------------------------
+// Cliente não fala por palavra-chave: "tá livre sábado?", "me encaixa aí",
+// "meu cabelo tá horrível, preciso de você". A IA lê a mensagem inteira e
+// entende a intenção; as regras acima ficam como reserva (sem chave, erro,
+// timeout ou resposta inválida). SAIR explícito e resposta só de emoji nem
+// chamam a IA: regra decide na hora, sem custo e sem risco de a IA suavizar
+// um opt-out. Ativa com o secret OPENAI_API_KEY nas Edge Functions.
+
+interface AIClassification {
+  intent: ReplyIntent;
+  confidence: number; // 0..1
+  source: "ai" | "rules";
+}
+
+interface ClassifyAIOptions {
+  apiKey?: string | null;
+  model?: string;
+  timeoutMs?: number;
+  // Injetável para teste com mock, sem chamar a API real.
+  fetchFn?: typeof fetch;
+}
+
+const AI_INTENTS: ReplyIntent[] = [
+  "quer_agendar",
+  "preco",
+  "duvida",
+  "nao_agora",
+  "agradecimento",
+  "motivo",
+  "sair",
+  "outra",
+];
+
+function envValue(name: string): string | null {
+  const deno = (globalThis as { Deno?: { env?: { get?: (n: string) => string | undefined } } }).Deno;
+  try {
+    return deno?.env?.get?.(name) || null;
+  } catch {
+    return null;
+  }
+}
+
+function rulesResult(intent: ReplyIntent): AIClassification {
+  return { intent, confidence: 1, source: "rules" };
+}
+
+async function classifyWithAI(
+  texto: string,
+  segmento?: string | null,
+  options: ClassifyAIOptions = {},
+): Promise<AIClassification> {
+  const raw = String(texto || "");
+  const byRules = classifyReply(raw);
+
+  // SAIR explícito sempre vence, sem IA. Sem texto (emoji/figurinha/vazio)
+  // a regra de emoji já decide; IA não tem o que ler.
+  if (byRules === "sair") return rulesResult("sair");
+  if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
+
+  const apiKey = options.apiKey !== undefined
+    ? options.apiKey
+    : envValue("OPENAI_API_KEY");
+  if (!apiKey) return rulesResult(byRules);
+
+  const model = options.model || envValue("OPENAI_CLASSIFY_MODEL") || "gpt-4o-mini";
+  const timeoutMs = options.timeoutMs ?? 4000;
+  const fetchFn = options.fetchFn || fetch;
+  const seg = String(segmento || "").trim();
+
+  const system = [
+    "Você classifica a intenção de uma resposta de cliente no WhatsApp para um comércio local brasileiro" +
+      (seg ? ` do segmento ${seg}` : "") +
+      ", depois de uma mensagem chamando o cliente de volta.",
+    "Entenda gíria, erro de digitação e jeito informal de falar. Responda só JSON: {\"intent\":\"...\",\"confidence\":0.0}",
+    "intent é um destes:",
+    "quer_agendar = quer marcar, pergunta vaga/horário/disponibilidade, pede encaixe, aceita voltar (ex.: 'tá livre sábado?', 'me encaixa aí', 'preciso de você essa semana');",
+    "preco = pergunta preço/valor; duvida = outra pergunta (endereço, horário de funcionamento, pagamento);",
+    "nao_agora = recusa ou adia sem pedir para parar de receber (ex.: 'agora não', 'depois eu vejo');",
+    "agradecimento = só agradece; motivo = explica por que sumiu (mudou, viajando, sem dinheiro, já fez em outro);",
+    "sair = pede explicitamente para parar de receber mensagens; outra = nada disso ou incompreensível.",
+    "Na dúvida entre quer_agendar e outra, se houver qualquer sinal de querer o serviço, escolha quer_agendar.",
+  ].join("\n");
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchFn("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0,
+        max_tokens: 40,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: raw.slice(0, 500) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return rulesResult(byRules);
+    const json = await res.json();
+    const content = json?.choices?.[0]?.message?.content;
+    const parsed = typeof content === "string" ? JSON.parse(content) : content;
+    const intent = parsed?.intent as ReplyIntent;
+    if (!AI_INTENTS.includes(intent)) return rulesResult(byRules);
+    // Opt-out só com palavra explícita (já tratado acima): se a IA ler
+    // "sair" numa recusa comum, vira nao_agora, nunca opt-out silencioso.
+    if (intent === "sair") return { intent: "nao_agora", confidence: 0.5, source: "ai" };
+    const confidence = Number(parsed?.confidence);
+    return {
+      intent,
+      confidence: Number.isFinite(confidence)
+        ? Math.min(1, Math.max(0, confidence))
+        : 0.5,
+      source: "ai",
+    };
+  } catch {
+    return rulesResult(byRules); // timeout, rede, JSON inválido: regras decidem
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ===== _shared/push.ts (embutido) =====
+// Retenly — envio de notificação push (Web Push / VAPID)
+//
+// Secrets necessários (Edge Functions → Secrets no painel do Supabase):
+//   VAPID_PUBLIC_KEY   mesma chave pública que está no config.js do app
+//   VAPID_PRIVATE_KEY  chave privada do par (NUNCA vai para o repositório)
+//   VAPID_SUBJECT      mailto:contato@retenly.com.br
+// Sem os secrets, sendPushToMerchant apenas registra no log e retorna 0 —
+// o webhook continua gravando a resposta normalmente.
+
+
+interface PushPayload {
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+}
+
+let vapidReady = false;
+
+function ensureVapid(): boolean {
+  if (vapidReady) return true;
+  const publicKey = Deno.env.get("VAPID_PUBLIC_KEY");
+  const privateKey = Deno.env.get("VAPID_PRIVATE_KEY");
+  const subject = Deno.env.get("VAPID_SUBJECT") || "mailto:contato@retenly.com.br";
+  if (!publicKey || !privateKey) {
+    console.warn("push: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY não configurados; push desligado");
+    return false;
+  }
+  webpush.setVapidDetails(subject, publicKey, privateKey);
+  vapidReady = true;
+  return true;
+}
+
+// Envia para todos os aparelhos inscritos do negócio. Inscrição morta
+// (404/410) é apagada para não tentar de novo. Retorna quantos receberam.
+// deno-lint-ignore no-explicit-any
+async function sendPushToMerchant(
+  supabase: any,
+  merchantId: string,
+  payload: PushPayload,
+): Promise<number> {
+  if (!merchantId || !ensureVapid()) return 0;
+  const { data: subs, error } = await supabase
+    .from("push_subscriptions")
+    .select("id, endpoint, p256dh, auth")
+    .eq("merchant_id", merchantId);
+  if (error) {
+    console.warn("push: tabela push_subscriptions indisponível", error.message);
+    return 0;
+  }
+  let sent = 0;
+  for (const sub of subs || []) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        JSON.stringify(payload),
+        { TTL: 60 * 60, urgency: "high" },
+      );
+      sent++;
+    } catch (err) {
+      const status = (err as { statusCode?: number })?.statusCode;
+      if (status === 404 || status === 410) {
+        await supabase.from("push_subscriptions").delete().eq("id", sub.id);
+      } else {
+        console.warn("push: falha ao enviar", status, String(err).slice(0, 200));
+      }
+    }
+  }
+  return sent;
+}
+
+function hotReplyPush(contactName: string, replyId: string | null): PushPayload {
+  const first = String(contactName || "Cliente").trim().split(/\s+/)[0] || "Cliente";
+  return {
+    title: `🔥 ${first} quer agendar`,
+    body: "Cliente quente esperando. Toque para responder agora e não perder a venda.",
+    url: replyId ? `./?resposta=${encodeURIComponent(replyId)}` : "./?resposta=",
+    tag: replyId ? `retenly-quente-${replyId}` : "retenly-cliente-quente",
+  };
+}
+
+// ===== whatsapp-webhook/index.ts =====
+const supabase = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const GRAPH_VERSION = Deno.env.get("WHATSAPP_API_VERSION") || "v22.0";
+
+async function validSignature(req: Request, rawBody: string): Promise<boolean> {
+  const secret = Deno.env.get("WHATSAPP_APP_SECRET");
+  if (!secret) return true; // sem secret configurado, não bloqueia a POC
+  const header = req.headers.get("x-hub-signature-256") || "";
+  const expected = header.replace(/^sha256=/, "");
+  if (!expected) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
+  const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex === expected;
+}
+
+async function merchantForNumber(phoneNumberId: string): Promise<string | null> {
+  const { data } = await supabase
+    .from("whatsapp_numbers")
+    .select("merchant_id")
+    .eq("phone_number_id", phoneNumberId)
+    .eq("active", true)
+    .maybeSingle();
+  return data?.merchant_id || Deno.env.get("RETENLY_POC_MERCHANT_ID") || null;
+}
+
+// Segmento do negócio para a IA classificar no contexto certo (barbearia,
+// salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
+// nunca bloqueia a resposta.
+async function merchantSegment(merchantId: string): Promise<string | null> {
+  try {
+    const { data } = await supabase
+      .from("merchants")
+      .select("segment")
+      .eq("id", merchantId)
+      .maybeSingle();
+    return data?.segment || null;
+  } catch {
+    return null;
+  }
+}
+
+async function findContact(merchantId: string, fromPhone: string) {
+  const variants = phoneVariants(fromPhone);
+  const { data } = await supabase
+    .from("contacts")
+    .select("id, merchant_id, name, phone, consent_status")
+    .eq("merchant_id", merchantId)
+    .in("phone", variants)
+    .limit(1);
+  return data?.[0] || null;
+}
+
+async function transcribeAudio(mediaId: string): Promise<string | null> {
+  const waToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
+  const openaiKey = Deno.env.get("OPENAI_API_KEY");
+  if (!waToken || !openaiKey) return null;
+
+  const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${mediaId}`, {
+    headers: { Authorization: `Bearer ${waToken}` },
+  });
+  if (!metaRes.ok) return null;
+  const meta = await metaRes.json();
+
+  const audioRes = await fetch(meta.url, {
+    headers: { Authorization: `Bearer ${waToken}` },
+  });
+  if (!audioRes.ok) return null;
+  const audio = await audioRes.blob();
+
+  const form = new FormData();
+  form.append("file", audio, "audio.ogg");
+  form.append("model", Deno.env.get("OPENAI_TRANSCRIBE_MODEL") || "gpt-transcribe");
+  form.append("language", "pt");
+
+  const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${openaiKey}` },
+    body: form,
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return typeof json.text === "string" ? json.text.trim() : null;
+}
+
+async function handleStatus(status: Record<string, unknown>) {
+  const messageId = String(status.id || "");
+  const state = String(status.status || ""); // sent | delivered | read | failed
+  if (!messageId || !state) return;
+
+  await supabase.from("whatsapp_events").insert({
+    whatsapp_message_id: messageId,
+    event_type: `status:${state}`,
+    payload: status,
+  });
+
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = { whatsapp_status: state };
+  if (state === "delivered") patch.delivered_at = now;
+  if (state === "read") patch.read_at = now;
+  if (state === "failed") {
+    patch.failed_at = now;
+    patch.status = "falhou";
+    const errors = status.errors as Array<Record<string, unknown>> | undefined;
+    patch.error_code = errors?.[0]?.code ? String(errors[0].code) : null;
+    patch.error_message = errors?.[0]?.title ? String(errors[0].title) : null;
+  }
+  await supabase.from("sends").update(patch).eq("whatsapp_message_id", messageId);
+}
+
+async function handleMessage(
+  phoneNumberId: string,
+  message: Record<string, unknown>,
+) {
+  const messageId = String(message.id || "");
+  const from = String(message.from || "");
+  const type = String(message.type || "text");
+  if (!messageId || !from) return;
+
+  const { error: eventError } = await supabase.from("whatsapp_events").insert({
+    whatsapp_message_id: messageId,
+    event_type: `message:${type}`,
+    payload: message,
+  });
+  // Webhook duplicado da Meta: já processamos esta mensagem.
+  if (eventError) return;
+
+  const merchantId = await merchantForNumber(phoneNumberId);
+  if (!merchantId) return;
+  const contact = await findContact(merchantId, from);
+  if (!contact) return; // POC: só registra resposta de contato já cadastrado
+
+  let rawText = "";
+  let transcription: string | null = null;
+  // Texto usado na classificação; mídia sem legenda não inventa intenção.
+  let classifyText: string | null = null;
+  if (type === "text") {
+    rawText = String((message.text as Record<string, unknown>)?.body || "");
+  } else if (type === "audio") {
+    const mediaId = String((message.audio as Record<string, unknown>)?.id || "");
+    transcription = mediaId ? await transcribeAudio(mediaId) : null;
+    rawText = transcription || "[áudio recebido — transcrição indisponível]";
+  } else if (type === "button") {
+    rawText = String((message.button as Record<string, unknown>)?.text || "");
+  } else if (type === "interactive") {
+    const interactive = message.interactive as Record<string, Record<string, unknown>>;
+    rawText = String(
+      interactive?.button_reply?.title || interactive?.list_reply?.title || "",
+    );
+  } else if (type === "sticker") {
+    const sticker = message.sticker as Record<string, unknown> | undefined;
+    rawText = sticker?.animated ? "[figurinha animada]" : "[figurinha]";
+    classifyText = ""; // engajamento registrado, intenção desconhecida
+  } else if (type === "image" || type === "video") {
+    const media = message[type] as Record<string, unknown> | undefined;
+    const caption = String(media?.caption || "").trim();
+    const isGif = String(media?.mime_type || "").toLowerCase() === "image/gif" ||
+      media?.gif === true;
+    const label = isGif ? "[GIF]" : type === "image" ? "[imagem]" : "[vídeo]";
+    rawText = caption ? `${label} ${caption}` : label;
+    classifyText = caption; // legenda classifica como texto; sem legenda, outra
+  } else if (type === "reaction") {
+    const emoji = String(
+      (message.reaction as Record<string, unknown>)?.emoji || "",
+    ).trim();
+    rawText = emoji ? `[reação ${emoji}]` : "[reação removida]";
+    classifyText = emoji; // reação usa a classificação de emoji
+  } else {
+    rawText = `[mensagem do tipo ${type} recebida]`;
+    classifyText = "";
+  }
+
+  const { intent } = await classifyWithAI(
+    classifyText ?? transcription ?? rawText,
+    await merchantSegment(merchantId),
+  );
+
+  // Liga a resposta ao envio mais recente deste contato, se houver.
+  const { data: lastSend } = await supabase
+    .from("sends")
+    .select("id")
+    .eq("merchant_id", merchantId)
+    .eq("contact_id", contact.id)
+    .in("status", ["enviado", "pendente"])
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  const { data: insertedReply } = await supabase.from("replies").insert({
+    merchant_id: merchantId,
+    contact_id: contact.id,
+    send_id: lastSend?.[0]?.id || null,
+    raw_text: rawText,
+    intent: ["agradecimento", "motivo", "outra"].includes(intent) ? "outro" : intent,
+    status: "novo",
+    whatsapp_message_id: messageId,
+    message_type: type,
+    transcription,
+    source: "whatsapp",
+  }).select("id").maybeSingle();
+
+  // Cliente quente apita mesmo com o app fechado (push). Falha de push
+  // nunca derruba o webhook: a resposta já está gravada.
+  if (intent === "quer_agendar") {
+    try {
+      await sendPushToMerchant(
+        supabase,
+        merchantId,
+        hotReplyPush(contact.name || "Cliente", insertedReply?.id || null),
+      );
+    } catch (pushError) {
+      console.warn("push cliente quente falhou", String(pushError).slice(0, 200));
+    }
+  }
+
+  const now = new Date();
+  await supabase
+    .from("contacts")
+    .update({
+      last_whatsapp_at: now.toISOString(),
+      whatsapp_window_expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+      ...(intent === "sair"
+        ? { consent_status: "optout", optout_at: now.toISOString() }
+        : {}),
+    })
+    .eq("id", contact.id);
+
+  if (lastSend?.[0]?.id) {
+    await supabase
+      .from("sends")
+      .update({ status: "respondido", responded_at: now.toISOString() })
+      .eq("id", lastSend[0].id);
+  }
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+
+  // Verificação do webhook na tela da Meta.
+  if (req.method === "GET") {
+    const mode = url.searchParams.get("hub.mode");
+    const token = url.searchParams.get("hub.verify_token");
+    const challenge = url.searchParams.get("hub.challenge") || "";
+    if (mode === "subscribe" && token === Deno.env.get("WHATSAPP_VERIFY_TOKEN")) {
+      return new Response(challenge, { status: 200 });
+    }
+    return new Response("forbidden", { status: 403 });
+  }
+
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+
+  const rawBody = await req.text();
+  if (!(await validSignature(req, rawBody))) {
+    return new Response("invalid signature", { status: 403 });
+  }
+
+  try {
+    const payload = JSON.parse(rawBody);
+    for (const entry of payload.entry || []) {
+      for (const change of entry.changes || []) {
+        const value = change.value || {};
+        const phoneNumberId = String(value.metadata?.phone_number_id || "");
+        for (const status of value.statuses || []) await handleStatus(status);
+        for (const message of value.messages || []) {
+          await handleMessage(phoneNumberId, message);
+        }
+      }
+    }
+  } catch (error) {
+    console.error("whatsapp-webhook", error);
+  }
+
+  // A Meta espera 200 rápido; erros internos ficam no log, não viram retry infinito.
+  return new Response("ok", { status: 200 });
+});

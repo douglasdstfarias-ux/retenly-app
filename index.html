@@ -148,11 +148,32 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
 .badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
 .badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
-.preview-bar{position:sticky;top:57px;z-index:48;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#20350a;color:#eef7d8;border:2px dashed var(--accent);border-radius:16px;padding:11px 16px;box-shadow:var(--shadow)}
+.preview-bar{position:fixed;right:14px;bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
 .preview-bar[hidden]{display:none}
-.preview-bar button{margin:0;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap}
-body.previewing .hot-banner{top:132px}
-@media(max-width:760px){.preview-bar{top:104px;align-items:stretch;flex-direction:column}.preview-bar button{width:100%}body.previewing .hot-banner{top:212px}}
+.preview-bar button{margin:0;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap;font-size:.88rem}
+.settings-menu{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow);margin-top:14px}
+.settings-item{display:flex;width:100%;min-height:60px;margin:0;padding:12px 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);align-items:center;gap:12px;text-align:left;font-weight:700}
+.settings-item:last-child{border-bottom:0}
+.settings-item:active{background:var(--surface2)}
+.settings-item .si-icon{font-size:1.3rem;width:32px;text-align:center;flex:none}
+.settings-item .si-main{flex:1;min-width:0}
+.settings-item .si-main small{display:block;color:var(--muted);font-weight:600;font-size:.85rem}
+.settings-item .si-arrow{color:var(--muted);font-size:1.2rem;flex:none}
+.settings-item:disabled{opacity:.55;cursor:not-allowed}
+.option-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);margin:12px 0}
+.option-item{display:flex;width:100%;min-height:56px;margin:0;padding:12px 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);align-items:center;gap:10px;text-align:left;font-weight:700}
+.option-item:last-child{border-bottom:0}
+.option-item .oi-main{flex:1;min-width:0}
+.option-item .oi-main small{display:block;color:var(--muted);font-weight:600;font-size:.85rem}
+.option-item .oi-check{color:var(--brand);font-weight:900;font-size:1.15rem;flex:none}
+.option-item:disabled{opacity:.55;cursor:not-allowed}
+.home-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px}
+.home-head h2{margin:0;font-size:1.45rem}
+.home-next{min-height:52px;font-size:1rem;margin:0}
+.home-hot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7c1d12;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800}
+.home-hot button{margin:0;background:#fff;border-color:#fff;color:#7c1d12}
+.tutorial-topic p,.tutorial-topic li{margin:6px 0}
+.tutorial-topic ol,.tutorial-topic ul{margin:8px 0;padding-left:20px}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
@@ -162,7 +183,7 @@ body.previewing .hot-banner{top:132px}
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.4";
+window.RETENLY_VERSION = "20261216.5";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -192,7 +213,7 @@ const app = document.getElementById('app');
 // Mostra a interface exatamente como o comerciante do negócio selecionado vê,
 // sem nada de admin. É só visual: escrita é bloqueada (formulários e banco)
 // para o admin não sujar os dados do cliente testando a tela dele.
-const PREVIEW_WRITE_MSG='Prévia como comerciante: ação desativada para não alterar os dados do cliente. Toque em "Sair da prévia" para voltar ao admin.';
+const PREVIEW_WRITE_MSG='Prévia: ação desativada para não alterar os dados do cliente. Toque em Sair na pílula 👁 Prévia.';
 function isPreviewing(){ return Boolean(state.previewMerchant && state.profile?.role==='admin'); }
 function isAdminView(){ return state.profile?.role==='admin' && !isPreviewing(); }
 function previewWriteBlocked(){ if(!isPreviewing()) return false; notify(PREVIEW_WRITE_MSG); return true; }
@@ -201,13 +222,14 @@ function refreshPreviewBar(){
   const on=isPreviewing();
   document.body?.classList?.toggle('previewing',on);
   bar.hidden=!on;
-  bar.innerHTML=on?`<div>👁 <strong>Você está vendo como comerciante</strong> — ${esc(state.merchant?.business_name||'')} pelos olhos dele. Prévia só visual: salvar/alterar está desativado.</div><button type="button" onclick="exitMerchantPreview()">Sair da prévia</button>`:'';
+  bar.title=on?`Vendo como comerciante: ${state.merchant?.business_name||''}. Prévia só visual, escrita desativada.`:'';
+  bar.innerHTML=on?`<span>👁 Prévia</span><button type="button" onclick="exitMerchantPreview()">Sair</button>`:'';
 }
 function enterMerchantPreview(){
   if(state.profile?.role!=='admin') return;
   if(!state.merchant){ notify('Escolha um negócio antes: abra o comerciante que você quer enxergar e toque em "Ver como comerciante".'); state.tab='admin'; render(); return; }
   state.previewMerchant=true; state.tab='painel'; render();
-  notify('Prévia ativa: é assim que o comerciante vê o painel dele. Ações de salvar estão desativadas.');
+  notify('👁 Prévia ativa. Para voltar, toque em Sair na pílula no canto da tela.');
 }
 function exitMerchantPreview(){ state.previewMerchant=false; state.tab='admin'; render(); notify('Você voltou para a visão de admin.'); }
 // Rede de segurança: mesmo que algum botão escape do bloqueio de formulário,
@@ -445,8 +467,19 @@ function notify(msg){
 // Som via WebAudio (sem arquivo), vibração e notificação do navegador.
 // O navegador só libera áudio após interação: o contexto nasce no primeiro
 // toque/clique e o botão "Ativar alerta sonoro" pede as permissões.
-let replyAlertEnabled=false;
-try{ replyAlertEnabled=localStorage.getItem('retenlyReplyAlert')==='1'; }catch(e){}
+// Modo do alerta: 'both' tocar e vibrar · 'vibrate' só vibrar ·
+// 'sound' só tocar · 'off' desligado. Migra o liga/desliga antigo.
+const REPLY_ALERT_MODES=['both','vibrate','sound','off'];
+let replyAlertMode='off';
+try{
+  const savedMode=localStorage.getItem('retenlyReplyAlertMode');
+  if(REPLY_ALERT_MODES.includes(savedMode)) replyAlertMode=savedMode;
+  else if(localStorage.getItem('retenlyReplyAlert')==='1') replyAlertMode='both';
+}catch(e){}
+let replyAlertEnabled=replyAlertMode!=='off';
+function replyAlertModeLabel(mode){
+  return {both:'Tocar e vibrar',vibrate:'Só vibrar',sound:'Só tocar',off:'Desligado'}[mode]||'Desligado';
+}
 let replyAlertCtx=null;
 let knownReplyIds=new Set();
 let knownReplyMerchantId=null;
@@ -461,8 +494,8 @@ function ensureReplyAlertAudio(){
     return replyAlertCtx;
   }catch(e){ return null; }
 }
-document.addEventListener('pointerdown',()=>{ if(replyAlertEnabled) ensureReplyAlertAudio(); },{passive:true});
-document.addEventListener('keydown',()=>{ if(replyAlertEnabled) ensureReplyAlertAudio(); });
+document.addEventListener('pointerdown',()=>{ if(replyAlertMode==='both'||replyAlertMode==='sound') ensureReplyAlertAudio(); },{passive:true});
+document.addEventListener('keydown',()=>{ if(replyAlertMode==='both'||replyAlertMode==='sound') ensureReplyAlertAudio(); });
 function playReplyTone(ctx,freq,startAt,dur,peak){
   const osc=ctx.createOscillator(); const gain=ctx.createGain();
   osc.type='sine'; osc.frequency.value=freq;
@@ -473,26 +506,30 @@ function playReplyTone(ctx,freq,startAt,dur,peak){
   osc.start(startAt); osc.stop(startAt+dur+0.05);
 }
 function playReplyAlertSound(hot){
-  if(!replyAlertEnabled) return false;
-  const ctx=ensureReplyAlertAudio();
+  if(replyAlertMode==='off') return false;
   let played=false;
-  if(ctx){
-    const t=ctx.currentTime+0.03;
-    if(hot){ // cliente quente: três toques subindo, para não perder a venda
-      playReplyTone(ctx,880,t,0.22,0.25);
-      playReplyTone(ctx,1174.66,t+0.24,0.22,0.25);
-      playReplyTone(ctx,1567.98,t+0.48,0.34,0.28);
-    }else{ // resposta comum: toque simples e suave
-      playReplyTone(ctx,987.77,t,0.25,0.16);
+  if(replyAlertMode==='both'||replyAlertMode==='sound'){
+    const ctx=ensureReplyAlertAudio();
+    if(ctx){
+      const t=ctx.currentTime+0.03;
+      if(hot){ // cliente quente: três toques subindo, para não perder a venda
+        playReplyTone(ctx,880,t,0.22,0.25);
+        playReplyTone(ctx,1174.66,t+0.24,0.22,0.25);
+        playReplyTone(ctx,1567.98,t+0.48,0.34,0.28);
+      }else{ // resposta comum: toque simples e suave
+        playReplyTone(ctx,987.77,t,0.25,0.16);
+      }
+      played=true;
     }
-    played=true;
   }
-  try{ if(navigator.vibrate) navigator.vibrate(hot?[220,110,220,110,340]:[140]); }catch(e){}
+  if(replyAlertMode==='both'||replyAlertMode==='vibrate'){
+    try{ if(navigator.vibrate) navigator.vibrate(hot?[220,110,220,110,340]:[140]); }catch(e){}
+  }
   return played;
 }
 function showReplyNotification(title,body){
   try{
-    if(!replyAlertEnabled||!('Notification' in window)||Notification.permission!=='granted') return false;
+    if(replyAlertMode==='off'||!('Notification' in window)||Notification.permission!=='granted') return false;
     const n=new Notification(title,{body,tag:'retenly-resposta',renotify:true});
     n.onclick=()=>{ try{window.focus();}catch(e){} if(state.merchant){state.tab='respostas';render();} n.close(); };
     return true;
@@ -608,35 +645,53 @@ function goHotReplies(){
 }
 // Atualiza o tempo de espera do banner a cada 30s, sem redesenhar a tela.
 setInterval(()=>{ refreshHotAlert(); },30000);
-async function toggleReplyAlert(){
-  replyAlertEnabled=!replyAlertEnabled;
-  try{ localStorage.setItem('retenlyReplyAlert',replyAlertEnabled?'1':'0'); }catch(e){}
-  if(replyAlertEnabled){
-    ensureReplyAlertAudio();
+async function setReplyAlertMode(mode){
+  if(!REPLY_ALERT_MODES.includes(mode)) return;
+  replyAlertMode=mode;
+  replyAlertEnabled=mode!=='off';
+  try{
+    localStorage.setItem('retenlyReplyAlertMode',mode);
+    localStorage.setItem('retenlyReplyAlert',replyAlertEnabled?'1':'0');
+  }catch(e){}
+  if(mode==='off'){
+    stopHotRepeat();
+    notify('Notificações desligadas. O banner de cliente quente continua visível.');
+  }else{
+    if(mode==='both'||mode==='sound') ensureReplyAlertAudio();
     try{
       if('Notification' in window&&Notification.permission==='default') await Notification.requestPermission();
     }catch(e){}
     playReplyAlertSound(true);
-    notify('Alerta sonoro ativado. Cliente quente toca 3 vezes e vibra.');
-  }else{
-    stopHotRepeat();
-    notify('Alerta sonoro desativado. O banner de cliente quente continua visível.');
+    notify('Notificações: '+replyAlertModeLabel(mode).toLowerCase()+'.');
   }
   refreshHotAlert();
   render();
 }
+function toggleReplyAlert(){ return setReplyAlertMode(replyAlertMode==='off'?'both':'off'); }
 function testReplyAlert(){
-  ensureReplyAlertAudio();
-  const was=replyAlertEnabled; replyAlertEnabled=true;
+  if(replyAlertMode==='off'){ notify('Notificações desligadas. Escolha um modo acima para testar.'); return; }
+  if(replyAlertMode==='both'||replyAlertMode==='sound') ensureReplyAlertAudio();
   playReplyAlertSound(true);
-  replyAlertEnabled=was;
-  notify('Esse é o toque de cliente quente. Se não ouviu, confira o volume do aparelho.');
+  notify(replyAlertMode==='vibrate'?'Esse é o alerta de cliente quente: só vibração, sem som.'
+    :replyAlertMode==='sound'?'Esse é o toque de cliente quente: só som, sem vibração. Se não ouviu, confira o volume.'
+    :'Esse é o alerta de cliente quente: toque e vibração.');
 }
-function replyAlertHtml(){
+function notificationsSettingsHtml(){
   const notif=('Notification' in window)?Notification.permission:'unsupported';
-  const notifText=notif==='granted'?' Notificação do navegador ativa.':notif==='denied'?' Notificação bloqueada no navegador; o som e a vibração continuam.':'';
-  return `<div class="notice ${replyAlertEnabled?'success':''}" style="margin:16px 0"><strong>${replyAlertEnabled?'🔔 Alerta sonoro ligado':'🔕 Alerta sonoro desligado'}</strong> — quando chegar resposta de cliente com o Retenly aberto, ele toca para você não perder a venda. Cliente quente (QUERO ou 👍) toca 3 vezes, vibra, repete a cada 2 minutos (até 5 vezes) e fica num banner fixo no topo até ser tratado — funciona mesmo com o celular no silencioso, com o app aberto.${notifText}
-  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button type="button" class="${replyAlertEnabled?'secondary':''}" onclick="toggleReplyAlert()">${replyAlertEnabled?'Desativar alerta sonoro':'Ativar alerta sonoro'}</button><button type="button" class="secondary" onclick="testReplyAlert()">Testar o som</button></div></div>`;
+  const notifText=notif==='granted'?'Notificação do navegador ativa.'
+    :notif==='denied'?'Notificação do navegador bloqueada; toque/vibração continuam conforme o modo.'
+    :'Ao escolher um modo, o navegador pode pedir permissão de notificação.';
+  const options=[
+    ['both','🔔 Tocar e vibrar','Cliente quente toca 3 vezes e vibra'],
+    ['vibrate','📳 Só vibrar','Sem som — bom para celular no silencioso'],
+    ['sound','🔊 Só tocar','Sem vibração'],
+    ['off','🔕 Desligado','Nenhum toque nem vibração']
+  ];
+  return `<div class="card"><h2>🔔 Notificações</h2>
+  <p class="muted">Quando chegar resposta de cliente com o Retenly aberto. Cliente quente repete o alerta a cada 2 minutos (até 5 vezes) e fica no banner até ser tratado.</p>
+  <div class="option-list" role="radiogroup" aria-label="Modo de notificação">${options.map(([mode,label,desc])=>`<button type="button" class="option-item" role="radio" aria-checked="${replyAlertMode===mode}" onclick="setReplyAlertMode('${mode}')"><span class="oi-main">${label}<small>${desc}</small></span>${replyAlertMode===mode?'<span class="oi-check">✓</span>':''}</button>`).join('')}</div>
+  <button type="button" class="secondary" onclick="testReplyAlert()">Testar alerta</button>
+  <p class="muted">${notifText}</p></div>`;
 }
 // Detecta respostas novas comparando ids conhecidos. Sem alerta no primeiro
 // carregamento nem ao trocar de negócio; cada resposta alerta uma vez só.
@@ -974,11 +1029,13 @@ function renderCreateMerchant(){
 }
 async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
-  const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte']];
+  const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
   if(isAdminView()) items.unshift(['admin','Admin Douglas']);
   return `<nav class="tabs">${items.map(([id,label])=>`<button class="${state.tab===id?'active':''}" onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
 }
-function openSettings(){ setTab('ajustes'); }
+let settingsSection='menu';
+function openSettings(section){ settingsSection=section||'menu'; setTab('ajustes'); }
+function openSettingsSection(section){ settingsSection=section||'menu'; state.tab='ajustes'; render(); }
 async function setTab(tab){
   state.tab=tab;
   // Defesa contra estado antigo/cache: aba de comerciante nunca fica presa sem negócio aberto.
@@ -1011,7 +1068,7 @@ function renderApp(){
     const adminBody = (state.tab==='admin'&&isAdminView()) ? adminView() : noMerchantView();
     const hero = isAdminView()
       ? `<h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>`
-      : `<h1>Vamos abrir o seu negócio</h1><p>Escolha o seu negócio abaixo ou crie um novo com os seus dados. Seus clientes, envios, respostas e receita ficam separados dos outros comerciantes.</p>`;
+      : `<h1>Vamos abrir o seu negócio</h1>`;
     app.innerHTML=`<section class="hero">${hero}${merchantSwitcher()}</section>${tabs()}${adminBody}`;
     return;
   }
@@ -1024,14 +1081,13 @@ function renderApp(){
   else if(state.tab==='envios') body=sendsView();
   else if(state.tab==='respostas') body=repliesView();
   else if(state.tab==='resultados') body=resultsView(m);
-  else if(state.tab==='suporte') body=supportView();
+  else if(state.tab==='tutorial'||state.tab==='suporte') body=tutorialView();
   else if(state.tab==='ajustes') body=settingsView();
   else body=dashboardView(m);
   const heroTitle = (state.tab==='admin'&&isAdminView()) ? 'Admin Douglas' : state.merchant.business_name;
   const heroText = (state.tab==='admin'&&isAdminView())
-    ? `Monitorando todos os comerciantes. Negócio aberto para as outras abas: ${state.merchant.business_name}.`
-    : 'Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.';
-  app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1><p>${esc(heroText)}</p>${merchantSwitcher()}</section>${tabs()}${body}`;
+    ? `Negócio aberto nas outras abas: ${state.merchant.business_name}.` : '';
+  app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}${merchantSwitcher()}</section>${tabs()}${body}`;
 }
 
 // ---------- Lista priorizada de sem retorno (20 por vez) ----------
@@ -1158,7 +1214,6 @@ function returnListHtml(){
     <label>Buscar cliente<input id="returnSearch" value="${esc(returnListState.query)}" placeholder="Nome, telefone, serviço, origem ou situação" oninput="setReturnQuery(this.value)"></label>
     <div class="return-filters" aria-label="Filtrar por situação">${classes.map(([cls,label])=>`<button type="button" class="${returnListState.classification===cls?'active':''}" onclick="setReturnClassification('${cls}')">${label} (${classCount(cls)})</button>`).join('')}</div>
     <div class="return-filters" aria-label="Filtrar por dias sem retorno">${filters.map(([days,label])=>`<button type="button" class="${returnListState.minDays===days?'active':''}" onclick="setReturnMinDays(${days})">${label}</button>`).join('')}</div>
-    <p class="muted" style="margin:0">Sem data ou com data desconhecida fica em <strong>Histórico desconhecido</strong> e não entra nas faixas de inatividade.</p>
   </div>
   <div id="returnListResults">${returnListResultsHtml()}</div>`;
 }
@@ -1170,20 +1225,54 @@ function refreshReturnResults(){
 function setReturnQuery(value){ returnListState.query=value; returnListState.limit=20; refreshReturnResults(); }
 function setReturnMinDays(days){ returnListState.minDays=Number(days)||0; returnListState.limit=20; render(); }
 function showMoreReturnContacts(){ returnListState.limit+=20; refreshReturnResults(); }
-function firstStepHtml(){
-  // Painel enxuto: quem já tem base não vê tutorial duplicando as outras abas.
-  // Só negócio sem nenhum cliente ganha uma orientação curta de primeiro passo.
-  if(state.contacts.length) return '';
-  return `<div class="notice" style="margin:16px 0"><strong>Primeiro passo:</strong> traga seus clientes para o Retenly identificar quem sumiu e chamar de volta. <button type="button" onclick="setTab('contatos')">Importar/cadastrar clientes</button></div>`;
+function homeReturnRows(){
+  // Quem precisa voltar hoje: retorno de serviço vencido/vencendo primeiro,
+  // depois inativo autorizado há mais tempo. Só os 5 primeiros, sem busca/filtro.
+  const seen=new Set(); const rows=[];
+  const lib=window.RetenlyServiceCycles;
+  if(lib){
+    serviceReturnsData()
+      .filter(x=>x.ret.status==='vencido'||x.ret.status==='vencendo')
+      .forEach(({contact:c,ret})=>{
+        if(seen.has(String(c.id))) return; seen.add(String(c.id));
+        rows.push({contact:c,reason:`${ret.serviceName} · ${ret.status==='vencido'?'vencido há '+ret.overdueDays+' dia(s)':'vence em '+ret.dueInDays+' dia(s)'}`,
+          message:lib.serviceReturnMessage(c,ret,state.merchant)});
+      });
+  }
+  state.contacts
+    .filter(c=>c.consent_status==='autorizado'&&!seen.has(String(c.id)))
+    .map(c=>({c,days:daysWithoutReturn(c)}))
+    .filter(x=>x.days!==null&&x.days>=30)
+    .sort((a,b)=>b.days-a.days)
+    .forEach(({c,days})=>rows.push({contact:c,reason:days+' dia(s) sem voltar'+(c.last_service?' · '+c.last_service:''),message:defaultMessage(c)}));
+  return rows;
+}
+function homeNextStep(hot,needReturn){
+  if(hot.length) return {label:'🔥 Responder cliente quente',action:'goHotReplies()'};
+  const pending=pendingQueue().length;
+  if(pending) return {label:`Continuar fila (${pending})`,action:"setTab('envios')"};
+  if(!state.contacts.length) return {label:'Trazer meus clientes',action:"setTab('contatos')"};
+  if(state.contacts.some(c=>String(c.consent_status||'').toLowerCase()==='pendente'))
+    return {label:'Confirmar autorizações',action:"setTab('contatos')"};
+  if(needReturn.length) return {label:'Chamar quem precisa voltar',action:"setTab('campanhas')"};
+  return {label:'Registrar serviço realizado',action:"setTab('contatos')"};
 }
 function dashboardView(m){
-  return `<div class="grid">
-    ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita recuperada',money(m.revenue))}${metricCard('Receita de serviços',money(m.serviceRevenue||0))}
+  const hot=hotWaitingReplies();
+  const needReturn=homeReturnRows();
+  const next=homeNextStep(hot,needReturn);
+  const visible=needReturn.slice(0,5);
+  return `<div class="home-head"><h2>Olá! 👋</h2><button type="button" class="home-next" onclick="${next.action}">${next.label}</button></div>
+  <div class="grid">
+    ${metricCard('🔥 Esperando resposta',hot.length)}${metricCard('Precisam voltar',needReturn.length)}${metricCard('Receita recuperada',money(m.revenue))}${metricCard('Receita de serviços',money(m.serviceRevenue||0))}
   </div>
-  <p class="muted" style="margin:8px 2px 0"><strong>Receita recuperada</strong> é a venda confirmada de quem voltou pela chamada. <strong>Receita de serviços</strong> é o valor dos serviços realizados que você registrou (${m.serviceCount||0} com valor) — entra na receita, mas separada, para serviço antigo/retroativo não inflar o resultado da campanha.</p>
-  ${firstStepHtml()}
-  ${serviceReturnsHtml()}
-  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
+  ${hot.length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><button type="button" onclick="goHotReplies()">Responder agora</button></div>`:''}
+  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2>
+  ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
+  ${needReturn.length>visible.length?`<button type="button" class="secondary list-more" onclick="setTab('contatos')">Ver todos (${needReturn.length})</button>`:''}`
+  :state.contacts.length?'<p class="muted">Ninguém vencido por enquanto. 🎉</p>'
+  :'<p class="muted">Traga seus clientes para ver quem precisa voltar.</p>'}
+  </div>`;
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
@@ -1219,7 +1308,7 @@ function registerServiceFormHtml(){
   const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="serviceFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
   return `<details class="fold" style="margin-top:14px" ${state.serviceFormOpen||feedback?'open':''} ontoggle="state.serviceFormOpen=this.open"><summary>Registrar serviço realizado</summary>
   <form id="registerServiceForm" style="margin-top:10px" novalidate onsubmit="registerService(event)">
-    <p class="muted">${esc(profile?profile.example:'O Retenly guarda serviço, profissional e data — e chama o cliente de volta quando o ciclo do serviço vencer.')} Serviço fora da lista também é aceito e usa o ciclo padrão do segmento${profile?` (${profile.defaultCycleDays} dias)`:''}.</p>
+
     ${feedbackHtml}
     <div class="split">
       <div class="client-field">
@@ -1449,8 +1538,8 @@ function serviceReturnsHtml(){
   </div>`).join('');
   const profile=lib.resolveSegmentProfile(state.merchant?.segment);
   return `<div class="card" style="margin-top:16px"><h2>Retornos por serviço</h2>
-  <p class="muted">Segmento: <strong>${esc(profile.label)}</strong>. O Retenly cruza o último serviço, o profissional (${esc(profile.professionalLabel)}) e a data para saber quem já passou do ciclo de retorno de cada serviço do seu segmento. Só clientes autorizados entram; quem pediu SAIR nunca aparece. ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias.</p>
-  ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço realizado abaixo (ou cadastre último serviço + data no cliente) e o ciclo aparece aqui automaticamente.</p>'}
+  <p class="muted">${esc(profile.label)} · ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias. Só autorizados.</p>
+  ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço abaixo.</p>'}
   ${registerServiceFormHtml()}
   </div>`;
 }
@@ -1841,7 +1930,7 @@ function importPreviewHtml(){
   };
   return `<div id="importPreview" class="card import-preview">
     <h3>Prévia da importação — ${esc(importPreview.sourceLabel)}</h3>
-    <p class="muted">${rows.length} contato(s) lidos · ${valid} válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). <strong>É importação em lote:</strong> confira a lista compacta, desmarque quem não é cliente e salve todos os selecionados de uma vez. Quem pediu SAIR nunca é reativado.</p>
+    <p class="muted">${rows.length} lido(s) · ${valid} válido(s) · ${dup} duplicado(s) · ${invalid} inválido(s). Desmarque quem não é cliente. SAIR nunca é reativado.</p>
     <div class="import-sticky"><strong>${selected} selecionado(s)${filtering?` · ${filteredRows.length} visível(is) no filtro`:''}</strong><button type="button" onclick="confirmImport()" ${selected?'':'disabled'}>Importar ${selected} selecionado(s)</button></div>
     <div class="split">
       <label>Buscar por nome ou telefone<input id="importPreviewSearch" value="${esc(importPreviewFilter.query)}" placeholder="Ex.: Maria, 99999" oninput="setImportPreviewQuery(this.value)"></label>
@@ -2012,7 +2101,7 @@ function captureView(){
   const shareText=`Oi! Entra para a lista de clientes de ${state.merchant.business_name} e receba lembretes e novidades no WhatsApp. É só cadastrar seu nome e número aqui: ${link}`;
   return `<div class="card">
     <h2>Seu link de cadastro de cliente novo</h2>
-    <p>Sem sistema profissional? Sem problema. Todo cliente novo se cadastra neste link e já entra na sua lista do Retenly como <strong>autorizado</strong>, com etiqueta <span class="badge">novo-cliente</span>. Só você vê esses contatos.</p>
+    <p class="muted">Cliente novo se cadastra e entra <strong>autorizado</strong> na sua lista.</p>
     <label>Link do seu comércio</label>
     <div class="capture-link"><input id="captureLink" readonly value="${esc(link)}" onclick="this.select()"><button type="button" onclick="copyText(document.getElementById('captureLink').value)">Copiar link</button></div>
     <p>
@@ -2020,7 +2109,6 @@ function captureView(){
       <a class="btn secondary" ${waAttrs()} href="${waLink('',shareText)}">Mandar no WhatsApp</a>
       <button type="button" class="secondary" onclick="window.print()">Imprimir QR para o balcão</button>
     </p>
-    <p class="muted">Coloque na bio do Instagram, no status/catálogo do WhatsApp, na nota/recibo e no balcão. No atendimento, diga: “Quer receber lembrete e novidade? Aponta a câmera aqui e cadastra seu WhatsApp.”</p>
   </div>
   <div class="split">
     <div class="card capture-qr">
@@ -2030,15 +2118,7 @@ function captureView(){
       <span class="muted">Aponte a câmera e cadastre seu WhatsApp</span>
       <p class="no-print"><button type="button" onclick="downloadCaptureQr('${qr}')">Baixar QR</button></p>
     </div>
-    <details class="fold" style="margin-top:0"><summary>Como montar sua lista sem sistema</summary><div style="margin-top:10px">
-      <ol>
-        <li><strong>Cliente novo:</strong> link/QR acima. Ele mesmo digita nome, WhatsApp e autoriza.</li>
-        <li><strong>Cliente que já atende:</strong> salve na agenda do celular com etiqueta/grupo <strong>Clientes</strong>. Depois importe só esse grupo/etiqueta na aba Clientes.</li>
-        <li><strong>Lista antiga:</strong> cole nomes e telefones só de clientes na aba Clientes e confira a prévia.</li>
-        <li><strong>Não misture:</strong> agenda inteira traz família/amigo/fornecedor. Na prévia, desmarque contato pessoal e salve só selecionados.</li>
-      </ol>
-      <button type="button" onclick="setTab('contatos')">Importar grupo/etiqueta ou colar lista</button>
-    </div></details>
+    <div class="card"><h2>Sem sistema?</h2><p class="muted">Link/QR para cliente novo; lista antiga você traz na aba Clientes.</p><button type="button" onclick="setTab('contatos')">Trazer minha lista</button> <button type="button" class="secondary" onclick="setTab('tutorial')">Ver tutorial</button></div>
   </div>`;
 }
 async function shareCaptureLink(){
@@ -2059,7 +2139,7 @@ async function downloadCaptureQr(url){
 function pendingAuthorizationHtml(){
   const pending=state.contacts.filter(c=>String(c.consent_status||'pendente').toLowerCase()==='pendente');
   if(!pending.length)return '';
-  return `<div class="notice" style="margin:14px 0"><strong>${pending.length} cliente(s) existente(s) pendente(s) de autorização.</strong><p class="muted" style="margin:6px 0 10px">Se eles já são seus clientes e aceitaram receber mensagens, confirme de uma vez para poderem entrar na fila. Quem pediu SAIR não é autorizado.</p><button type="button" data-authorize-pending onclick="authorizePendingContacts(this)">Confirmar autorização dos ${pending.length} clientes pendentes</button></div>`;
+  return `<div class="notice" style="margin:14px 0"><strong>${pending.length} cliente(s) existente(s) pendente(s) de autorização.</strong><p class="muted" style="margin:6px 0 10px">Só confirme se eles aceitaram receber mensagens. SAIR continua fora.</p><button type="button" data-authorize-pending onclick="authorizePendingContacts(this)">Confirmar autorização dos ${pending.length} clientes pendentes</button></div>`;
 }
 let authorizingPending=false;
 async function authorizePendingContacts(btn){
@@ -2090,16 +2170,7 @@ function contactsView(){
   const pickerSupported = 'contacts' in navigator && 'ContactsManager' in window;
   return `<div class="card import-card">
     <h2>Trazer seus clientes de uma vez</h2>${pendingAuthorizationHtml()}
-    <p>Não precisa cadastrar um por um — mas também não traga a agenda pessoal inteira. Puxe só clientes certos, nesta ordem:</p>
-    <details class="fold"><summary>De onde puxar só clientes certos</summary><div class="import-methods">
-      <div><strong>Sem sistema? Link/QR de cadastro</strong><p class="muted">Cliente novo entra sozinho pelo seu link/QR, já autorizado. <button type="button" class="secondary" onclick="setTab('captar')">Pegar meu link/QR</button></p></div>
-      <div><strong>1. Sistema profissional do comércio</strong><p class="muted">Melhor fonte: exporte clientes do AppBarber, Trinks, agenda profissional ou planilha de clientes em Excel (.xlsx/.xls) ou CSV. Não precisa converter. Já vem só cliente, muitas vezes com última visita/serviço.</p></div>
-      <div><strong>2. Google Contatos/agenda só de clientes</strong><p class="muted">Se seus clientes estão num grupo/etiqueta tipo “Clientes”, exporte só esse grupo/etiqueta em CSV ou .vcf. Evite exportar a agenda inteira, porque mistura família, amigos e fornecedores.</p></div>
-      <div><strong>3. Colar lista de clientes</strong><p class="muted">Cole nomes e telefones só de clientes. Aceita “Maria - (81) 99999-9999”, “5581999999999 Maria”, CSV e lista de planilha.</p></div>
-      <div><strong>4. Escolher do celular</strong><p class="muted">${pickerSupported?'Use só se for selecionar manualmente clientes na agenda. Depois confira a prévia e desmarque qualquer contato pessoal.':'Este navegador não libera escolher da agenda. Exporte só o grupo/etiqueta de clientes como .vcf/CSV e envie no campo de arquivo.'}</p></div>
-    </div>
-    </details>
-    <details class="fold"><summary>Sobre o WhatsApp e agenda misturada</summary><div class="notice" style="margin-top:10px"><strong>Sobre o WhatsApp:</strong> o WhatsApp não exporta direto sua lista de clientes nem as etiquetas/listas de transmissão para outro sistema. Use o sistema profissional, o grupo/etiqueta de clientes do Google Contatos/agenda, ou cole a lista. Se mesmo assim importar agenda inteira, na prévia busque/filtre, desmarque os pessoais e salve só os selecionados; coloque uma etiqueta do lote, tipo “clientes-importados”, para reconhecer essa leva depois.</div></details>
+    <p class="muted">Importe só clientes — nunca a agenda pessoal inteira. <button type="button" class="secondary" onclick="setTab('tutorial')">Como fazer</button></p>
     <div class="split" style="margin-top:14px">
       <div>
         <label>Consentimento desses clientes
@@ -2109,14 +2180,13 @@ function contactsView(){
           </select>
         </label>
         <label>Fonte da lista<input id="importSource" value="${esc(importSettings.source)}" onchange="captureImportSettings()"></label>
-        <label>Etiqueta do lote para os selecionados<input id="importTags" value="${esc(importSettings.tags)}" placeholder="clientes-importados" onchange="captureImportSettings()"></label><p class="muted">Ajuda a saber de onde veio essa leva e separar cliente de contato pessoal depois.</p>
+        <label>Etiqueta do lote para os selecionados<input id="importTags" value="${esc(importSettings.tags)}" placeholder="clientes-importados" onchange="captureImportSettings()"></label>
       </div>
       <div>
         <label>Arquivo Excel, CSV ou contatos (.vcf)
           <input type="file" accept=".xlsx,.xls,.csv,.txt,.tsv,.vcf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv,text/vcard,text/plain" onchange="previewImportFile(this)">
         </label>
         <button type="button" onclick="pickPhoneContacts()">Escolher contatos do celular</button>
-        <p class="muted">Escolha só clientes. No iPhone e em alguns navegadores, exporte o grupo/etiqueta de clientes em .vcf/CSV.</p>
       </div>
     </div>
     <label>Ou cole a lista aqui
@@ -2127,18 +2197,13 @@ function contactsView(){
   ${importPreviewHtml()}
   <details class="fold"><summary>Adicionar um cliente manualmente</summary><form style="margin-top:10px" onsubmit="addContact(event)">
   <label>Nome<input name="name" required></label><label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
-  <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><p class="muted">Sem data confiável, o cliente fica como histórico desconhecido e não entra como inativo nas faixas.</p><label>Último serviço/produto<input name="last_service"></label>
+  <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><label>Último serviço/produto<input name="last_service"></label>
   <label>Etiquetas<input name="tags" placeholder="clientes, vip"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
-  <details class="fold"><summary>Como exportar rápido</summary><div style="margin-top:10px">
-    <p><strong>AppBarber/Trinks/sistema:</strong> clientes/relatórios → exportar Excel ou CSV e enviar direto aqui, sem converter. É a fonte mais limpa.</p>
-    <p><strong>Google Contatos:</strong> abra a etiqueta/grupo de clientes → exportar só ela em Google CSV ou vCard. Não exporte “todos” se tiver contato pessoal misturado.</p>
-    <p><strong>Celular Android:</strong> salve cliente novo já com etiqueta/grupo <strong>Clientes</strong>; depois Contatos → grupo/etiqueta Clientes → compartilhar/exportar .vcf. Se só der agenda inteira, filtre e desmarque pessoais na prévia.</p>
-    <p class="muted">Importe só cliente existente/autorizado ou marque pendente e confirme antes de enviar. Quem pedir SAIR sai da lista.</p>
-  </div></details>
   ${editContactHtml()}
-  <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">Lista priorizada, 20 por vez. Quem pediu SAIR fica fora da lista de retorno, mas continua na exportação para conferência.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
+  ${serviceReturnsHtml()}
+  <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">20 por vez, quem precisa voltar primeiro.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
 }
 function contactRowFromForm(f,existing){
   const n=normalizePhoneBR(f.get('phone'));
@@ -2292,20 +2357,13 @@ function antiBanAllowance(campaignId){
   const allowance=lib?lib.queueAllowance(limits,usage,safety):{allowed:limits.batchLimit,remainingToday:limits.dailyLimit,paused:false,message:''};
   return {limits,usage,safety,allowance};
 }
-function antiBanEducationHtml(){
-  return `<div class="antiban-box"><strong>🛡️ Protegendo seu número do WhatsApp</strong>
-  <ul><li>Só chame quem <strong>autorizou</strong> — pendente e quem pediu SAIR ficam fora, sem exceção.</li>
-  <li>Mensagem pessoal, com nome do cliente e do seu negócio. Nada de lista comprada.</li>
-  <li>Envie em <strong>horário comercial</strong>, em lotes pequenos. Pressa e volume alto são o que faz o WhatsApp bloquear número.</li></ul></div>`;
-}
 function antiBanStatusHtml(campaignId){
   const {limits,usage,safety,allowance}=antiBanAllowance(campaignId);
-  const warm=limits.warmup;
-  let html=`<div class="antiban-box"><strong>🛡️ Proteção do número: ${esc(warm.label)}</strong>
-  Hoje: ${usage.sentToday} enviada(s) + ${usage.pending} na fila de um limite de ${limits.dailyLimit}/dia. Lote de até ${limits.batchLimit} por vez e pelo menos ${limits.cooldownDays} dias entre chamadas para o mesmo cliente.${warm.stage<4?' Negócio novo começa devagar e o limite sobe sozinho com uso sem reclamação — é o aquecimento do número.':''}`;
+  let html=`<div class="antiban-box"><strong>🛡️ Proteção do número: ${usage.sentToday + usage.pending}/${limits.dailyLimit} hoje</strong>
+  Lote de até ${limits.batchLimit} · intervalo de ${limits.cooldownDays} dias por cliente · só autorizados.${limits.warmup.stage<4?' Aquecimento ativo: limite sobe com uso sem reclamação.':''}`;
   if(safety.paused){
     html+=`<p style="margin:8px 0 0"><strong>⏸️ ${esc(safety.message)}</strong></p>
-    <p style="margin:6px 0">Antes de continuar: confira se a base é só de clientes seus que autorizaram, deixe a mensagem mais pessoal e reduza o lote. Depois confirme a revisão:</p>
+    <p style="margin:6px 0">Confira a base e a mensagem antes de continuar:</p>
     <button type="button" onclick="resumeAntiBan('${campaignId||''}')">Revisei mensagem e base — continuar com cuidado</button>`;
   }else if(allowance.paused){
     html+=`<p style="margin:8px 0 0"><strong>⏸️ ${esc(allowance.message)}</strong></p>`;
@@ -2650,19 +2708,18 @@ function campaignsView(){
   const tagChip=t=>`<button type="button" class="tag-chip ${campaignSegmentTag.toLowerCase()===t.label.toLowerCase()?'active':''}" data-segment-tag="${esc(t.label)}" onclick="setCampaignSegment(this.dataset.segmentTag)">${esc(t.label)}<span class="chip-count">${t.count}</span></button>`;
   const mainTags=tags.slice(0,6),extraTags=tags.slice(6);
   const tagChips=tags.length?`<div class="segment-label">Etiquetas do seu negócio</div><div class="tag-chips">${mainTags.map(tagChip).join('')}${extraTags.length?`<span id="segmentExtraTags" hidden>${extraTags.map(tagChip).join('')}</span><button type="button" class="tag-chip more" data-label="Mostrar mais ${extraTags.length}" onclick="toggleMoreSegmentTags(this)">Mostrar mais ${extraTags.length}</button>`:''}</div>`:'';
-  const segmentBox=`<div class="segment-box"><div class="segment-label">Quem vai receber?</div><div class="tag-chips">${rangeChips}</div>${tagChips}<label style="margin-top:12px">Etiqueta própria (opcional)<input id="segmentOwnTag" value="${esc(campaignSegmentTag)}" placeholder="Ex.: vip, clientes" oninput="typeCampaignSegment(this.value)"></label><input type="hidden" id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}"><input type="hidden" id="segmentDays" name="segment_days" value="${campaignSegmentDays}">${batchSelectorHtml(null)}<p id="segmentCount" class="segment-count">${segmentCountText(campaignSegmentTag,campaignSegmentDays)}</p><p class="segment-pending">Só quem autorizou entra na fila de envio. Pendente e quem pediu SAIR ficam fora, sem exceção — é a proteção do seu número.</p></div>`;
+  const segmentBox=`<div class="segment-box"><div class="segment-label">Quem vai receber?</div><div class="tag-chips">${rangeChips}</div>${tagChips}<label style="margin-top:12px">Etiqueta própria (opcional)<input id="segmentOwnTag" value="${esc(campaignSegmentTag)}" placeholder="Ex.: vip, clientes" oninput="typeCampaignSegment(this.value)"></label><input type="hidden" id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}"><input type="hidden" id="segmentDays" name="segment_days" value="${campaignSegmentDays}">${batchSelectorHtml(null)}<p id="segmentCount" class="segment-count">${segmentCountText(campaignSegmentTag,campaignSegmentDays)}</p><p class="segment-pending">Só autorizados entram na fila.</p></div>`;
   const current=currentCampaign();
   const form=showCampaignForm?`<form class="card" style="margin-top:16px" onsubmit="addCampaign(event)"><h2>Nova campanha</h2>
   ${current?`<div class="notice"><strong>Renovação:</strong> ao salvar, “${esc(current.name)}” será encerrada e guardada em Campanhas anteriores, com histórico e respostas. Quem ainda estiver na fila dela será cancelado.</div>`:''}
   <label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
   ${segmentBox}
   <textarea name="message_template">${esc(defaultCampaignTemplate())}</textarea>
-  <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button type="submit" id="saveCampaignBtn">${current?'Salvar e renovar campanha':'Salvar campanha'}</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
+<button type="submit" id="saveCampaignBtn">${current?'Salvar e renovar campanha':'Salvar campanha'}</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
-  <p class="muted">Uma campanha ativa por vez. As anteriores ficam recolhidas abaixo, sem tomar a tela.</p>
   ${antiBanStatusHtml(current?.id||null)}${pendingAuthorizationHtml()}
   <div id="campaignResults">${campaignResultsHtml()}</div>
-  <details class="fold"><summary>🛡️ Como proteger seu número</summary>${antiBanEducationHtml()}</details></div>${form}`;
+</div>${form}`;
 }
 let savingCampaign=false;
 function campaignDuplicateKey(c){
@@ -2766,7 +2823,7 @@ function queueFocusHtml(){
   const queue=pendingQueue();
   if(!queue.length){
     const current=currentCampaign();
-    return `<section class="queue-focus"><div class="campaign-kicker">Fila de envios</div><h3>Fila limpa 🎉</h3><p class="muted">Nenhum cliente esperando envio. ${current?'Quando quiser, gere o próximo lote da campanha ativa.':'Crie ou reative uma campanha para gerar uma fila.'}</p><button type="button" class="campaign-main-action" onclick="state.tab='campanhas';render()">Ir para Campanhas</button></section>`;
+    return `<section class="queue-focus"><div class="campaign-kicker">Fila de envios</div><h3>Fila limpa 🎉</h3><p class="muted">Nenhum cliente esperando envio.</p><button type="button" class="campaign-main-action" onclick="state.tab='campanhas';render()">Ir para Campanhas</button></section>`;
   }
   const next=queue[0];
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
@@ -2807,8 +2864,7 @@ function sendsView(){
   const counts=st=>state.sends.filter(x=>String(x.status||'pendente').toLowerCase()===st).length;
   const chips=[['pendente','Fila pendente ('+counts('pendente')+')'],['enviado','Enviados ('+counts('enviado')+')'],['cancelado','Cancelados ('+counts('cancelado')+')'],['respondido','Respondidos ('+counts('respondido')+')'],['todos','Todos ('+state.sends.length+')']];
   const historyOpen=sendListState.status!=='pendente'||Boolean(sendListState.query.trim());
-  return `<div class="card"><h2>Fila de envios</h2>${antiBanStatusHtml(currentCampaign()?.id||null)}<p class="muted">Um cliente por vez: abra o WhatsApp, envie e toque em <strong>Marcar enviado</strong>. Se não for a hora dele, <strong>Pular</strong> manda para o fim da fila.</p>
-  <div id="sendResults">${sendResultsHtml()}</div>
+  return `<div class="card"><h2>Fila de envios</h2>${antiBanStatusHtml(currentCampaign()?.id||null)}  <div id="sendResults">${sendResultsHtml()}</div>
   <details class="queue-history" ${historyOpen?'open':''}><summary>Histórico e filtros</summary>
   <div class="list-tools"><label>Buscar envio<input value="${esc(sendListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="sendListState.query=this.value;sendListState.limit=10;refreshSendResults()"></label>
   <div class="chip-row">${chips.map(([v,l])=>`<button type="button" class="${sendListState.status===v?'active':''}" onclick="sendListState.status='${v}';sendListState.limit=10;render()">${esc(l)}</button>`).join('')}</div></div>
@@ -2969,7 +3025,7 @@ function pickReplyContact(value){
 function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Informe o valor previsto. Isso ainda não é receita: só conta quando o atendimento/venda for confirmado.</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Valor previsto — receita só ao confirmar o atendimento.</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -2984,8 +3040,7 @@ function repliesView(){
     <span class="client-picker-hint" id="replyClientHint">${chosen?'Cliente selecionado. Confira o telefone antes de salvar.':'Digite 3 letras do nome (ou 3 números do telefone) e toque no cliente certo.'}</span>
   </div>
   <input type="hidden" name="send_id"><label>Mensagem recebida<textarea name="raw_text" placeholder="Cole ou digite qualquer resposta: sim / 👍 / quanto custa? / obrigado, mas... / não quero / SAIR" required></textarea></label>
-  <button>Salvar e classificar</button><p class="muted">Toda resposta fica salva com o texto original, mesmo fora das frases prontas. “Sim” e emoji positivo (👍 ❤️ 😍) são cliente quente; figurinha/GIF sem legenda fica registrada como engajamento; agradecimento/recusa e motivo não viram quente nem SAIR. Só SAIR ou “para de mandar” vira opt-out.</p></form></details>
-  <details class="fold"><summary>Respostas prontas por intenção</summary><div style="margin-top:10px">${REPLY_INTENTS.map(([i,l])=>`<p><span class="badge ${i==='quer_agendar'?'hot':''}">${esc(l)}</span><br>${esc(suggestedReply(i,state.contacts[0]||{name:'Cliente'}))}</p>`).join('')}</div></details>
+  <button>Salvar e classificar</button></form></details>
   <div class="card" style="margin-top:16px"><h2>Respostas registradas</h2>
   <div class="list-tools"><label>Buscar resposta<input value="${esc(replyListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="replyListState.query=this.value;replyListState.limit=10;refreshReplyResults()"></label>
   <div class="chip-row">${filters.map(([v,l])=>`<button type="button" class="${replyListState.filter===v?'active':''}" onclick="replyListState.filter='${v}';replyListState.limit=10;render()">${l}</button>`).join('')}</div></div>
@@ -3061,9 +3116,8 @@ function funnelHtml(m){
     ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sent)]
   ];
   return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2>
-  <p class="muted">Intenção não é faturamento. Resposta, interesse e agendamento mostram avanço, mas <strong>receita só entra quando o atendimento ou a venda é confirmado com valor</strong>.</p>
   <div class="funnel">${rows.map(([label,value,text,rate])=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}${rate?`<span class="funnel-rate">${esc(rate)}</span>`:''}</div></div>`).join('')}</div>
-  <details class="fold"><summary>Como a receita é atribuída</summary><p style="margin-top:10px">A receita é atribuída quando o agendamento/pedido criado a partir da resposta registrada é marcado como <strong>atendido/venda</strong> e o valor final é confirmado. Venda de cliente que respondeu, mas foi registrada fora desse fluxo, não é atribuída automaticamente à campanha. Valor previsto de agendamento não entra no total.</p></details></div>`;
+</div>`;
 }
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
@@ -3072,7 +3126,7 @@ function resultsView(m){
   return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
-  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Valor de agendamento é previsto. Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor final — só então ele vira receita recuperada.</p>
+  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor.</p>
   <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>
   <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
   <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
@@ -3113,14 +3167,72 @@ async function requestReview(id){
   window.location.href=waLink(c.phone,text);
   await sb.from('appointments').update({review_requested_at:new Date().toISOString()}).eq('id',id);
 }
-function supportView(){
-  const support=cfg.supportWhatsApp||'5581996971788';
-  return `<div class="card"><h2>Suporte</h2><p class="muted">Precisa de ajuda? Chame no WhatsApp ou abra as orientações abaixo.</p><a class="btn" ${waAttrs()} href="${waLink(support,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}">Pedir ajuda no WhatsApp</a></div>
-  <details class="fold"><summary>Começar em 5 passos</summary><ol style="margin-top:10px"><li>Compartilhe seu link/QR de cadastro e/ou importe clientes autorizados.</li><li>Crie campanha de retorno.</li><li>Gere fila e envie em lotes pequenos.</li><li>Registre respostas e responda cliente quente.</li><li>Marque agendamento/pedido e receita.</li></ol></details>
-  <details class="fold"><summary>Não virar spam</summary><div style="margin-top:10px"><p>Envie só para cliente existente/autorizado, em lotes pequenos, com SAIR claro. Se pedir para parar, marque SAIR e não envie mais.</p><p>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</p></div></details>
-  <details class="fold"><summary>Dados, privacidade e SAIR</summary><div style="margin-top:10px"><p>Em Clientes você pode corrigir cadastro, exportar CSV e excluir contato com confirmação. Origem, fonte/data da autorização, qualidade da data e situação de retorno ficam visíveis.</p><p>Quem pede SAIR fica em opt-out persistente: importação e novo cadastro não reativam esse número. Sem data confiável, o cliente é histórico desconhecido, não inativo confirmado.</p></div></details>
-  <details class="fold"><summary>Limite atual do envio</summary><p style="margin-top:10px">O envio é assistido pelo seu WhatsApp. Leitura automática, resposta automática e push com app fechado exigem API oficial/provedor em fase seguinte.</p></details>
-  <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details>`;
+function tutorialHtml(){
+  const topic=(title,body)=>`<details class="fold tutorial-topic"><summary>${title}</summary><div style="margin-top:10px">${body}</div></details>`;
+  return `
+  ${topic('🚀 Primeiros passos',`<ol>
+    <li><strong>Traga seus clientes</strong> (aba Clientes): importe do seu sistema, da etiqueta/grupo de clientes da agenda, cole a lista ou compartilhe seu link/QR (aba Captar clientes) para o cliente novo se cadastrar sozinho, já autorizado.</li>
+    <li><strong>Confirme quem autorizou.</strong> Só cliente autorizado entra na fila. Pendente espera confirmação; quem pediu SAIR nunca mais é chamado.</li>
+    <li><strong>Crie a campanha</strong> (aba Campanhas) e gere a fila em lote pequeno.</li>
+    <li><strong>Envie um por vez</strong> (aba Envios): abra o WhatsApp, envie a mensagem pronta e toque em “Marcar enviado”.</li>
+    <li><strong>Registre a resposta</strong> (aba Respostas) e responda o cliente quente na hora.</li>
+    <li><strong>Marque o resultado</strong>: agendamento/pedido e, ao concluir, o valor — é isso que vira receita.</li></ol>`)}
+  ${topic('📣 Chamar clientes sem risco de ban',`<ul>
+    <li>Só chame quem <strong>autorizou</strong> e já é seu cliente. Nada de lista comprada.</li>
+    <li>Mensagem pessoal, com o nome do cliente e do seu negócio, e saída clara (responda SAIR).</li>
+    <li>Envie em <strong>horário comercial</strong>, em lotes pequenos. Pressa e volume alto são o que faz o WhatsApp bloquear número.</li>
+    <li>Se muita gente pedir SAIR, o Retenly <strong>pausa os envios sozinho</strong>. Revise a mensagem e a base antes de continuar.</li>
+    <li>“Não quero” pode ser só hoje: trate como outro dia, sem insistir.</li></ul>`)}
+  ${topic('🛡️ Proteção do número',`<p>Seu número é o do seu comércio e não pode sofrer bloqueio. Por isso o Retenly tem travas que você não precisa vigiar:</p><ul>
+    <li><strong>Limite por dia</strong> e <strong>lote pequeno</strong> por vez (ajustável em ⚙️ → Proteção do número, com teto).</li>
+    <li><strong>Aquecimento:</strong> negócio novo começa devagar e o limite sobe sozinho com uso sem reclamação.</li>
+    <li><strong>Intervalo mínimo</strong> entre chamadas para o mesmo cliente.</li>
+    <li><strong>Pausa automática</strong> se os pedidos de SAIR subirem.</li>
+    <li>Pendente e SAIR ficam fora da fila, sem botão de forçar.</li></ul>`)}
+  ${topic('🔁 Registrar serviço e retornos',`<p>Em <strong>Clientes → Registrar serviço realizado</strong>, informe cliente, serviço, profissional, data e valor (opcional). O Retenly sabe o ciclo de cada serviço do seu segmento — por exemplo, progressiva pede retoque de raiz em cerca de 2 meses — e mostra quem venceu o ciclo em “Retornos por serviço” e no Painel, em “Quem precisa voltar hoje”, já com a mensagem pronta citando o serviço e o profissional.</p>
+  <p>Serviço fora da lista também é aceito e usa o ciclo padrão do segmento. Quem pediu SAIR nunca aparece nos retornos.</p>`)}
+  ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
+    <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>
+    <li>Preço, dúvida, “não agora”, agradecimento e motivo têm classificação própria — não viram quente nem SAIR.</li>
+    <li>Só <strong>SAIR</strong> (ou “para de mandar”) vira opt-out definitivo.</li></ul>
+  <p>Cliente quente esperando fica num <strong>banner fixo</strong> até ser tratado — mesmo com o celular no silencioso. Em ⚙️ → Notificações você escolhe se o alerta toca, vibra, os dois ou nada.</p>`)}
+  ${topic('💰 Receita recuperada x receita de serviços',`<ul>
+    <li><strong>Receita recuperada:</strong> venda confirmada de quem voltou pela chamada do Retenly. Valor previsto de agendamento não conta; só entra ao marcar “Atendido / venda” com o valor final.</li>
+    <li><strong>Receita de serviços:</strong> valor dos serviços realizados que você registrou. Entra na receita, mas separada — serviço antigo/retroativo não infla o resultado da campanha.</li></ul>
+  <p>Na aba Resultados você vê o funil completo: selecionados, enviados, respostas, interessados, agendamentos, vendas e receita.</p>`)}
+  ${topic('👥 Trazer clientes sem misturar a agenda',`<ul>
+    <li><strong>Cliente novo:</strong> seu link/QR (aba Captar clientes). Ele digita nome e WhatsApp e autoriza — entra direto na sua lista.</li>
+    <li><strong>Sistema do comércio</strong> (AppBarber, Trinks, planilha): exporte os clientes em Excel/CSV e envie na aba Clientes, sem converter.</li>
+    <li><strong>Google Contatos/agenda:</strong> exporte só a etiqueta/grupo de clientes, nunca a agenda inteira — ela mistura família, amigos e fornecedores.</li>
+    <li><strong>Colar lista:</strong> nomes e telefones só de clientes, um por linha.</li>
+    <li>Na prévia da importação, desmarque quem não é cliente e salve só os selecionados. Quem pediu SAIR nunca é reativado por importação.</li></ul>
+  <p>O WhatsApp não exporta sua lista de clientes nem etiquetas para outro sistema; por isso usamos essas fontes.</p>`)}
+  ${topic('🔒 Dados, privacidade e SAIR',`<p>Em Clientes você corrige cadastro, exporta CSV e exclui contato com confirmação. Origem, autorização e qualidade da data da última visita ficam visíveis. Quem pede SAIR fica em opt-out persistente. Sem data confiável, o cliente é “histórico desconhecido”, não inativo confirmado.</p>
+  <p>O envio nesta fase é assistido pelo seu WhatsApp. Leitura automática das respostas e aviso com o app fechado chegam com a automação oficial, em fase seguinte.</p>`)}`;
+}
+function tutorialView(){
+  return `<div class="card" style="margin-top:16px"><h2>📘 Tutorial</h2><p class="muted">Toque num assunto para abrir. Precisa de ajuda de pessoa? ⚙️ → Suporte.</p>${tutorialHtml()}</div>`;
+}
+function supportSettingsHtml(){
+  // WhatsApp de suporte só quando o Retenly tiver número próprio; até lá,
+  // placeholder honesto em vez de expor número pessoal/da barbearia.
+  const supportWhats=String(cfg.supportWhatsAppNumber||'').replace(/\D/g,'');
+  return `<div class="card"><h2>🛟 Suporte</h2>
+  <div class="option-list">
+    <a class="option-item" style="text-decoration:none" href="mailto:contato@retenly.com.br"><span class="oi-main">✉️ E-mail<small>contato@retenly.com.br</small></span><span class="oi-check">›</span></a>
+    ${supportWhats
+      ? `<a class="option-item" style="text-decoration:none" ${waAttrs()} href="${waLink(supportWhats,'Olá, preciso de suporte no Retenly. Meu negócio é: ')}"><span class="oi-main">💬 WhatsApp de suporte<small>Chamar agora</small></span><span class="oi-check">›</span></a>`
+      : `<button type="button" class="option-item" disabled><span class="oi-main">💬 WhatsApp de suporte<small>Em breve — número próprio do Retenly ainda não ativado</small></span></button>`}
+  </div>
+  <details class="fold"><summary>Abrir chamado</summary><form style="margin-top:10px" onsubmit="supportTicket(event)"><label>Assunto<input name="subject" required></label><label>Mensagem<textarea name="message" required></textarea></label><button>Enviar chamado</button></form></details></div>`;
+}
+function languageSettingsHtml(){
+  return `<div class="card"><h2>🌐 Idioma</h2>
+  <div class="option-list" role="radiogroup" aria-label="Idioma">
+    <button type="button" class="option-item" role="radio" aria-checked="true"><span class="oi-main">Português (Brasil)</span><span class="oi-check">✓</span></button>
+    <button type="button" class="option-item" disabled><span class="oi-main">English<small>Em breve</small></span></button>
+    <button type="button" class="option-item" disabled><span class="oi-main">Español<small>Em breve</small></span></button>
+  </div></div>`;
 }
 async function supportTicket(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.from('support_tickets').insert({merchant_id:state.merchant.id,user_id:state.user.id,subject:f.get('subject'),message:f.get('message')});notify(error?error.message:'Chamado enviado.');}
 // ---------- Convites + assinaturas/mensalidades (Pix manual) ----------
@@ -3255,7 +3367,7 @@ function subscriptionSettingsHtml(){
   }
   return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2>
   <div class="compact-meta"><span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span><span>Plano ${esc(sub.plan_name||'Essencial')}</span><span>${money(sub.amount_cents)}/mês</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span></div>
-  ${Number(sub.amount_cents||0)>0&&sub.status!=='cancelled'?`<h3 style="margin-top:14px">Como pagar</h3><p class="muted">Nesta fase o pagamento é <strong>Pix manual</strong>: pague na chave abaixo e envie o comprovante no WhatsApp do Retenly para confirmar e renovar por mais 30 dias.</p>${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}<div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}). Segue o comprovante.`)}">Enviar comprovante</a></div>`:'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar.</p>'}`:''}
+  ${Number(sub.amount_cents||0)>0&&sub.status!=='cancelled'?`<h3 style="margin-top:14px">Como pagar</h3><p class="muted">Pix manual: pague na chave abaixo e envie o comprovante para confirmar e renovar por 30 dias.</p>${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}<div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}). Segue o comprovante.`)}">Enviar comprovante</a></div>`:'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar.</p>'}`:''}
   </div>`;
 }
 
@@ -3263,13 +3375,12 @@ function antiBanSettingsHtml(){
   const {limits,usage}=antiBanAllowance(null);
   const s=limits.settings;
   return `<form class="card" style="margin:16px 0" onsubmit="saveAntiBanSettings(event)"><h2>🛡️ Proteção do seu número</h2>
-  <p class="muted">Seu número é o do seu comércio e não pode sofrer bloqueio. Por isso o Retenly só chama quem autorizou, em lotes pequenos, com limite por dia e intervalo entre chamadas para o mesmo cliente. Negócio novo começa com limite menor e sobe sozinho com uso sem reclamação (aquecimento). Hoje o limite efetivo é <strong>${limits.dailyLimit}/dia</strong> (${esc(limits.warmup.label)}; ${usage.sentToday} enviada(s) e ${usage.pending} na fila).</p>
+  <p class="muted">Limite de hoje: <strong>${limits.dailyLimit}/dia</strong> (${esc(limits.warmup.label)}; ${usage.sentToday} enviada(s), ${usage.pending} na fila). Só autorizado entra, sempre.</p>
   <div class="split">
     <label>Limite de chamadas por dia (máx. 100)<input name="daily_limit" type="number" min="5" max="100" step="1" value="${s.dailyLimit}"></label>
     <label>Intervalo mínimo por cliente (dias)<input name="cooldown_days" type="number" min="7" max="60" step="1" value="${s.cooldownDays}"></label>
     <label>Tamanho do lote (máx. 25)<input name="batch_limit" type="number" min="1" max="25" step="1" value="${s.batchLimit}"></label>
   </div>
-  <p class="muted">Aumentar o limite não desliga o aquecimento nem libera pendente/SAIR. Se muita gente pedir SAIR, os envios pausam sozinhos até você revisar mensagem e base.</p>
   <button type="submit">Salvar proteção do número</button></form>`;
 }
 function saveAntiBanSettings(e){
@@ -3281,23 +3392,43 @@ function saveAntiBanSettings(e){
   render();
 }
 
-function settingsView(){
+function businessSettingsHtml(){
   const m=state.merchant;
-  return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Voltar ao Painel</button><h2>⚙️ Configurações</h2></div>
-  <p class="muted">O que é ajuste fica aqui, fora da tela principal: alerta sonoro, assinatura e dados do negócio. O banner de cliente quente continua aparecendo no topo, porque é alerta, não configuração.</p>
-  ${replyAlertHtml()}${antiBanSettingsHtml()}
-  ${isAdminView()?`<div class="notice" style="margin:16px 0"><strong>👁 Ver como comerciante</strong> — enxergue o painel exatamente como ${esc(m.business_name)} vê, sem nada de admin. É só prévia visual: salvar/alterar fica desativado para não sujar os dados dele.<div style="margin-top:10px"><button type="button" onclick="enterMerchantPreview()">👁 Ver como comerciante</button></div></div>`:''}
-  ${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
+  return `<form class="card" onsubmit="saveSettings(event)"><h2>🏪 Meu negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>
-  <p class="muted">No celular, o Retenly tenta abrir direto no aplicativo escolhido. Se ele não estiver instalado, usa o link seguro do WhatsApp como reserva.</p>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
   <details class="fold"><summary>Sinal Pix opcional</summary><div style="margin-top:10px"><label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
   <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
-  <button style="margin-top:14px">Salvar ajustes</button></form>`;
+  <button style="margin-top:14px">Salvar</button></form>`;
+}
+function settingsView(){
+  const m=state.merchant;
+  const head=(title)=>`<div class="settings-head"><button type="button" class="secondary" onclick="openSettingsSection('menu')">← Configurações</button><h2>${title}</h2></div>`;
+  if(settingsSection==='notificacoes') return head('🔔 Notificações')+notificationsSettingsHtml();
+  if(settingsSection==='idioma') return head('🌐 Idioma')+languageSettingsHtml();
+  if(settingsSection==='suporte') return head('🛟 Suporte')+supportSettingsHtml();
+  if(settingsSection==='protecao') return head('🛡️ Proteção do número')+antiBanSettingsHtml();
+  if(settingsSection==='assinatura') return head('💳 Assinatura')+subscriptionSettingsHtml();
+  if(settingsSection==='negocio') return head('🏪 Meu negócio')+businessSettingsHtml();
+  if(settingsSection==='tutorial') return head('📘 Tutorial')+`<div class="card"><h2>📘 Tutorial</h2>${tutorialHtml()}</div>`;
+  if(settingsSection==='previa'&&isAdminView()) return head('👁 Ver como comerciante')
+    +`<div class="card"><h2>👁 Ver como comerciante</h2><p class="muted">Veja o painel exatamente como ${esc(m.business_name)} vê, sem nada de admin. É só prévia: salvar/alterar fica desativado. Para voltar, toque em Sair na pílula 👁 Prévia no canto da tela.</p><button type="button" onclick="enterMerchantPreview()">Entrar na prévia</button></div>`;
+  const item=(section,icon,title,sub)=>`<button type="button" class="settings-item" onclick="openSettingsSection('${section}')"><span class="si-icon">${icon}</span><span class="si-main">${title}<small>${sub}</small></span><span class="si-arrow">›</span></button>`;
+  return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Painel</button><h2>⚙️ Configurações</h2></div>
+  <nav class="settings-menu" aria-label="Configurações">
+    ${item('notificacoes','🔔','Notificações',replyAlertModeLabel(replyAlertMode))}
+    ${item('idioma','🌐','Idioma','Português (Brasil)')}
+    ${item('suporte','🛟','Suporte','E-mail e chamado')}
+    ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
+    ${item('assinatura','💳','Assinatura','Plano e pagamento')}
+    ${item('negocio','🏪','Meu negócio',esc(m.business_name))}
+    ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
+    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
+  </nav>`;
 }
 async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
   // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.

@@ -178,11 +178,11 @@ body:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(164px + max(env(safe-area-
 body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .merchant-cover{text-align:center;padding:2px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
 /* Logo da capa: MESMA altura do print (~160px), largura ocupando quase
-   toda a capa (retângulo vermelho do Bio). Logo quadrada não deforma:
-   fica inteira no centro e as laterais são a própria logo desfocada. */
+   toda a capa (retângulo vermelho do Bio) e a logo ENQUADRADA DENTRO
+   DO QUADRO TODO: preenche a faixa de ponta a ponta (object-fit:cover),
+   sem fundo desfocado sobrando nas laterais. */
 .merchant-cover-logo-wrap{position:relative;width:96%;height:160px;margin:0 auto 16px;border-radius:24px;overflow:hidden;background:rgba(255,255,255,.96);box-shadow:0 14px 32px rgba(0,0,0,.24)}
-.merchant-cover-logo-wrap::before{content:"";position:absolute;inset:-24px;background-image:var(--cover-logo);background-size:cover;background-position:center;filter:blur(22px) saturate(1.15);opacity:.85}
-.merchant-cover-logo{position:relative;display:block;margin:0 auto;height:100%;width:auto;max-width:100%;object-fit:contain;padding:6px}
+.merchant-cover-logo{display:block;width:100%;height:100%;object-fit:cover;object-position:center}
 .merchant-cover-initial{width:96%;max-width:100%;height:160px;margin:0 auto 16px;border-radius:24px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:clamp(4rem,16vw,5.5rem);font-weight:800;box-shadow:0 14px 32px rgba(0,0,0,.20)}
 .merchant-cover h1{margin:0 auto;max-width:24ch}
 .merchant-cover .cover-invite{margin-top:12px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;min-height:44px}
@@ -254,7 +254,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.34";
+window.RETENLY_VERSION = "20261216.35";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",

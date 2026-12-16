@@ -167,6 +167,14 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .preview-bar{position:fixed;right:12px;max-width:calc(100vw - 24px);bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
 .preview-bar[hidden]{display:none}
 .preview-bar button{margin:0;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap;font-size:.88rem}
+.queue-fab{position:fixed;right:12px;bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:89;display:flex;align-items:center;gap:2px;max-width:calc(100vw - 24px);background:#0a4630;color:#f2f8f2;border:2px solid var(--accent);border-radius:999px;padding:4px 4px 4px 6px;box-shadow:0 14px 36px rgba(0,0,0,.34);font-weight:800}
+.queue-fab[hidden]{display:none}
+.queue-fab-main{margin:0;min-height:44px;padding:8px 10px;border:0;border-radius:999px;background:transparent;color:inherit;font-weight:800;white-space:nowrap}
+.queue-fab-main .queue-fab-count{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;margin-left:6px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-variant-numeric:tabular-nums}
+.queue-fab-close{margin:0;width:36px;height:36px;min-height:36px;padding:0;border:0;border-radius:999px;background:rgba(255,255,255,.14);color:inherit;font-size:1.2rem;line-height:1;flex:none}
+body.previewing .queue-fab{bottom:calc(72px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+body:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(164px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .merchant-cover{text-align:center;padding:4px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
 .merchant-cover-logo{display:block;margin:0 auto 14px;max-width:min(320px,82%);max-height:150px;width:auto;height:auto;object-fit:contain;background:rgba(255,255,255,.96);border-radius:20px;padding:12px;box-shadow:0 14px 34px rgba(0,0,0,.24)}
 .merchant-cover-initial{width:88px;height:88px;margin:0 auto 14px;border-radius:26px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:2.5rem;font-weight:800;box-shadow:0 14px 34px rgba(0,0,0,.20)}
@@ -232,13 +240,13 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-nome-pet"></script>
-<script src="assets/version-check.js?v=20261216-atualizacao"></script>
+<script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.16";
+window.RETENLY_VERSION = "20261216.17";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -255,6 +263,7 @@ window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/,
   <div id="sessionBox" class="session">Piloto de 30 dias</div>
 </header>
 <div id="previewBar" class="preview-bar" role="status" hidden></div>
+<div id="queueFab" class="queue-fab" hidden></div>
 <div id="hotAlertBanner" class="hot-banner" role="alert" aria-live="polite" hidden></div>
 <div id="scheduledAlertBanner" class="scheduled-banner" role="alert" aria-live="polite" hidden></div>
 <main id="app" class="wrap"><p class="loading">Carregando o Retenly…</p></main>
@@ -283,7 +292,7 @@ function refreshPreviewBar(){
 }
 function enterMerchantPreview(){
   if(state.profile?.role!=='admin') return;
-  if(!state.merchant){ notify('Escolha um negócio antes: abra o comerciante que você quer enxergar e toque em "Ver como comerciante".'); state.tab='admin'; render(); return; }
+  if(!state.merchant){ notify('Escolha um negócio antes: abra o comerciante que você quer enxergar e toque em ⚙️ → Ver como comerciante.'); state.tab='admin'; render(); return; }
   state.previewMerchant=true; state.tab='painel'; render();
   notify('👁 Prévia ativa. Para voltar, toque em Sair na pílula no canto da tela.');
 }
@@ -1053,6 +1062,7 @@ function renderConnectionError(){
 }
 function render(){
   refreshPreviewBar();
+  if(typeof refreshQueueFab==='function') refreshQueueFab();
   refreshHotAlert();
   if(typeof refreshScheduledAlert==='function') refreshScheduledAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
@@ -1173,7 +1183,7 @@ function settingsMenuHtml(){
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
-    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}`:''}
+    ${isAdminView()?`<button type="button" role="menuitem" class="settings-item" onclick="closeSettingsMenu();enterMerchantPreview()"><span class="si-icon">👁</span><span class="si-main">Ver como comerciante<small>Prévia do painel dele</small></span><span class="si-arrow">›</span></button>`:''}`:''}
     <button type="button" role="menuitem" class="settings-item gear-logout" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>Encerrar sessão neste aparelho</small></span><span class="si-arrow">›</span></button>
   </div>`;
 }
@@ -3801,6 +3811,32 @@ async function buildQueue(campaignId){
 let sendListState={query:'',status:'pendente',limit:10};
 let skippedSendIds=[];
 function sendStatusLabel(st){return {pendente:'Pendente',enviado:'Enviado',cancelado:'Cancelado',respondido:'Respondido',falhou:'Falhou'}[String(st||'pendente').toLowerCase()]||st;}
+// ---------- Botão flutuante da fila de envios ----------
+// Pedido do dono: aviso da fila não ocupa espaço fixo na tela. Vira botão
+// flutuante discreto no canto inferior, com X para dispensar na sessão.
+// Dispensado, só volta se entrar pendente novo (contagem maior que a
+// dispensada naquele negócio) ou ao recarregar a página. O X não apaga a
+// fila nem marca nada. Na própria aba Envios ele some, para não cobrir as
+// ações da fila em modo foco.
+let queueFabDismissed={};
+function refreshQueueFab(){
+  const fab=document.getElementById('queueFab'); if(!fab) return 0;
+  const pending=(state.user&&state.merchant)?pendingQueue().length:0;
+  const dismissed=state.merchant?Number(queueFabDismissed[String(state.merchant.id)]||0):0;
+  const show=pending>0&&pending>dismissed&&state.tab!=='envios';
+  fab.hidden=!show;
+  fab.innerHTML=show?`<button type="button" class="queue-fab-main" onclick="openQueueFab()" aria-label="Abrir fila de envios, ${pending} pendente(s)">💬 Fila de envios<span class="queue-fab-count">${pending}</span></button><button type="button" class="queue-fab-close" onclick="dismissQueueFab(event)" aria-label="Fechar aviso da fila de envios" title="Fechar aviso">×</button>`:'';
+  return pending;
+}
+function dismissQueueFab(event){
+  if(event){event.preventDefault();event.stopPropagation();}
+  if(state.merchant) queueFabDismissed[String(state.merchant.id)]=pendingQueue().length;
+  refreshQueueFab();
+}
+function openQueueFab(){
+  sendListState={query:'',status:'pendente',limit:10};
+  setTab('envios');
+}
 function pendingQueue(){
   const current=currentCampaign();
   const pending=state.sends.filter(x=>String(x.status||'pendente').toLowerCase()==='pendente'&&current&&String(x.campaign_id||'')===String(current.id))
@@ -4429,8 +4465,6 @@ function settingsView(){
   if(settingsSection==='assinatura') return head('💳 Assinatura')+subscriptionSettingsHtml();
   if(settingsSection==='negocio') return head('🏪 Meu negócio')+businessSettingsHtml();
   if(settingsSection==='tutorial') return head('📘 Tutorial')+`<div class="card"><h2>📘 Tutorial</h2>${tutorialHtml()}</div>`;
-  if(settingsSection==='previa'&&isAdminView()) return head('👁 Ver como comerciante')
-    +`<div class="card"><h2>👁 Ver como comerciante</h2><p class="muted">Veja o painel exatamente como ${esc(m.business_name)} vê, sem nada de admin. É só prévia: salvar/alterar fica desativado. Para voltar, toque em Sair na pílula 👁 Prévia no canto da tela.</p><button type="button" onclick="enterMerchantPreview()">Entrar na prévia</button></div>`;
   const item=(section,icon,title,sub)=>`<button type="button" class="settings-item" onclick="openSettingsSection('${section}')"><span class="si-icon">${icon}</span><span class="si-main">${title}<small>${sub}</small></span><span class="si-arrow">›</span></button>`;
   return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Painel</button><h2>⚙️ Configurações</h2></div>
   <nav class="settings-menu" aria-label="Configurações">
@@ -4441,7 +4475,6 @@ function settingsView(){
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('negocio','🏪','Meu negócio',esc(m.business_name))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
-    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
     <button type="button" class="settings-item" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>${esc(state.user?.email||'Encerrar sessão neste aparelho')}</small></span><span class="si-arrow">›</span></button>
   </nav>`;
 }
@@ -4467,7 +4500,7 @@ function adminView(){
   const metricsTable = state.adminMetrics.length
     ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `<div class="notice" style="margin-bottom:16px"><strong>👁 Ver como comerciante</strong> — ${state.merchant?`veja o painel pelos olhos de <strong>${esc(state.merchant.business_name)}</strong>, sem abas nem selo de admin. Prévia só visual, escrita desativada.`:'abra um negócio abaixo primeiro e depois entre na prévia para ver o painel pelos olhos dele.'}<div style="margin-top:10px"><button type="button" onclick="enterMerchantPreview()">👁 Ver como comerciante</button></div></div>${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
+  return `${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
 async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
 function renderTerms(){

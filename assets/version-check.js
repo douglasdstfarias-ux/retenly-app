@@ -73,6 +73,7 @@
     shownFor = version;
 
     var bar = document.createElement('div');
+    bar.id = 'retenlyUpdateBanner';
     bar.setAttribute('role', 'alert');
     bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:200;' +
       'display:flex;gap:10px;align-items:center;flex-wrap:wrap;' +

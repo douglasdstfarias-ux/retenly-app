@@ -31,6 +31,17 @@ a{color:var(--brand)}
 .session{font-size:.9rem;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 .session button{min-height:40px;padding:7px 13px}
 .gear-btn{width:44px;height:44px;min-height:44px;padding:0;border-radius:999px;font-size:1.25rem;line-height:1;vertical-align:middle}
+.gear-wrap{position:relative;display:inline-block;vertical-align:middle}
+.gear-popover{position:absolute;top:calc(100% + 10px);right:0;width:min(300px,calc(100vw - 24px));background:#ffffff;color:#14231a;border:2px solid #0c5c3f;border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.38),0 4px 14px rgba(0,0,0,.22);z-index:200;overflow:hidden;text-align:left;transform-origin:top right;animation:gearPop .16s ease-out}
+.gear-popover[hidden]{display:none}
+.gear-popover-head{padding:12px 16px 8px;font-weight:800;font-size:.95rem;color:#0c5c3f;border-bottom:1px solid #d8e2d8;background:#eef4ee}
+.gear-popover .settings-item{min-height:52px;padding:10px 14px;background:#ffffff;color:#14231a;border-bottom:1px solid #e3ece3}
+.gear-popover .settings-item:last-child{border-bottom:0}
+.gear-popover .settings-item:active,.gear-popover .settings-item:hover{background:#eef4ee}
+.gear-popover .settings-item .si-main small{color:#5a6b5f}
+.gear-popover .settings-item .si-arrow{color:#5a6b5f}
+@keyframes gearPop{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
+@media(prefers-reduced-motion:reduce){.gear-popover{animation:none}}
 .settings-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 4px}.settings-head h2{margin:0;font-size:1.5rem}.settings-head button{margin:0}
 .hero{margin-top:18px;border-radius:24px;color:#f2f8f2;padding:30px 24px 26px;background:radial-gradient(560px 300px at 88% -10%,rgba(200,241,105,.35),transparent 60%),linear-gradient(135deg,#0a4630,#0c5c3f 55%,#0e6b47);box-shadow:var(--shadow)}
 .hero h1{font-size:clamp(1.8rem,5vw,2.9rem);margin:0 0 12px;max-width:22ch}
@@ -194,7 +205,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.6";
+window.RETENLY_VERSION = "20261216.7";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -948,7 +959,7 @@ function render(){
   refreshHotAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
   sessionBox.innerHTML = state.user
-    ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?' <button type="button" class="secondary gear-btn" aria-label="Configurações" title="Configurações" onclick="openSettings()">⚙️</button>':''} <button class="secondary" onclick="logout()">Sair</button>`
+    ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?` <span class="gear-wrap"><button type="button" id="gearBtn" class="secondary gear-btn" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="${settingsMenuOpen?'true':'false'}" onclick="toggleSettingsMenu(event)">⚙️</button>${settingsMenuHtml()}</span>`:''} <button class="secondary" onclick="logout()">Sair</button>`
     : 'Piloto de 30 dias';
   if(location.hash === '#termos') return renderTerms();
   if(!state.user) return renderAuth();
@@ -1045,7 +1056,48 @@ function tabs(){
   return `<nav class="tabs">${items.map(([id,label])=>`<button class="${state.tab===id?'active':''}" onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
 }
 let settingsSection='menu';
-function openSettings(section){ settingsSection=section||'menu'; setTab('ajustes'); }
+let settingsMenuOpen=false;
+function settingsMenuHtml(){
+  const item=(section,icon,title,sub)=>`<button type="button" role="menuitem" class="settings-item" onclick="chooseSettingsSection('${section}')"><span class="si-icon">${icon}</span><span class="si-main">${title}<small>${sub}</small></span><span class="si-arrow">›</span></button>`;
+  return `<div id="settingsPopover" class="gear-popover" role="menu" aria-label="Configurações" ${settingsMenuOpen?'':'hidden'}>
+    <div class="gear-popover-head">⚙️ Configurações</div>
+    ${item('notificacoes','🔔','Notificações',replyAlertModeLabel(replyAlertMode))}
+    ${item('idioma','🌐','Idioma','Português (Brasil)')}
+    ${item('suporte','🛟','Suporte','E-mail e chamado')}
+    ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
+    ${item('assinatura','💳','Assinatura','Plano e pagamento')}
+    ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
+    ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
+    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
+  </div>`;
+}
+function syncSettingsMenu(){
+  const pop=document.getElementById('settingsPopover');
+  if(pop) pop.hidden=!settingsMenuOpen;
+  const gear=document.getElementById('gearBtn');
+  if(gear) gear.setAttribute('aria-expanded',settingsMenuOpen?'true':'false');
+}
+function toggleSettingsMenu(event){
+  if(event) event.stopPropagation();
+  settingsMenuOpen=!settingsMenuOpen;
+  syncSettingsMenu();
+}
+function closeSettingsMenu(){
+  if(!settingsMenuOpen) return;
+  settingsMenuOpen=false;
+  syncSettingsMenu();
+}
+function chooseSettingsSection(section){
+  closeSettingsMenu();
+  openSettingsSection(section);
+}
+document.addEventListener('click',(event)=>{
+  if(settingsMenuOpen && !event.target.closest('.gear-wrap')) closeSettingsMenu();
+});
+document.addEventListener('keydown',(event)=>{
+  if(event.key==='Escape' && settingsMenuOpen){ closeSettingsMenu(); document.getElementById('gearBtn')?.focus(); }
+});
+function openSettings(section){ closeSettingsMenu(); settingsSection=section||'menu'; setTab('ajustes'); }
 function openSettingsSection(section){ settingsSection=section||'menu'; state.tab='ajustes'; render(); }
 async function setTab(tab){
   state.tab=tab;

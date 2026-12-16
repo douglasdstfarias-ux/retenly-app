@@ -27,3 +27,8 @@ selecionava no toque, tela antiga em cache). Não repetir.
    `index.html`.
 3. Depois do push, conferir a página ao vivo e confirmar que a versão
    nova é a que está no ar antes de pedir para alguém testar.
+
+## Regra permanente do Bio (16/12/2026)
+Aplicar sempre, sem o Bio precisar lembrar ou observar; na dúvida, perguntar antes:
+- Campo de nome/cliente/produto/serviço: opções a partir de 3 letras (lista própria tocável), busca sem acento e por partes, clique preenche os dados ligados (telefone/WhatsApp). Homônimo diferenciado pelo telefone; nome livre continua possível.
+- Redeployar a cópia estática retenly-app.pages.dev junto com cada publicação enquanto ela for o endereço temporário.

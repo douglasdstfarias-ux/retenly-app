@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.29";
+window.RETENLY_VERSION = "20261216.30";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -3441,7 +3441,7 @@ async function authorizePendingContacts(btn){
 // consentimento do prospect e NÃO conta no limite diário anti-banimento.
 // Envios normais continuam com toda a proteção (guardDirectWhatsApp /
 // guardQueueWhatsApp intactos).
-let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',clientName:'',elapsed:'',callFor:'',seen:'seen',message:'',messageDirty:false,contactId:''};
+let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',clientName:'',elapsed:'',callFor:'',seen:'seen',message:'',messageDirty:false,contactId:'',variation:0};
 function demoBusinessLabel(){
   // Vazio: genérico do segmento DELE — nunca o nome da pessoa.
   // Preenchido: como digitado, sem repetir artigo/preposição inicial.
@@ -3505,47 +3505,108 @@ function demoOpeningPhrase(example){
   if(!typed&&example&&owner) return demoSegmentPlace()+' do '+owner;
   return demoBusinessPhrase();
 }
-function demoExampleMessageText(){
+function demoCtaVariants(){
+  // Chamadas finais por segmento: mesma intenção, jeitos diferentes de
+  // falar — sem inventar preço, horário ou disponibilidade.
+  const kind=merchantSegmentKind(demoForm.segment);
+  return {
+    beleza:['Quer que eu reserve um horário pra você essa semana?','Me diz um dia bom pra você que eu já reservo seu horário.','Bora agendar essa semana? Me fala o melhor dia pra você.','Quer que eu veja um horário bom pra você?','É só me responder que eu ajeito um horário pra você.'],
+    estetica:['Quer que eu reserve um horário pra você essa semana?','Me diz um dia bom pra você que eu já reservo seu horário.','Bora agendar essa semana? Me fala o melhor dia pra você.','Quer que eu veja um horário bom pra você?','É só me responder que eu ajeito um horário pra você.'],
+    pet:['Quer que eu reserve um horário de banho/tosa pro seu pet essa semana?','Me diz um dia bom pra você que eu já reservo o horário do seu pet.','Bora agendar essa semana? Me fala o melhor dia pra você.','Quer que eu veja um horário bom pro seu pet?','É só me responder que eu ajeito um horário pra vocês.'],
+    oficina:['Quer que eu agende uma avaliação pra você essa semana?','Me diz um dia bom pra você que eu já agendo a avaliação.','Bora agendar essa semana? Me fala o melhor dia pra você.','Quer que eu veja um horário de avaliação pra você?','É só me responder que eu ajeito um horário pra você.'],
+    loja:['Quer que eu te mostre as novidades e separe algo pra você?','Me diz o que você procura que eu já separo pra você.','Bora resolver essa semana? Me fala um dia bom pra você passar aqui.','Quer que eu deixe tudo pronto pra você?','É só me responder que eu ajeito tudo pra você.'],
+    restaurante:['Quer fazer um pedido ou reservar uma mesa essa semana?','Me diz o que você vai querer que eu já deixo pronto.','Bora pedir essa semana? Me fala o que você quer.','Quer que eu reserve uma mesa pra você?','É só me responder que eu ajeito seu pedido.'],
+    servicos:['Quer que eu reserve um atendimento pra você essa semana?','Me diz um dia bom pra você que eu já reservo seu atendimento.','Bora agendar essa semana? Me fala o melhor dia pra você.','Quer que eu veja um horário bom pra você?','É só me responder que eu ajeito um horário pra você.']
+  }[kind];
+}
+function demoExampleVariations(){
+  // Cliente de exemplo: a mensagem que o cliente do prospect receberia.
+  // Cada variação é outro diálogo com a mesma pessoa — abertura, jeito
+  // de chamar e fechamento diferentes, mesmos dados.
   const client=String(demoForm.clientName||'').trim().split(' ')[0]
     ||String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
   const biz=demoOpeningPhrase(true);
   const product=demoLowerMid(demoForm.product);
   const elapsed=String(demoForm.elapsed||'').trim().replace(/^(faz|há|ha)\s+/i,'');
   const callFor=demoLowerMid(demoForm.callFor);
-  const copy=segmentCopy(null,demoForm.segment);
   const sair=' '+optoutFooter();
+  const ctas=demoCtaVariants();
   const fem=/a$/i.test(product.split(' ').pop()||'');
-  let middle='';
-  if(elapsed&&product) middle=`Faz ${elapsed} ${fem?'da sua':'do seu'} ${product}`;
-  else if(elapsed) middle=`Faz ${elapsed} da sua última visita`;
-  else if(product) middle=`Estou te chamando sobre ${product}`;
+  const tempo=elapsed&&product?`faz ${elapsed} ${fem?'da sua':'do seu'} ${product}`
+    :elapsed?`faz ${elapsed} da sua última visita`
+    :product?`estou te chamando sobre ${product}`:'estou te chamando pra saber como você está';
+  const tempoCap=tempo.charAt(0).toUpperCase()+tempo.slice(1);
+  let hora='';
   if(callFor){
-    const art=/^a\s+/i.test(callFor)?'d':(/^o\s+/i.test(callFor)?'d':(/(a|ção|dade|gem)$/i.test(callFor.split(' ').pop()||'')?'da ':'do '));
-    middle+=(middle?' — ':'')+`já está na hora ${art}${callFor}`;
+    const art=/^(a|o)\s+/i.test(callFor)?'d':(/(a|ção|dade|gem)$/i.test(callFor.split(' ').pop()||'')?'da ':'do ');
+    hora=`já está na hora ${art}${callFor}`;
   }
-  if(middle) middle+='. ';
-  return `Oi, ${client}! Aqui é ${biz}. ${middle}${copy.cta}${sair}`;
+  const meio=hora?`${tempoCap} — ${hora}.`:`${tempoCap}.`;
+  if(demoForm.seen==='unseen'){
+    const apresentar=product||callFor||'nosso trabalho';
+    return [
+      `Oi, ${client}! Aqui é ${biz}. Queria te apresentar ${apresentar}. ${ctas[0]}${sair}`,
+      `Oi, ${client}! É ${biz}. Posso te mostrar ${apresentar}? ${ctas[1]}${sair}`,
+      `Fala, ${client}! Aqui é ${biz}. Separei uma novidade pra você: ${apresentar}. Quer conhecer? ${ctas[2]}${sair}`,
+      `Oi, ${client}! Aqui é ${biz}. Estou te chamando pra te apresentar ${apresentar}, sem compromisso. ${ctas[3]}${sair}`,
+      `Oi, ${client}! Aqui é ${biz}. Já conhece ${apresentar}? Queria te mostrar como funciona. ${ctas[4]}${sair}`
+    ];
+  }
+  return [
+    `Oi, ${client}! Aqui é ${biz}. ${meio} ${ctas[0]}${sair}`,
+    `Oi, ${client}! É ${biz}. Estou te chamando porque ${tempo}${hora?' e '+hora:''}. ${ctas[1]}${sair}`,
+    `${client}, tudo bem? Aqui é ${biz}. Passando pra te lembrar: ${tempo}${hora?' — '+hora:''}. ${ctas[2]}${sair}`,
+    `Oi, ${client}! Saudades de você por aqui. Aqui é ${biz}. ${meio} Que tal voltar essa semana? ${ctas[3]}${sair}`,
+    `Fala, ${client}! Aqui é ${biz}. Estou te chamando pra gente não deixar passar: ${tempo}${hora?' — '+hora:''}. ${ctas[4]}${sair}`
+  ];
 }
-function demoMessageText(){
+function demoVariations(){
   if(String(demoForm.clientName||'').trim()||String(demoForm.elapsed||'').trim()||String(demoForm.callFor||'').trim())
-    return demoExampleMessageText();
+    return demoExampleVariations();
   const first=String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
   const biz=demoOpeningPhrase(false);
   const kind=merchantSegmentKind(demoForm.segment);
   const jaViu=demoForm.seen!=='unseen';
   const product=String(demoForm.product||'').trim();
   const sair=' '+optoutFooter();
+  const ctas=demoCtaVariants();
   if(kind==='loja'){
     const ref=demoProductRef();
-    return jaViu
-      ? `Fala, ${first}! Aqui é ${biz}. ${ref.seen} continua por aqui. Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
-      : `Fala, ${first}! Aqui é ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`;
+    const visto=ref.seen.charAt(0).toLowerCase()+ref.seen.slice(1);
+    return jaViu?[
+      `Fala, ${first}! Aqui é ${biz}. ${ref.seen} continua por aqui. Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`,
+      `Fala, ${first}! É ${biz}. Estou te chamando porque ${visto} continua por aqui. Quer passar aqui essa semana pra gente resolver?${sair}`,
+      `Oi, ${first}! Aqui é ${biz}. Passando pra saber se você ainda está pensando em ${visto.replace(/ que você viu$/,'')}. Posso deixar tudo pronto pra você.${sair}`,
+      `Fala, ${first}! Aqui é ${biz}. Não esqueci de você: ${visto} segue por aqui. Bora fechar? Me diz um dia bom pra você.${sair}`,
+      `Oi, ${first}! Aqui é ${biz}. Se ainda fizer sentido pra você, ${visto} continua por aqui. ${ctas[3]}${sair}`
+    ]:[
+      `Fala, ${first}! Aqui é ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`,
+      `Fala, ${first}! É ${biz}. Posso te mostrar ${ref.unseen}? ${ctas[1]}${sair}`,
+      `Oi, ${first}! Aqui é ${biz}. Separei uma novidade pra você: ${ref.unseen}. Quer conhecer? ${ctas[2]}${sair}`,
+      `Fala, ${first}! Aqui é ${biz}. Estou te chamando pra te apresentar ${ref.unseen}, sem compromisso. ${ctas[3]}${sair}`,
+      `Oi, ${first}! Aqui é ${biz}. Já conhece ${ref.unseen}? Queria te mostrar como funciona. ${ctas[4]}${sair}`
+    ];
   }
-  const copy=segmentCopy(null,demoForm.segment);
   const sobre=product?('sobre '+demoLowerMid(product)):'sobre o que conversamos';
-  return jaViu
-    ? `Oi, ${first}! Aqui é ${biz}. Como combinamos, estou te chamando ${sobre}. ${copy.cta}${sair}`
-    : `Oi, ${first}! Aqui é ${biz}. Queria te apresentar ${product?demoLowerMid(product):'nosso trabalho'}. ${copy.cta}${sair}`;
+  const apresentar=product?demoLowerMid(product):'nosso trabalho';
+  return jaViu?[
+    `Oi, ${first}! Aqui é ${biz}. Como combinamos, estou te chamando ${sobre}. ${ctas[0]}${sair}`,
+    `Oi, ${first}! É ${biz}. Estou te chamando ${sobre}, como a gente conversou. ${ctas[1]}${sair}`,
+    `Fala, ${first}! Aqui é ${biz}. Passando pra retomar nosso assunto ${sobre}. ${ctas[2]}${sair}`,
+    `Oi, ${first}! Aqui é ${biz}. Lembrei de você e do que conversamos ${sobre}. Bora resolver essa semana? ${ctas[3]}${sair}`,
+    `Oi, ${first}! Aqui é ${biz}. Só pra não deixar passar: estou te chamando ${sobre}. ${ctas[4]}${sair}`
+  ]:[
+    `Oi, ${first}! Aqui é ${biz}. Queria te apresentar ${apresentar}. ${ctas[0]}${sair}`,
+    `Oi, ${first}! É ${biz}. Posso te mostrar ${apresentar}? ${ctas[1]}${sair}`,
+    `Fala, ${first}! Aqui é ${biz}. Separei uma novidade pra você: ${apresentar}. Quer conhecer? ${ctas[2]}${sair}`,
+    `Oi, ${first}! Aqui é ${biz}. Estou te chamando pra te apresentar ${apresentar}, sem compromisso. ${ctas[3]}${sair}`,
+    `Oi, ${first}! Aqui é ${biz}. Já conhece ${apresentar}? Queria te mostrar como funciona. ${ctas[4]}${sair}`
+  ];
+}
+function demoMessageText(){
+  const variations=demoVariations();
+  const idx=((demoForm.variation||0)%variations.length+variations.length)%variations.length;
+  return variations[idx];
 }
 function demoWhatsAppHref(){
   const n=normalizePhoneBR(demoForm.phone);
@@ -3576,14 +3637,18 @@ function refreshDemoPreview(force){
   }
   const link=document.getElementById('demoWhatsAppLink');
   if(link) link.href=demoWhatsAppHref();
+  const counter=document.getElementById('demoVariationCounter');
+  if(counter) counter.textContent='Variação '+(((demoForm.variation||0)%5)+1)+' de 5 — toque em “Gerar outro diálogo” para outra redação com os mesmos dados.';
 }
 function updateDemoField(field,value){
   demoForm[field]=value;
   if(field==='message') demoForm.messageDirty=true;
+  else if(field!=='phone') demoForm.variation=0;
   refreshDemoPreview();
 }
 function setDemoSeen(value){
   demoForm.seen=value==='unseen'?'unseen':'seen';
+  demoForm.variation=0;
   document.querySelectorAll('.demo-seen-btn').forEach(b=>{
     const active=(b.dataset.seen===demoForm.seen);
     b.classList.toggle('active',active);
@@ -3592,12 +3657,17 @@ function setDemoSeen(value){
   refreshDemoPreview();
 }
 function regenerateDemoMessage(){
-  // Clique explícito autoriza sobrescrever até edição manual: lê os
-  // campos atuais da tela e regenera a prévia sempre.
+  // Cada clique gera OUTRO diálogo com o mesmo profissional/cliente:
+  // avança para a próxima variação (sem repetir a anterior, cicla).
+  // Clique explícito autoriza sobrescrever até edição manual. Se os
+  // campos da tela mudaram sem disparar evento, volta à variação 1.
+  const before=JSON.stringify([demoForm.name,demoForm.business,demoForm.segment,demoForm.product,demoForm.clientName,demoForm.elapsed,demoForm.callFor]);
   syncDemoFormFromDom();
+  const after=JSON.stringify([demoForm.name,demoForm.business,demoForm.segment,demoForm.product,demoForm.clientName,demoForm.elapsed,demoForm.callFor]);
+  demoForm.variation=before===after?((demoForm.variation||0)+1)%5:0;
   demoForm.messageDirty=false;
   refreshDemoPreview(true);
-  notify('Prévia gerada de novo no segmento escolhido. Pode editar antes de abrir no WhatsApp.');
+  notify('Variação '+(((demoForm.variation||0)%5)+1)+' de 5 gerada. Toque de novo para outro diálogo, ou edite antes de abrir no WhatsApp.');
 }
 function guardDemoWhatsApp(event){
   // Demonstração do admin: sem limite diário, sem consentimento e sem
@@ -3676,6 +3746,7 @@ function selectDemoClient(contactId){
     ? '⚠️ Esse contato pediu SAIR — confira antes de mandar qualquer mensagem para ele.'
     : 'Dados preenchidos dos seus contatos: '+demoForm.name+' · '+demoForm.phone+'. Pode editar qualquer campo.';
   hideDemoClientSuggestions();
+  demoForm.variation=0;
   // Regenera a prévia com o nome (se não houver edição manual) e o link.
   refreshDemoPreview();
   document.getElementById('demoProduct')?.focus();
@@ -3736,9 +3807,10 @@ function demoMessageHtml(){
       </div>
     </div>
     <label>Prévia da mensagem (pode editar)<textarea id="demoMessage" style="min-height:110px" oninput="updateDemoField('message',this.value)">${esc(demoForm.message)}</textarea></label>
+    <p class="muted" id="demoVariationCounter" style="margin:4px 0 8px">Variação ${((demoForm.variation||0)%5)+1} de 5 — toque em “Gerar outro diálogo” para outra redação com os mesmos dados.</p>
     <div class="row">
       <a class="btn" id="demoWhatsAppLink" ${waAttrs()} href="${esc(demoWhatsAppHref())}" onclick="return guardDemoWhatsApp(event)">Abrir no WhatsApp</a>
-      <button type="button" class="secondary" onclick="regenerateDemoMessage()">Gerar prévia de novo</button>
+      <button type="button" class="secondary" onclick="regenerateDemoMessage()">Gerar outro diálogo</button>
     </div>
   </div>`;
 }

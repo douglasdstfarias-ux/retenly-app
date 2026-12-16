@@ -120,6 +120,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .checklist{display:grid;gap:8px;margin-top:12px}.check-step{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.check-step.done{opacity:.78}.check-mark{width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);font-weight:900}.check-step.done .check-mark{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.check-step strong{display:block;line-height:1.25}.check-step small{color:var(--muted)}.check-step button{margin:0;min-height:38px;padding:7px 11px}.funnel{display:grid;gap:8px;margin-top:12px}.funnel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.funnel-row strong{display:block}.funnel-row small{color:var(--muted)}.funnel-value{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}.funnel-rate{display:block;font-size:.78rem;color:var(--muted);font-weight:700}@media(max-width:760px){.check-step{grid-template-columns:34px minmax(0,1fr)}.check-step button{grid-column:2;width:100%}}
 </style>
 <script src="assets/supabase.js"></script>
+<script src="assets/service-cycles.js"></script>
 <script>
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
@@ -147,7 +148,7 @@ const app = document.getElementById('app');
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
 const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'' };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -433,6 +434,13 @@ async function loadMerchantData(mid){
     sb.from('appointments').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500)
   ]);
   state.contacts=contacts.data||[]; state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
+  // Histórico de serviços (migração 006): se a tabela ainda não existir,
+  // o painel de retornos usa contacts/appointments e nada quebra.
+  try{
+    const history=await sb.from('service_history').select('*').eq('merchant_id',mid).order('performed_at',{ascending:false}).limit(500);
+    state.serviceHistory=history.error?[]:(history.data||[]);
+    state.serviceHistoryAvailable=!history.error;
+  }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
 }
 function metrics(){
   const funnel=funnelMetrics();
@@ -442,7 +450,7 @@ function metrics(){
     sent:funnel.sent,
     replies:state.replies.length,
     quero:state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').length,
-    appointments:state.appointments.filter(a=>!['cancelado'].includes(String(a.status||'').toLowerCase())).length,
+    appointments:state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())).length,
     attended:state.appointments.filter(a=>a.status==='atendido').length,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
     revenue:funnel.revenue,
@@ -462,7 +470,7 @@ function funnelMetrics(){
   const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
   const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
-  const appointmentRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado');
+  const appointmentRows=state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase()));
   const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido');
   const sales=confirmedSales();
   return {
@@ -657,14 +665,16 @@ function registrationSource(c){
 }
 function contactRecoveryClass(c){
   const explicit=String(c?.recovery_status||'').toLowerCase();
-  const attended=state.appointments.some(a=>a.contact_id===c.id&&String(a.status||'').toLowerCase()==='atendido');
+  const attended=state.appointments.some(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase()));
   const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
   const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
-  if(attended||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
+  const days=daysWithoutReturn(c);
+  // Serviço antigo registrado no histórico não é "recuperado": se a última
+  // visita já passou de 30 dias, o cliente voltou a ficar inativo.
+  if((attended&&(days===null||days<30))||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
   const cutoff=Date.now()-30*86400000;
   const activeSend=state.sends.some(x=>x.contact_id===c.id&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
   const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase()));
-  const days=daysWithoutReturn(c);
   if(activeSend||activeAppointment||(days!==null&&days<30))return 'em_acompanhamento';
   if(days!==null&&days>=30)return 'inatividade_confirmada';
   return 'historico_desconhecido';
@@ -788,12 +798,117 @@ function dashboardView(m){
   </div>
   ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
   ${activationChecklistHtml()}
+  ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
 }
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
   const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy();
   return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. Se não quiser receber, responde ${m.optout_keyword||'SAIR'}.`;
+}
+
+// ---------- Retornos por serviço (ciclo por serviço + profissional) ----------
+function serviceReturnsData(){
+  const lib=window.RetenlyServiceCycles;
+  if(!lib) return [];
+  return lib.buildServiceReturns(state.contacts,{history:state.serviceHistory,appointments:state.appointments});
+}
+function serviceReturnStatusBadge(ret){
+  if(ret.status==='vencido') return `<span class="badge hot">vencido há ${ret.overdueDays} dia(s)</span>`;
+  if(ret.status==='vencendo') return `<span class="badge warn-badge">vence em ${ret.dueInDays} dia(s)</span>`;
+  return `<span class="badge ok">em dia · volta em ${ret.dueInDays} dia(s)</span>`;
+}
+function registerServiceFormHtml(){
+  const lib=window.RetenlyServiceCycles;
+  const clients=state.contacts.filter(c=>c.consent_status!=='optout').slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
+  const services=lib?lib.SERVICE_CYCLES.map(x=>`<option value="${esc(x.label)}"></option>`).join(''):'';
+  return `<details class="fold" style="margin-top:14px"><summary>Registrar serviço realizado</summary>
+  <form style="margin-top:10px" onsubmit="registerService(event)">
+    <p class="muted">Ex.: Maria fez progressiva com a Ana hoje. O Retenly guarda serviço, profissional e data — e daqui a 60 dias ela aparece aqui para a chamada de retoque de raiz.</p>
+    <div class="split">
+      <label>Cliente<select name="contact_id" required><option value="">Escolha o cliente</option>${clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(formatPhoneBR(c.phone))}</option>`).join('')}</select></label>
+      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="Ex.: Progressiva, Corte, Coloração" required><datalist id="serviceCycleOptions">${services}</datalist></label>
+      <label>Profissional<input name="professional_name" placeholder="Ex.: Ana"></label>
+      <label>Data<input name="performed_at" type="date" value="${today()}" required></label>
+      <label>Valor (R$, opcional)<input name="value" type="number" step="0.01" min="0" placeholder="0,00"></label>
+    </div>
+    <button>Salvar serviço e programar retorno</button>
+  </form></details>`;
+}
+function serviceReturnsHtml(){
+  const lib=window.RetenlyServiceCycles;
+  if(!lib) return '';
+  const rows=serviceReturnsData();
+  const vencidos=rows.filter(x=>x.ret.status==='vencido').length;
+  const vencendo=rows.filter(x=>x.ret.status==='vencendo').length;
+  const visible=rows.slice(0,20);
+  const list=visible.map(({contact:c,ret})=>`<div class="return-row">
+    <div class="return-main">
+      <div class="return-name" title="${esc(c.name)}">${esc(c.name)}</div>
+      <div class="return-meta">
+        ${serviceReturnStatusBadge(ret)}
+        <span>${esc(ret.serviceName)}${ret.professional?' com '+esc(ret.professional):''}</span>
+        <span>último em ${esc(String(ret.lastDate).split('-').reverse().join('/'))} · há ${ret.daysSince} dia(s)</span>
+        <span>ciclo de ${ret.cycleDays} dias · chamada: ${esc(ret.cycle.returnLabel)}</span>
+      </div>
+    </div>
+    <div class="return-actions">
+      <a class="btn" ${waAttrs()} href="${waLink(c.phone,lib.serviceReturnMessage(c,ret,state.merchant))}">WhatsApp</a>
+    </div>
+  </div>`).join('');
+  return `<div class="card" style="margin-top:16px"><h2>Retornos por serviço</h2>
+  <p class="muted">O Retenly cruza o último serviço, o profissional e a data para saber quem já passou do ciclo de retorno — ex.: progressiva há 2 meses vira chamada para retoque de raiz. Só clientes autorizados entram; quem pediu SAIR nunca aparece. ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias.</p>
+  ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço realizado abaixo (ou cadastre último serviço + data no cliente) e o ciclo aparece aqui automaticamente.</p>'}
+  ${registerServiceFormHtml()}
+  </div>`;
+}
+async function registerService(e){
+  e.preventDefault();
+  const f=new FormData(e.target);
+  const contact=state.contacts.find(c=>c.id===f.get('contact_id'));
+  const service=String(f.get('service_name')||'').trim();
+  const professional=String(f.get('professional_name')||'').trim();
+  const performedAt=String(f.get('performed_at')||today()).slice(0,10);
+  const valueCents=Math.round(Number(String(f.get('value')||'0').replace(',','.'))*100)||0;
+  if(!contact||!service) return notify('Escolha o cliente e informe o serviço realizado.');
+  const btn=e.target.querySelector('button'); if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  try{
+    // Histórico completo (migração 006). Se a tabela ainda não existir,
+    // ignora e segue com appointments + contacts, sem quebrar o registro.
+    try{
+      const hist=await sb.from('service_history').insert({merchant_id:state.merchant.id,contact_id:contact.id,professional_name:professional||null,service_name:service,performed_at:performedAt,value_cents:valueCents});
+      if(!hist.error) state.serviceHistoryAvailable=true;
+    }catch(err){ /* fallback gracioso */ }
+    // Registro no histórico de atendimentos. Status "realizado" não conta
+    // como receita recuperada; bancos antigos sem esse status caem para
+    // "atendido" com valor zero, pelo mesmo motivo.
+    const serviceLabel=professional?`${service} — com ${professional}`:service;
+    const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents};
+    if(state.appointments.some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name'))) apptRow.professional_name=professional||null;
+    let appt=await sb.from('appointments').insert(apptRow);
+    if(appt.error){
+      const retry={...apptRow,status:'atendido',revenue_cents:0};
+      delete retry.professional_name;
+      appt=await sb.from('appointments').insert(retry);
+    }
+    if(appt.error) throw appt.error;
+    // Snapshot no cliente: é o que alimenta o próximo ciclo de retorno.
+    const patch={last_service:service,last_visit_date:performedAt};
+    if(hasContactColumn('last_visit_quality')) patch.last_visit_quality='confirmada';
+    if(professional&&hasContactColumn('professional_name')) patch.professional_name=professional;
+    if(valueCents>0) patch.expected_value_cents=valueCents;
+    let upd=await sb.from('contacts').update(patch).eq('id',contact.id).eq('merchant_id',state.merchant.id);
+    if(upd.error&&isMissingColumnError(upd.error)){
+      upd=await sb.from('contacts').update({last_service:service,last_visit_date:performedAt}).eq('id',contact.id).eq('merchant_id',state.merchant.id);
+    }
+    if(upd.error) throw upd.error;
+    await loadMerchantData(state.merchant.id); render();
+    const cycle=window.RetenlyServiceCycles?.findServiceCycle(service);
+    notify(cycle?`Serviço registrado. ${contact.name.split(' ')[0]} volta para a lista em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:'Serviço registrado no histórico do cliente.');
+  }catch(err){
+    if(btn){btn.disabled=false;btn.textContent='Salvar serviço e programar retorno';}
+    notify(err.message||'Não consegui registrar o serviço. Tente de novo.');
+  }
 }
 // ---------- Importação em lote de clientes ----------
 let importPreview = null; // {rows:[], sourceLabel:''} — prévia antes de salvar
@@ -1869,8 +1984,8 @@ function appointmentResultsHtml(){
   const q=appointmentListState.query.trim().toLowerCase();
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,appointmentListState.limit);
-  const rows=visible.map(a=>{const confirmed=String(a.status||'').toLowerCase()==='atendido';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed?'ok':''}">${esc(a.status)}</span><span>${confirmed?'receita confirmada':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
+  const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'valor do serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}

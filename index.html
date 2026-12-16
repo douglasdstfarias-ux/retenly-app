@@ -79,7 +79,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .badge.hot{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 .badge.ok{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .badge.warn-badge{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
-.notice{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:var(--radius);padding:16px 18px;font-size:.96rem}
+.antiban-box{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:14px;padding:12px 14px;margin:12px 0}.antiban-box strong{display:block;margin-bottom:4px}.antiban-box ul{margin:6px 0 0;padding-left:18px}.antiban-box li{margin:2px 0}.notice{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);border-radius:var(--radius);padding:16px 18px;font-size:.96rem}
 .notice.success{border-color:var(--brand);background:var(--surface2);color:var(--ink)}
 .row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .foot{color:var(--muted);font-size:.9rem;text-align:center;padding:28px 16px 34px}
@@ -156,11 +156,12 @@ body.previewing .hot-banner{top:132px}
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
 <script src="assets/version-check.js?v=20261216-atualizacao"></script>
+<script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.2";
+window.RETENLY_VERSION = "20261216.3";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1139,7 +1140,7 @@ function returnListResultsHtml(){
       </div>
     </div>
     <div class="return-actions">
-      <a class="btn" ${waAttrs()} href="${waLink(c.phone,defaultMessage(c))}">WhatsApp</a>
+      <a class="btn" ${waAttrs()} href="${waLink(c.phone,defaultMessage(c))}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a>
       <button type="button" class="secondary" onclick="editContact('${c.id}')">Editar</button>
       <button type="button" class="secondary" onclick="setConsent('${c.id}','optout')">SAIR</button>
     </div>
@@ -1442,7 +1443,7 @@ function serviceReturnsHtml(){
       </div>
     </div>
     <div class="return-actions">
-      <a class="btn" ${waAttrs()} href="${waLink(c.phone,lib.serviceReturnMessage(c,ret,state.merchant))}">WhatsApp</a>
+      <a class="btn" ${waAttrs()} href="${waLink(c.phone,lib.serviceReturnMessage(c,ret,state.merchant))}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a>
     </div>
   </div>`).join('');
   const profile=lib.resolveSegmentProfile(state.merchant?.segment);
@@ -2250,6 +2251,105 @@ async function setConsent(id,status){
   await loadMerchantData(state.merchant.id);render();
 }
 
+// ---------- Proteção anti-banimento do número do comerciante ----------
+// O número é do comércio dele: só autorizado entra, teto diário com
+// aquecimento, intervalo mínimo por cliente e pausa se SAIR subir.
+// Sem botão de forçar: pendente e SAIR nunca entram na fila.
+function antiBanLib(){ return window.RetenlyAntiBan || null; }
+function antiBanSettingsKey(){ return 'retenlyAntiBan:'+(state.merchant?.id||'sem-negocio'); }
+function antiBanSettings(){
+  const lib=antiBanLib();
+  let raw=null;
+  try{ raw=JSON.parse(localStorage.getItem(antiBanSettingsKey())||'null'); }catch(e){}
+  const base=lib?lib.normalizeSettings(raw):{dailyLimit:50,cooldownDays:15,batchLimit:10};
+  return base;
+}
+function saveAntiBanSettings(next){
+  const lib=antiBanLib();
+  const clean=lib?lib.normalizeSettings(next):next;
+  try{ localStorage.setItem(antiBanSettingsKey(),JSON.stringify(clean)); }catch(e){}
+  return clean;
+}
+function antiBanAckKey(campaignId){ return 'retenlyAntiBanAck:'+(state.merchant?.id||'')+':'+(campaignId||'geral'); }
+function antiBanAcknowledgedAt(campaignId){
+  try{ return localStorage.getItem(antiBanAckKey(campaignId))||''; }catch(e){ return ''; }
+}
+function merchantSends(){ return state.sends.filter(x=>!state.merchant?.id||!x.merchant_id||x.merchant_id===state.merchant.id); }
+function antiBanLimits(){
+  const lib=antiBanLib(); const sends=merchantSends();
+  if(!lib) return {settings:antiBanSettings(),warmup:{label:'protegido',cap:50,stage:4},dailyLimit:50,batchLimit:10,cooldownDays:15};
+  return lib.effectiveLimits(antiBanSettings(),state.merchant,sends,state.replies,Date.now());
+}
+function antiBanSafety(campaignId){
+  const lib=antiBanLib();
+  if(!lib) return {paused:false,reasons:[],message:''};
+  return lib.safetyPause(state.replies,merchantSends(),{campaignId:campaignId||null,acknowledgedAt:antiBanAcknowledgedAt(campaignId)});
+}
+function antiBanUsage(){ const lib=antiBanLib(); return lib?lib.dailyUsage(merchantSends(),Date.now()):{sentToday:0,pending:0,reserved:0}; }
+function antiBanAllowance(campaignId){
+  const lib=antiBanLib(); const limits=antiBanLimits(); const usage=antiBanUsage(); const safety=antiBanSafety(campaignId);
+  const allowance=lib?lib.queueAllowance(limits,usage,safety):{allowed:limits.batchLimit,remainingToday:limits.dailyLimit,paused:false,message:''};
+  return {limits,usage,safety,allowance};
+}
+function antiBanEducationHtml(){
+  return `<div class="antiban-box"><strong>🛡️ Protegendo seu número do WhatsApp</strong>
+  <ul><li>Só chame quem <strong>autorizou</strong> — pendente e quem pediu SAIR ficam fora, sem exceção.</li>
+  <li>Mensagem pessoal, com nome do cliente e do seu negócio. Nada de lista comprada.</li>
+  <li>Envie em <strong>horário comercial</strong>, em lotes pequenos. Pressa e volume alto são o que faz o WhatsApp bloquear número.</li></ul></div>`;
+}
+function antiBanStatusHtml(campaignId){
+  const {limits,usage,safety,allowance}=antiBanAllowance(campaignId);
+  const warm=limits.warmup;
+  let html=`<div class="antiban-box"><strong>🛡️ Proteção do número: ${esc(warm.label)}</strong>
+  Hoje: ${usage.sentToday} enviada(s) + ${usage.pending} na fila de um limite de ${limits.dailyLimit}/dia. Lote de até ${limits.batchLimit} por vez e pelo menos ${limits.cooldownDays} dias entre chamadas para o mesmo cliente.${warm.stage<4?' Negócio novo começa devagar e o limite sobe sozinho com uso sem reclamação — é o aquecimento do número.':''}`;
+  if(safety.paused){
+    html+=`<p style="margin:8px 0 0"><strong>⏸️ ${esc(safety.message)}</strong></p>
+    <p style="margin:6px 0">Antes de continuar: confira se a base é só de clientes seus que autorizaram, deixe a mensagem mais pessoal e reduza o lote. Depois confirme a revisão:</p>
+    <button type="button" onclick="resumeAntiBan('${campaignId||''}')">Revisei mensagem e base — continuar com cuidado</button>`;
+  }else if(allowance.paused){
+    html+=`<p style="margin:8px 0 0"><strong>⏸️ ${esc(allowance.message)}</strong></p>`;
+  }
+  return html+'</div>';
+}
+function resumeAntiBan(campaignId){
+  if(typeof previewWriteBlocked==='function'&&previewWriteBlocked())return;
+  try{ localStorage.setItem(antiBanAckKey(campaignId||null),new Date().toISOString()); }catch(e){}
+  notify('Revisão registrada. Volte com lote pequeno e só para quem autorizou — se o SAIR subir de novo, o Retenly pausa outra vez.');
+  render();
+}
+function guardDirectWhatsApp(contactId,event){
+  const contact=state.contacts.find(c=>String(c.id)===String(contactId));
+  const lib=antiBanLib();
+  if(!contact||!lib)return true;
+  const sends=merchantSends();
+  const check=lib.contactEligibility(contact,{now:Date.now(),cooldownDays:antiBanLimits().cooldownDays,pendingIds:new Set(),lastContact:lib.lastContactById(sends)});
+  const {safety,allowance}=antiBanAllowance(null);
+  let blocked='';
+  if(!check.ok&&check.reason!=='na-fila')blocked=check.message+' Para proteger seu número, essa chamada fica bloqueada aqui.';
+  else if(safety.paused)blocked=safety.message;
+  else if(allowance.remainingToday<=0)blocked=allowance.message;
+  if(blocked){ if(event)event.preventDefault(); notify(blocked); return false; }
+  return true;
+}
+function guardQueueWhatsApp(sendId,event){
+  const send=state.sends.find(x=>String(x.id)===String(sendId));
+  if(!send)return true;
+  const contact=state.contacts.find(c=>String(c.id)===String(send.contact_id));
+  if(contact&&String(contact.consent_status||'').toLowerCase()!=='autorizado'){
+    if(event)event.preventDefault();
+    notify('Esse cliente não está autorizado (pendente ou pediu SAIR), então não pode receber a chamada. Ele sai da fila para proteger seu número.');
+    return false;
+  }
+  const {safety,usage,limits}=antiBanAllowance(send.campaign_id);
+  if(safety.paused){ if(event)event.preventDefault(); notify(safety.message); return false; }
+  if(usage.sentToday>=limits.dailyLimit){
+    if(event)event.preventDefault();
+    notify('Limite de hoje atingido ('+limits.dailyLimit+' chamadas). Continue amanhã para proteger seu número de bloqueio.');
+    return false;
+  }
+  return true;
+}
+
 let campaignSegmentTag='';
 let campaignSegmentDays=0;
 function contactTags(c){return String(c.tags||'').split(/[,;|]/).map(t=>t.trim()).filter(Boolean)}
@@ -2280,7 +2380,7 @@ try{campaignBatchLimits=JSON.parse(localStorage.getItem('retenlyCampaignBatchLim
 function normalizeBatchLimit(value){
   const n=parseInt(value,10);
   if(!Number.isFinite(n)||n<1)return 10;
-  return Math.min(n,500);
+  return Math.min(n,25); // lote pequeno protege o número
 }
 function campaignBatchLimitFor(campaign){
   if(!campaign)return campaignBatchLimit;
@@ -2325,32 +2425,46 @@ function recentMerchantContactIds(){
   });
   return ids;
 }
-function queuePlanForSegment(tag,days,limit){
+function queuePlanForSegment(tag,days,limit,campaignId){
+  const lib=antiBanLib();
   const authorized=prioritizedAuthorizedSegment(tag,days);
-  const excludedIds=recentMerchantContactIds();
-  const available=authorized.filter(c=>!excludedIds.has(c.id));
-  const cleanLimit=normalizeBatchLimit(limit);
-  return {authorized,available,batch:available.slice(0,cleanLimit),excluded:authorized.length-available.length,limit:cleanLimit};
+  const sends=merchantSends();
+  const limits=antiBanLimits();
+  const ctx={now:Date.now(),cooldownDays:limits.cooldownDays,pendingIds:lib?lib.pendingContactIds(sends):new Set(),lastContact:lib?lib.lastContactById(sends):new Map()};
+  const reasons={recente:0,'na-fila':0,pendente:0,sair:0};
+  const available=authorized.filter(c=>{
+    if(!lib)return true;
+    const check=lib.contactEligibility(c,ctx);
+    if(!check.ok&&reasons[check.reason]!==undefined)reasons[check.reason]++;
+    return check.ok;
+  });
+  const {usage,safety,allowance}=antiBanAllowance(campaignId);
+  const cleanLimit=Math.min(normalizeBatchLimit(limit),allowance.allowed);
+  return {authorized,available,batch:available.slice(0,cleanLimit),excluded:authorized.length-available.length,limit:cleanLimit,reasons,limits,usage,safety,allowance};
 }
 function queuePlan(campaign){
-  return queuePlanForSegment(campaign.segment_tag,campaign.segment_days,campaignBatchLimitFor(campaign));
+  return queuePlanForSegment(campaign.segment_tag,campaign.segment_days,campaignBatchLimitFor(campaign),campaign.id);
 }
 function queuePlanText(campaign){
   const plan=queuePlan(campaign);
+  if(plan.safety?.paused)return '⏸️ '+plan.safety.message;
   let text='Vai gerar fila para '+plan.batch.length+' de '+plan.authorized.length+' autorizados';
-  if(plan.excluded>0)text+=' · '+plan.excluded+' já tratado(s) ou na fila nos últimos 30 dias ficam fora deste lote';
-  if(plan.available.length>plan.batch.length)text+=' · depois dá para gerar o próximo lote';
+  if(plan.reasons?.recente>0)text+=' · '+plan.reasons.recente+' chamado(s) há menos de '+plan.limits.cooldownDays+' dias esperam o intervalo';
+  if(plan.reasons?.['na-fila']>0)text+=' · '+plan.reasons['na-fila']+' já na fila';
+  text+=' · hoje '+plan.usage.sentToday+' enviada(s) + '+plan.usage.pending+' na fila, limite '+plan.limits.dailyLimit+'/dia';
+  if(plan.allowance?.paused)text+=' · limite de hoje atingido, a fila pausa até amanhã para proteger seu número';
+  else if(plan.available.length>plan.batch.length)text+=' · depois dá para gerar o próximo lote';
   return text;
 }
 function batchSelectorHtml(campaign){
   const limit=campaign?campaignBatchLimitFor(campaign):campaignBatchLimit;
-  const options=[5,10,20,50];
+  const options=[5,10,20,25];
   const chips=options.map(n=>campaign
     ? `<button type="button" class="tag-chip ${limit===n?'active':''}" onclick="setExistingCampaignBatchLimit('${campaign.id}',${n})">${n}</button>`
     : `<button type="button" class="tag-chip ${limit===n?'active':''}" data-batch-limit="${n}" onclick="setCampaignBatchLimit(${n})">${n}</button>`).join('');
   const custom=campaign
-    ? `<label class="batch-custom">Outro<input type="number" min="1" max="500" step="1" value="${options.includes(limit)?'':limit}" placeholder="Ex.: 15" oninput="setExistingCampaignBatchLimit('${campaign.id}',this.value,false)"></label>`
-    : `<label class="batch-custom">Outro<input id="batchCustomLimit" type="number" min="1" max="500" step="1" value="${options.includes(limit)?'':limit}" placeholder="Ex.: 15" oninput="setCampaignBatchLimit(this.value,false)"></label>`;
+    ? `<label class="batch-custom">Outro<input type="number" min="1" max="25" step="1" value="${options.includes(limit)?'':limit}" placeholder="Ex.: 15" oninput="setExistingCampaignBatchLimit('${campaign.id}',this.value,false)"></label>`
+    : `<label class="batch-custom">Outro<input id="batchCustomLimit" type="number" min="1" max="25" step="1" value="${options.includes(limit)?'':limit}" placeholder="Ex.: 15" oninput="setCampaignBatchLimit(this.value,false)"></label>`;
   const count=campaign?`<p id="batchCount-${campaign.id}" class="batch-count">${queuePlanText(campaign)}</p>`:'';
   return `<div class="batch-box ${campaign?'campaign-batch':''}"><div class="segment-label">Limite por lote</div><div class="batch-controls">${chips}${custom}</div>${count}</div>`;
 }
@@ -2358,7 +2472,7 @@ function setCampaignBatchLimit(value,rerender=true){
   campaignBatchLimit=normalizeBatchLimit(value);
   document.querySelectorAll('[data-batch-limit]').forEach(ch=>ch.classList.toggle('active',Number(ch.dataset.batchLimit)===campaignBatchLimit));
   const custom=document.getElementById('batchCustomLimit');
-  if(custom&&document.activeElement!==custom)custom.value=[5,10,20,50].includes(campaignBatchLimit)?'':campaignBatchLimit;
+  if(custom&&document.activeElement!==custom)custom.value=[5,10,20,25].includes(campaignBatchLimit)?'':campaignBatchLimit;
   const el=document.getElementById('segmentCount');
   if(el)el.textContent=segmentCountText(campaignSegmentTag,campaignSegmentDays);
   if(rerender&&!el)render();
@@ -2387,7 +2501,7 @@ function segmentCountText(tag,days){
   let text=st.total+' cliente(s) no segmento · '+st.authorized+' autorizado(s) para envio';
   if(st.pending>0)text+=' · '+st.pending+' pendente(s) de autorização (não entram na fila)';
   text+='. Vai gerar fila para '+plan.batch.length+' de '+st.authorized+' autorizados.';
-  if(plan.excluded>0)text+=' '+plan.excluded+' já tratado(s) ou na fila nos últimos 30 dias ficam fora deste lote.';
+  if(plan.reasons?.recente>0)text+=' '+plan.reasons.recente+' chamado(s) há menos de '+plan.limits.cooldownDays+' dias esperam o intervalo de proteção.'; if(plan.reasons?.['na-fila']>0)text+=' '+plan.reasons['na-fila']+' já na fila.'; if(plan.safety?.paused)text+=' ⏸️ '+plan.safety.message; else if(plan.allowance?.paused)text+=' ⏸️ Limite de hoje atingido ('+plan.limits.dailyLimit+'/dia): a fila pausa até amanhã para proteger seu número.';
   if(plan.available.length>plan.batch.length)text+=' Depois dá para gerar o próximo lote com os próximos clientes.';
   if(st.total>0&&st.authorized===0)text+=' Autorize os clientes para poder enviar.';
   return text;
@@ -2446,14 +2560,14 @@ function campaignsView(){
   const tagChip=t=>`<button type="button" class="tag-chip ${campaignSegmentTag.toLowerCase()===t.label.toLowerCase()?'active':''}" data-segment-tag="${esc(t.label)}" onclick="setCampaignSegment(this.dataset.segmentTag)">${esc(t.label)}<span class="chip-count">${t.count}</span></button>`;
   const mainTags=tags.slice(0,6),extraTags=tags.slice(6);
   const tagChips=tags.length?`<div class="segment-label">Etiquetas do seu negócio</div><div class="tag-chips">${mainTags.map(tagChip).join('')}${extraTags.length?`<span id="segmentExtraTags" hidden>${extraTags.map(tagChip).join('')}</span><button type="button" class="tag-chip more" data-label="Mostrar mais ${extraTags.length}" onclick="toggleMoreSegmentTags(this)">Mostrar mais ${extraTags.length}</button>`:''}</div>`:'';
-  const segmentBox=`<div class="segment-box"><div class="segment-label">Quem vai receber?</div><div class="tag-chips">${rangeChips}</div>${tagChips}<label style="margin-top:12px">Etiqueta própria (opcional)<input id="segmentOwnTag" value="${esc(campaignSegmentTag)}" placeholder="Ex.: vip, clientes" oninput="typeCampaignSegment(this.value)"></label><input type="hidden" id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}"><input type="hidden" id="segmentDays" name="segment_days" value="${campaignSegmentDays}">${batchSelectorHtml(null)}<p id="segmentCount" class="segment-count">${segmentCountText(campaignSegmentTag,campaignSegmentDays)}</p><p class="segment-pending">Só quem autorizou entra na fila de envio. Quem pediu SAIR fica fora.</p></div>`;
+  const segmentBox=`<div class="segment-box"><div class="segment-label">Quem vai receber?</div><div class="tag-chips">${rangeChips}</div>${tagChips}<label style="margin-top:12px">Etiqueta própria (opcional)<input id="segmentOwnTag" value="${esc(campaignSegmentTag)}" placeholder="Ex.: vip, clientes" oninput="typeCampaignSegment(this.value)"></label><input type="hidden" id="segmentTag" name="segment_tag" value="${esc(campaignSegmentTag)}"><input type="hidden" id="segmentDays" name="segment_days" value="${campaignSegmentDays}">${batchSelectorHtml(null)}<p id="segmentCount" class="segment-count">${segmentCountText(campaignSegmentTag,campaignSegmentDays)}</p><p class="segment-pending">Só quem autorizou entra na fila de envio. Pendente e quem pediu SAIR ficam fora, sem exceção — é a proteção do seu número.</p></div>`;
   const statuses=['todas',...new Set(state.campaigns.map(c=>String(c.status||'ativa').toLowerCase()))];
   const form=showCampaignForm?`<form class="card" style="margin-top:16px" onsubmit="addCampaign(event)"><h2>Nova campanha</h2><label>Nome<input name="name" required value="Recuperar clientes sumidos"></label>
   ${segmentBox}
   <textarea name="message_template">${esc(defaultCampaignTemplate())}</textarea>
   <p class="muted">Envio assistido pelo WhatsApp do comerciante. Não dispare para quem não autorizou.</p><button type="submit" id="saveCampaignBtn">Salvar campanha</button><button type="button" class="secondary" onclick="toggleCampaignForm()">Cancelar</button></form>`:'';
   return `<div class="card" style="margin-top:16px"><div class="campaign-head"><h2>Campanhas</h2><button onclick="toggleCampaignForm()">${showCampaignForm?'Fechar':'Nova campanha'}</button></div>
-  ${pendingAuthorizationHtml()}<div class="campaign-tools"><label>Buscar campanha<input value="${esc(campaignListState.query)}" placeholder="Nome ou etiqueta" oninput="setCampaignQuery(this.value)"></label>
+  ${antiBanEducationHtml()}${antiBanStatusHtml(null)}${pendingAuthorizationHtml()}<div class="campaign-tools"><label>Buscar campanha<input value="${esc(campaignListState.query)}" placeholder="Nome ou etiqueta" oninput="setCampaignQuery(this.value)"></label>
   <div class="return-filters" aria-label="Filtrar por status">${statuses.map(st=>`<button type="button" class="${campaignListState.status===st?'active':''}" onclick="setCampaignStatusFilter('${esc(st)}')">${st==='todas'?'Todas':esc(st)}</button>`).join('')}</div></div>
   <div id="campaignResults">${campaignResultsHtml()}</div></div>${form}`;
 }
@@ -2503,13 +2617,15 @@ async function buildQueue(campaignId){
   const campaign=state.campaigns.find(c=>c.id===campaignId);
   if(!campaign)return notify('Campanha não encontrada.');
   const plan=queuePlan(campaign);
+  if(plan.safety?.paused)return notify(plan.safety.message);
+  if(plan.allowance?.paused&&plan.available.length)return notify(plan.allowance.message);
   if(!plan.authorized.length){const st=segmentStats(campaign.segment_tag,campaign.segment_days);return notify(st.total?('Nenhum cliente autorizado nesse segmento ainda: '+st.total+' no segmento, '+st.pending+' pendente(s) de autorização.'):'Nenhum cliente nesse segmento.');}
-  if(!plan.batch.length)return notify('Todos os '+plan.authorized.length+' autorizados já estão na fila ou foram tratados nos últimos 30 dias neste negócio. Gere o próximo lote depois.');
-  const rows=plan.batch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
+  if(!plan.batch.length)return notify('Nenhum autorizado pode entrar agora: quem foi chamado há menos de '+plan.limits.cooldownDays+' dias espera o intervalo, e quem já está na fila não repete. Gere o próximo lote depois.');
+  const safeBatch=plan.batch.filter(c=>String(c.consent_status||'').toLowerCase()==='autorizado'); if(!safeBatch.length)return notify('Nenhum cliente autorizado para gerar fila com segurança.'); const rows=safeBatch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);
   await loadMerchantData(state.merchant.id);state.tab='envios';sendListState={query:'',status:'pendente',limit:10};render();
   const remaining=Math.max(0,plan.available.length-plan.batch.length);
-  notify('Fila gerada para '+plan.batch.length+' cliente(s), os mais prioritários do lote.'+(remaining?' Restam '+remaining+' autorizado(s) para o próximo lote.':''));
+  notify('Fila gerada para '+safeBatch.length+' cliente(s), os mais prioritários do lote.'+(remaining?' Restam '+remaining+' autorizado(s) para o próximo lote.':''));
 }
 let sendListState={query:'',status:'pendente',limit:10};
 function sendStatusLabel(st){return {pendente:'Pendente',enviado:'Enviado',cancelado:'Cancelado',respondido:'Respondido',falhou:'Falhou'}[String(st||'pendente').toLowerCase()]||st;}
@@ -2520,7 +2636,7 @@ function sendResultsHtml(){
   const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,sendListState.limit);
   const rows=visible.map((x,i)=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const isNext=sendListState.status==='pendente'&&i===0&&!q;const actions=st==='pendente'
-    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,x.message)}">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
+    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,x.message)}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
     : `<button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button>`;
     return `<div class="compact-row" ${isNext?'style="outline:2px solid var(--brand);outline-offset:-2px;background:var(--surface2)"':''}><div class="compact-main"><div class="compact-title">${isNext?'▶ Próximo: ':''}${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(sendStatusLabel(st))}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions">${actions}</div></div>`;}).join('');
   const empty=sendListState.status==='pendente'?'Fila limpa: nenhum cliente pendente. Enviados e cancelados ficam nos filtros acima.':'Nenhum envio neste filtro.';
@@ -2530,7 +2646,7 @@ function refreshSendResults(){const el=document.getElementById('sendResults');if
 function sendsView(){
   const counts=st=>state.sends.filter(x=>String(x.status||'pendente').toLowerCase()===st).length;
   const chips=[['pendente','Fila pendente ('+counts('pendente')+')'],['enviado','Enviados ('+counts('enviado')+')'],['cancelado','Cancelados ('+counts('cancelado')+')'],['respondido','Respondidos ('+counts('respondido')+')'],['todos','Todos ('+state.sends.length+')']];
-  return `<div class="card"><h2>Fila de envios</h2><p class="muted">Comece pelo próximo cliente: abra o WhatsApp, envie e toque em <strong>Enviado</strong>. Se não quiser enviar para essa pessoa, toque em <strong>Cancelar</strong>. Nos dois casos, o cliente sai da fila pendente e fica só no histórico.</p>
+  return `<div class="card"><h2>Fila de envios</h2>${antiBanStatusHtml(null)}<p class="muted">Comece pelo próximo cliente: abra o WhatsApp, envie e toque em <strong>Enviado</strong>. Se não quiser enviar para essa pessoa, toque em <strong>Cancelar</strong>. Nos dois casos, o cliente sai da fila pendente e fica só no histórico.</p>
   <div class="list-tools"><label>Buscar envio<input value="${esc(sendListState.query)}" placeholder="Cliente, telefone ou mensagem" oninput="sendListState.query=this.value;sendListState.limit=10;refreshSendResults()"></label>
   <div class="chip-row">${chips.map(([v,l])=>`<button type="button" class="${sendListState.status===v?'active':''}" onclick="sendListState.status='${v}';sendListState.limit=10;render()">${esc(l)}</button>`).join('')}</div></div>
   <div id="sendResults">${sendResultsHtml()}</div></div>`;
@@ -2546,7 +2662,7 @@ async function updateSendStatus(id,status,btn){
   render();
   notify(status==='enviado'?'Marcado como enviado. Cliente saiu da fila pendente.':'Envio cancelado. Cliente saiu da fila pendente.');
 }
-async function markSent(id,btn){if(previewWriteBlocked())return;return updateSendStatus(id,'enviado',btn);}
+async function markSent(id,btn){if(previewWriteBlocked())return;if(!guardQueueWhatsApp(id,null))return;return updateSendStatus(id,'enviado',btn);}
 async function cancelSend(id,btn){if(previewWriteBlocked())return;return updateSendStatus(id,'cancelado',btn);}
 function quickReply(contactId,sendId){replyContactId=contactId;state.tab='respostas';render();setTimeout(()=>{const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
 let replyListState={query:'',filter:'todas',limit:10};
@@ -2563,7 +2679,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -2978,11 +3094,34 @@ function subscriptionSettingsHtml(){
   ${Number(sub.amount_cents||0)>0&&sub.status!=='cancelled'?`<h3 style="margin-top:14px">Como pagar</h3><p class="muted">Nesta fase o pagamento é <strong>Pix manual</strong>: pague na chave abaixo e envie o comprovante no WhatsApp do Retenly para confirmar e renovar por mais 30 dias.</p>${pix.pix_key?`<label>Chave Pix<input readonly value="${esc(pix.pix_key)}" onclick="this.select()"></label>${pix.pix_receiver_name?`<p><strong>Recebedor:</strong> ${esc(pix.pix_receiver_name)}</p>`:''}${pix.instructions?`<p class="muted">${esc(pix.instructions)}</p>`:''}<div class="row"><button type="button" onclick="copyText('${esc(pix.pix_key).replace(/'/g,"\\'")}')">Copiar chave Pix</button><a class="btn secondary" ${waAttrs()} href="${waLink(cfg.supportWhatsApp||'5581996971788',`Oi! Paguei a mensalidade do Retenly do ${state.merchant.business_name} (${money(sub.amount_cents)}). Segue o comprovante.`)}">Enviar comprovante</a></div>`:'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar.</p>'}`:''}
   </div>`;
 }
+
+function antiBanSettingsHtml(){
+  const {limits,usage}=antiBanAllowance(null);
+  const s=limits.settings;
+  return `<form class="card" style="margin:16px 0" onsubmit="saveAntiBanSettings(event)"><h2>🛡️ Proteção do seu número</h2>
+  <p class="muted">Seu número é o do seu comércio e não pode sofrer bloqueio. Por isso o Retenly só chama quem autorizou, em lotes pequenos, com limite por dia e intervalo entre chamadas para o mesmo cliente. Negócio novo começa com limite menor e sobe sozinho com uso sem reclamação (aquecimento). Hoje o limite efetivo é <strong>${limits.dailyLimit}/dia</strong> (${esc(limits.warmup.label)}; ${usage.sentToday} enviada(s) e ${usage.pending} na fila).</p>
+  <div class="split">
+    <label>Limite de chamadas por dia (máx. 100)<input name="daily_limit" type="number" min="5" max="100" step="1" value="${s.dailyLimit}"></label>
+    <label>Intervalo mínimo por cliente (dias)<input name="cooldown_days" type="number" min="7" max="60" step="1" value="${s.cooldownDays}"></label>
+    <label>Tamanho do lote (máx. 25)<input name="batch_limit" type="number" min="1" max="25" step="1" value="${s.batchLimit}"></label>
+  </div>
+  <p class="muted">Aumentar o limite não desliga o aquecimento nem libera pendente/SAIR. Se muita gente pedir SAIR, os envios pausam sozinhos até você revisar mensagem e base.</p>
+  <button type="submit">Salvar proteção do número</button></form>`;
+}
+function saveAntiBanSettings(e){
+  e.preventDefault(); if(previewWriteBlocked())return;
+  const f=new FormData(e.target);
+  const clean=saveAntiBanSettings({dailyLimit:f.get('daily_limit'),cooldownDays:f.get('cooldown_days'),batchLimit:f.get('batch_limit')});
+  campaignBatchLimit=clean.batchLimit;
+  notify('Proteção salva: até '+clean.dailyLimit+' chamadas/dia (respeitando o aquecimento), lote de '+clean.batchLimit+' e '+clean.cooldownDays+' dias entre chamadas para o mesmo cliente.');
+  render();
+}
+
 function settingsView(){
   const m=state.merchant;
   return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Voltar ao Painel</button><h2>⚙️ Configurações</h2></div>
   <p class="muted">O que é ajuste fica aqui, fora da tela principal: alerta sonoro, assinatura e dados do negócio. O banner de cliente quente continua aparecendo no topo, porque é alerta, não configuração.</p>
-  ${replyAlertHtml()}
+  ${replyAlertHtml()}${antiBanSettingsHtml()}
   ${isAdminView()?`<div class="notice" style="margin:16px 0"><strong>👁 Ver como comerciante</strong> — enxergue o painel exatamente como ${esc(m.business_name)} vê, sem nada de admin. É só prévia visual: salvar/alterar fica desativado para não sujar os dados dele.<div style="margin-top:10px"><button type="button" onclick="enterMerchantPreview()">👁 Ver como comerciante</button></div></div>`:''}
   ${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>

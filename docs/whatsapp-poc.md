@@ -74,3 +74,15 @@ curl -X POST https://<projeto>.supabase.co/functions/v1/whatsapp-send \
 - Token permanente de system user e rotação de secrets.
 - Decidir o modelo multi-comerciante (Embedded Signup x número central)
   e a precificação dos pacotes de mensagens.
+
+## Proteção anti-banimento (obrigatório em produção)
+- Envio oficial só com **template aprovado** pela Meta, para contato
+  **autorizado**; pendente e SAIR nunca recebem, sem exceção.
+- Monitorar a **qualidade do número** (quality rating) e os limites de
+  envio da WABA; queda de qualidade ou muitos SAIR/denúncias pausam os
+  envios automaticamente até revisão de mensagem e base.
+- Manter os mesmos guardrails do manual assistido (`assets/anti-ban.js`):
+  teto diário com aquecimento, lote pequeno, intervalo mínimo por
+  cliente e pausa de segurança por SAIR/negativas.
+- Número do comerciante é o número do comércio dele: nenhuma automação
+  pode colocar esse número em risco por volume ou lista sem consentimento.

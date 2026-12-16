@@ -222,7 +222,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.9";
+window.RETENLY_VERSION = "20261216.10";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1972,15 +1972,20 @@ function scheduledMessageTemplate(contact,subject){
   const sobre=assunto?('sobre '+assunto):'sobre o que conversamos';
   const sair=' Se não quiser receber, responde '+(m.optout_keyword||'SAIR')+'.';
   const kind=merchantSegmentKind();
-  if(kind==='loja')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Ficou alguma dúvida? Quer que eu confirme se ainda está disponível e as condições que conversamos? Me responde aqui que eu te ajudo a fechar sem pressa.${sair}`;
+  if(kind==='loja'){
+    // Pronome acompanha o artigo do assunto: "o Corolla" -> nele, "a moto" -> nela.
+    const pronome=/^a\s/i.test(assunto)?'nela':(/^os\s/i.test(assunto)?'neles':(/^as\s/i.test(assunto)?'nelas':'nele'));
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Ficou alguma dúvida? Quer que eu agende um horário para você vir dar uma olhadinha ${pronome}? Me diz o melhor dia para você?${sair}`;
+  }
   if(kind==='restaurante')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu já deixe tudo reservado pra você? Me responde aqui.${sair}`;
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu já deixe sua mesa reservada? Me diz o melhor dia e horário para você?${sair}`;
   if(kind==='oficina')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário pra você essa semana? Me responde aqui.${sair}`;
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você trazer o carro para uma avaliação? Me diz o melhor dia para você?${sair}`;
   if(kind==='pet')
-    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu reserve um horário pro seu pet essa semana? Me responde aqui.${sair}`;
-  return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu reserve um horário pra você essa semana? Me responde aqui.${sair}`;
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para o banho/tosa do seu pet? Me diz o melhor dia para você?${sair}`;
+  if(kind==='beleza'||kind==='estetica')
+    return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você essa semana? Me diz o melhor dia e horário para você?${sair}`;
+  return `Oi, ${first}! Aqui é do ${negocio}. Como combinamos, estou te chamando ${sobre}. Quer que eu agende um horário para você essa semana? Me diz o melhor dia para você?${sair}`;
 }
 function scheduledFormFieldError(field){
   const msg=scheduledForm.feedback?.errors?.[field];

@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.27";
+window.RETENLY_VERSION = "20261216.28";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -3441,7 +3441,7 @@ async function authorizePendingContacts(btn){
 // consentimento do prospect e NÃO conta no limite diário anti-banimento.
 // Envios normais continuam com toda a proteção (guardDirectWhatsApp /
 // guardQueueWhatsApp intactos).
-let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',seen:'seen',message:'',messageDirty:false,contactId:''};
+let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',clientName:'',elapsed:'',callFor:'',seen:'seen',message:'',messageDirty:false,contactId:''};
 function demoBusinessLabel(){
   // Vazio: genérico do segmento DELE — nunca o nome da pessoa.
   // Preenchido: como digitado, sem repetir artigo/preposição inicial.
@@ -3471,7 +3471,37 @@ function demoProductRef(){
   const demonstrative={o:'Aquele',a:'Aquela',os:'Aqueles',as:'Aquelas'}[article];
   return {seen:`${demonstrative} ${noun} que você viu`,unseen:`${article} ${noun}`};
 }
+function demoOwnerBusinessPhrase(){
+  // Exemplo p/ cliente do prospect: "do salão do Alisson" — ele se reconhece.
+  const owner=String(demoForm.name||'').trim().split(' ')[0];
+  if(String(demoForm.business||'').trim()||!owner) return demoBusinessPhrase();
+  const seg={'Barbearia':'da barbearia','Salão de beleza':'do salão','Manicure/Unhas':'do espaço de unhas','Estética':'da clínica','Pet shop':'do pet shop','Mecânico/Oficina':'da oficina','Lava-jato':'do lava-jato','Restaurante':'do restaurante','Vendedor/Loja':'da loja','Serviços':'do negócio'}[demoForm.segment]||'do negócio';
+  return seg+' do '+owner;
+}
+function demoExampleMessageText(){
+  const client=String(demoForm.clientName||'').trim().split(' ')[0]
+    ||String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
+  const biz=demoOwnerBusinessPhrase();
+  const product=String(demoForm.product||'').trim();
+  const elapsed=String(demoForm.elapsed||'').trim().replace(/^(faz|há|ha)\s+/i,'');
+  const callFor=String(demoForm.callFor||'').trim();
+  const copy=segmentCopy(null,demoForm.segment);
+  const sair=' '+optoutFooter();
+  const fem=/a$/i.test(product.split(' ').pop()||'');
+  let middle='';
+  if(elapsed&&product) middle=`Faz ${elapsed} ${fem?'da sua':'do seu'} ${product}`;
+  else if(elapsed) middle=`Faz ${elapsed} da sua última visita`;
+  else if(product) middle=`Estou te chamando sobre ${product}`;
+  if(callFor){
+    const art=/^a\s+/i.test(callFor)?'d':(/^o\s+/i.test(callFor)?'d':(/a$/i.test(callFor.split(' ').pop()||'')?'da ':'do '));
+    middle+=(middle?' — ':'')+`já está na hora ${art}${callFor}`;
+  }
+  if(middle) middle+='. ';
+  return `Oi, ${client}! Aqui é ${biz}. ${middle}${copy.cta}${sair}`;
+}
 function demoMessageText(){
+  if(String(demoForm.clientName||'').trim()||String(demoForm.elapsed||'').trim()||String(demoForm.callFor||'').trim())
+    return demoExampleMessageText();
   const first=String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
   const biz=demoBusinessPhrase();
   const kind=merchantSegmentKind(demoForm.segment);
@@ -3500,12 +3530,16 @@ function syncDemoFormFromDom(){
   // segmento no celular etc. podem não disparar o evento esperado).
   const get=id=>document.getElementById(id);
   const name=get('demoName'),phone=get('demoPhone'),business=get('demoBusiness'),
-        segment=get('demoSegment'),product=get('demoProduct');
+        segment=get('demoSegment'),product=get('demoProduct'),
+        clientName=get('demoClientName'),elapsed=get('demoElapsed'),callFor=get('demoCallFor');
   if(name) demoForm.name=name.value;
   if(phone) demoForm.phone=phone.value;
   if(business) demoForm.business=business.value;
   if(segment&&segment.value) demoForm.segment=segment.value;
   if(product) demoForm.product=product.value;
+  if(clientName) demoForm.clientName=clientName.value;
+  if(elapsed) demoForm.elapsed=elapsed.value;
+  if(callFor) demoForm.callFor=callFor.value;
 }
 function refreshDemoPreview(force){
   if(force||!demoForm.messageDirty){
@@ -3645,7 +3679,7 @@ function demoMessageHtml(){
   const seen=demoForm.seen!=='unseen';
   return `<div class="card" style="margin-bottom:16px">
     <h2>🎬 Mensagem de demonstração</h2>
-    <p class="muted">Mostre a um comerciante prospect como a mensagem ficaria <strong>no segmento dele</strong>, sem trocar o segmento do seu negócio. É só demonstração: <strong>não entra na fila nem em campanha, não salva como cliente e não conta no limite diário</strong> de proteção do número.</p>
+    <p class="muted">Mostre a um comerciante prospect como a mensagem ficaria <strong>no segmento dele</strong>, sem trocar o segmento do seu negócio. Você recebe no seu WhatsApp a mensagem como o cliente dele receberia. É só demonstração: <strong>não entra na fila nem em campanha, não salva como cliente e não conta no limite diário</strong> de proteção do número.</p>
     <div class="split">
       <div>
         <div class="client-field">
@@ -3661,7 +3695,12 @@ function demoMessageHtml(){
       </div>
       <div>
         <label>Segmento dele<select id="demoSegment" onchange="updateDemoField('segment',this.value)" oninput="updateDemoField('segment',this.value)">${BUSINESS_SEGMENTS.map(o=>`<option ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
-        <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Corolla" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
+        <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Progressiva Marroquina" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
+        <label>Nome do cliente de exemplo (opcional)<input id="demoClientName" value="${esc(demoForm.clientName)}" placeholder="Ex.: Maria — quem receberia a mensagem" autocapitalize="words" oninput="updateDemoField('clientName',this.value)"></label>
+        <div class="split">
+          <label>Há quanto tempo fez (opcional)<input id="demoElapsed" value="${esc(demoForm.elapsed)}" placeholder="Ex.: 2 meses" oninput="updateDemoField('elapsed',this.value)"></label>
+          <label>Chamar para (opcional)<input id="demoCallFor" value="${esc(demoForm.callFor)}" placeholder="Ex.: retoque de raiz" oninput="updateDemoField('callFor',this.value)"></label>
+        </div>
         <label>Situação</label>
         <div class="date-shortcuts" role="group" aria-label="O cliente já viu ou ainda não viu">
           <button type="button" class="demo-seen-btn${seen?' active':''}" data-seen="seen" aria-pressed="${seen}" onclick="setDemoSeen('seen')">Já viu / já conversamos</button>

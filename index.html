@@ -177,8 +177,8 @@ body.previewing .queue-fab{bottom:calc(72px + max(env(safe-area-inset-bottom,0px
 body:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(164px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .merchant-cover{text-align:center;padding:4px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
-.merchant-cover-logo{display:block;margin:0 auto 14px;max-width:min(320px,82%);max-height:150px;width:auto;height:auto;object-fit:contain;background:rgba(255,255,255,.96);border-radius:20px;padding:12px;box-shadow:0 14px 34px rgba(0,0,0,.24)}
-.merchant-cover-initial{width:88px;height:88px;margin:0 auto 14px;border-radius:26px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:2.5rem;font-weight:800;box-shadow:0 14px 34px rgba(0,0,0,.20)}
+.merchant-cover-logo{display:block;margin:0 auto 16px;width:min(340px,78%);max-width:78%;max-height:min(300px,74vw);height:auto;object-fit:contain;background:rgba(255,255,255,.96);border-radius:24px;padding:10px;box-shadow:0 16px 38px rgba(0,0,0,.26)}
+.merchant-cover-initial{width:min(240px,64%);aspect-ratio:1;margin:0 auto 16px;border-radius:32px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:clamp(4rem,18vw,6rem);font-weight:800;box-shadow:0 16px 38px rgba(0,0,0,.22)}
 .merchant-cover h1{margin:0 auto;max-width:24ch}
 .merchant-cover .cover-invite{margin-top:12px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;min-height:44px}
 .logo-settings{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.30";
+window.RETENLY_VERSION = "20261216.31";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",

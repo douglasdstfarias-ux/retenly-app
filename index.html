@@ -164,6 +164,9 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 @keyframes hotPulse{0%,100%{transform:scale(1);box-shadow:0 12px 32px rgba(124,29,18,.30)}50%{transform:scale(1.012);box-shadow:0 12px 38px rgba(255,90,40,.55)}}
 @media(max-width:760px){.hot-banner{top:78px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
+.hot-actions{display:flex;gap:8px;align-items:center;flex:none}
+.hot-banner .hot-close,.home-hot .hot-close{width:44px;min-width:44px;min-height:44px;padding:0;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.55);color:#fff;font-size:1.35rem;line-height:1;flex:none}
+@media(max-width:760px){.hot-actions{width:100%}.hot-banner .hot-actions .hot-reply{flex:1;width:auto}.hot-banner .hot-actions .hot-close{width:44px}}
 .badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
 .badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
 .preview-bar{position:fixed;right:12px;max-width:calc(100vw - 24px);bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
@@ -266,7 +269,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.41";
+window.RETENLY_VERSION = "20261216.42";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -747,6 +750,23 @@ const HOT_REPEAT_MAX=5;
 let hotRepeatTimer=null;
 let hotRepeatCount=0;
 let hotRepeatSignature='';
+// X do aviso de cliente quente: fechar é opcional e só esconde a janela
+// nesta sessão (sessionStorage). A resposta continua nova em Respostas;
+// quando chega uma resposta quente nova, o aviso volta a aparecer.
+let hotDismissedIds=(()=>{try{const v=JSON.parse(sessionStorage.getItem('retenlyHotDismissedIds')||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return[];}})();
+function visibleHotWaitingReplies(hot){
+  const list=hot||hotWaitingReplies();
+  return list.some(r=>!hotDismissedIds.includes(String(r.id)))?list:[];
+}
+function dismissHotAlert(event){
+  if(event){event.preventDefault();event.stopPropagation();}
+  const ids=hotWaitingReplies().map(r=>String(r.id));
+  hotDismissedIds=[...new Set([...hotDismissedIds,...ids])];
+  try{sessionStorage.setItem('retenlyHotDismissedIds',JSON.stringify(hotDismissedIds));}catch(e){}
+  stopHotRepeat();
+  document.querySelectorAll('.home-hot').forEach(el=>el.remove());
+  refreshHotAlert();
+}
 function hotWaitingReplies(){
   return (state.replies||[])
     .filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')
@@ -797,7 +817,8 @@ function scheduleHotRepeat(signature){
   },HOT_REPEAT_MS);
 }
 function refreshHotAlert(nowMs){
-  const hot=(state.user&&state.merchant)?hotWaitingReplies():[];
+  const allHot=(state.user&&state.merchant)?hotWaitingReplies():[];
+  const hot=visibleHotWaitingReplies(allHot);
   const banner=document.getElementById('hotAlertBanner');
   const signature=hot.map(r=>String(r.id)).join(',');
   if(signature!==hotRepeatSignature){
@@ -807,8 +828,10 @@ function refreshHotAlert(nowMs){
   }
   if(!hot.length){
     if(banner){ banner.hidden=true; banner.innerHTML=''; banner.classList.remove('urgent'); banner.removeAttribute('onclick'); }
-    document.title=HOT_ALERT_BASE_TITLE;
-    setHotFavicon(0);
+    // Fechado no X: some a janela, mas título/contador lembram que a
+    // resposta segue esperando em Respostas (nada é marcado como tratado).
+    document.title=allHot.length?`(${allHot.length}) 🔥 Retenly — cliente quente esperando`:HOT_ALERT_BASE_TITLE;
+    setHotFavicon(allHot.length);
     stopHotRepeat();
     return hot;
   }
@@ -825,7 +848,7 @@ function refreshHotAlert(nowMs){
     banner.hidden=false;
     banner.setAttribute('onclick',`openHotReply('${oldest.id}')`);
     banner.setAttribute('title','Toque para responder agora');
-    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda — mesmo no silencioso, este aviso não some sozinho.'} Toque aqui para abrir a resposta.</small></div><button type="button" onclick="event.stopPropagation();openHotReply('${oldest.id}')">Responder agora</button>`;
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda.'} Toque aqui para abrir a resposta, ou no X para fechar por agora — continua em Respostas.</small></div><div class="hot-actions"><button type="button" class="hot-reply" onclick="event.stopPropagation();openHotReply('${oldest.id}')">Responder agora</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de cliente quente por agora" title="Fechar por agora">×</button></div>`;
   }
   document.title=`(${hot.length}) 🔥 Retenly — cliente quente esperando`;
   setHotFavicon(hot.length);
@@ -2030,7 +2053,7 @@ function dashboardView(m){
   <div class="home-metrics">
     ${metricCard('🔥 Esperando resposta',hot.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
   </div>
-  ${hot.length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><button type="button" onclick="goHotReplies()">Responder agora</button></div>`:''}
+  ${visibleHotWaitingReplies(hot).length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><div class="hot-actions"><button type="button" onclick="goHotReplies()">Responder agora</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de cliente quente por agora" title="Fechar por agora">×</button></div></div>`:''}
   ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
   <div class="card home-return"><h2>Quem precisa voltar hoje</h2>
   ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>

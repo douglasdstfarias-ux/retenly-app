@@ -1,0 +1,246 @@
+// Retenly — webhook da WhatsApp Cloud API (prova de conceito)
+//
+// Recebe da Meta: status de entrega/leitura e respostas de texto e áudio.
+// Grava em sends/replies, classifica a intenção e respeita o SAIR (opt-out).
+//
+// Secrets necessários (supabase secrets set):
+//   WHATSAPP_VERIFY_TOKEN   token que você inventa e cola na tela da Meta
+//   WHATSAPP_ACCESS_TOKEN   token do app na Meta for Developers
+//   WHATSAPP_APP_SECRET     (opcional, recomendado) valida a assinatura
+//   OPENAI_API_KEY          (opcional) transcrição de áudio
+//   RETENLY_POC_MERCHANT_ID (opcional) comerciante dono do número de teste,
+//                           enquanto whatsapp_numbers não estiver preenchida
+// SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
+
+import { createClient } from "npm:@supabase/supabase-js@2";
+import { classifyReply, phoneVariants } from "../_shared/classify.ts";
+
+const supabase = createClient(
+  Deno.env.get("SUPABASE_URL")!,
+  Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+);
+
+const GRAPH_VERSION = Deno.env.get("WHATSAPP_API_VERSION") || "v22.0";
+
+async function validSignature(req: Request, rawBody: string): Promise<boolean> {
+  const secret = Deno.env.get("WHATSAPP_APP_SECRET");
+  if (!secret) return true; // sem secret configurado, não bloqueia a POC
+  const header = req.headers.get("x-hub-signature-256") || "";
+  const expected = header.replace(/^sha256=/, "");
+  if (!expected) return false;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const mac = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(rawBody));
+  const hex = [...new Uint8Array(mac)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hex === expected;
+}
+
+async function merchantForNumber(phoneNumberId: string): Promise<string | null> {
+  const { data } = await supabase
+    .from("whatsapp_numbers")
+    .select("merchant_id")
+    .eq("phone_number_id", phoneNumberId)
+    .eq("active", true)
+    .maybeSingle();
+  return data?.merchant_id || Deno.env.get("RETENLY_POC_MERCHANT_ID") || null;
+}
+
+async function findContact(merchantId: string, fromPhone: string) {
+  const variants = phoneVariants(fromPhone);
+  const { data } = await supabase
+    .from("contacts")
+    .select("id, merchant_id, name, phone, consent_status")
+    .eq("merchant_id", merchantId)
+    .in("phone", variants)
+    .limit(1);
+  return data?.[0] || null;
+}
+
+async function transcribeAudio(mediaId: string): Promise<string | null> {
+  const waToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
+  const openaiKey = Deno.env.get("OPENAI_API_KEY");
+  if (!waToken || !openaiKey) return null;
+
+  const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${mediaId}`, {
+    headers: { Authorization: `Bearer ${waToken}` },
+  });
+  if (!metaRes.ok) return null;
+  const meta = await metaRes.json();
+
+  const audioRes = await fetch(meta.url, {
+    headers: { Authorization: `Bearer ${waToken}` },
+  });
+  if (!audioRes.ok) return null;
+  const audio = await audioRes.blob();
+
+  const form = new FormData();
+  form.append("file", audio, "audio.ogg");
+  form.append("model", Deno.env.get("OPENAI_TRANSCRIBE_MODEL") || "gpt-transcribe");
+  form.append("language", "pt");
+
+  const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${openaiKey}` },
+    body: form,
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  return typeof json.text === "string" ? json.text.trim() : null;
+}
+
+async function handleStatus(status: Record<string, unknown>) {
+  const messageId = String(status.id || "");
+  const state = String(status.status || ""); // sent | delivered | read | failed
+  if (!messageId || !state) return;
+
+  await supabase.from("whatsapp_events").insert({
+    whatsapp_message_id: messageId,
+    event_type: `status:${state}`,
+    payload: status,
+  });
+
+  const now = new Date().toISOString();
+  const patch: Record<string, unknown> = { whatsapp_status: state };
+  if (state === "delivered") patch.delivered_at = now;
+  if (state === "read") patch.read_at = now;
+  if (state === "failed") {
+    patch.failed_at = now;
+    patch.status = "falhou";
+    const errors = status.errors as Array<Record<string, unknown>> | undefined;
+    patch.error_code = errors?.[0]?.code ? String(errors[0].code) : null;
+    patch.error_message = errors?.[0]?.title ? String(errors[0].title) : null;
+  }
+  await supabase.from("sends").update(patch).eq("whatsapp_message_id", messageId);
+}
+
+async function handleMessage(
+  phoneNumberId: string,
+  message: Record<string, unknown>,
+) {
+  const messageId = String(message.id || "");
+  const from = String(message.from || "");
+  const type = String(message.type || "text");
+  if (!messageId || !from) return;
+
+  const { error: eventError } = await supabase.from("whatsapp_events").insert({
+    whatsapp_message_id: messageId,
+    event_type: `message:${type}`,
+    payload: message,
+  });
+  // Webhook duplicado da Meta: já processamos esta mensagem.
+  if (eventError) return;
+
+  const merchantId = await merchantForNumber(phoneNumberId);
+  if (!merchantId) return;
+  const contact = await findContact(merchantId, from);
+  if (!contact) return; // POC: só registra resposta de contato já cadastrado
+
+  let rawText = "";
+  let transcription: string | null = null;
+  if (type === "text") {
+    rawText = String((message.text as Record<string, unknown>)?.body || "");
+  } else if (type === "audio") {
+    const mediaId = String((message.audio as Record<string, unknown>)?.id || "");
+    transcription = mediaId ? await transcribeAudio(mediaId) : null;
+    rawText = transcription || "[áudio recebido — transcrição indisponível]";
+  } else if (type === "button") {
+    rawText = String((message.button as Record<string, unknown>)?.text || "");
+  } else if (type === "interactive") {
+    const interactive = message.interactive as Record<string, Record<string, unknown>>;
+    rawText = String(
+      interactive?.button_reply?.title || interactive?.list_reply?.title || "",
+    );
+  } else {
+    rawText = `[mensagem do tipo ${type} recebida]`;
+  }
+
+  const intent = classifyReply(transcription || rawText);
+
+  // Liga a resposta ao envio mais recente deste contato, se houver.
+  const { data: lastSend } = await supabase
+    .from("sends")
+    .select("id")
+    .eq("merchant_id", merchantId)
+    .eq("contact_id", contact.id)
+    .in("status", ["enviado", "pendente"])
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  await supabase.from("replies").insert({
+    merchant_id: merchantId,
+    contact_id: contact.id,
+    send_id: lastSend?.[0]?.id || null,
+    raw_text: rawText,
+    intent: ["agradecimento", "motivo", "outra"].includes(intent) ? "outro" : intent,
+    status: "novo",
+    whatsapp_message_id: messageId,
+    message_type: type,
+    transcription,
+    source: "whatsapp",
+  });
+
+  const now = new Date();
+  await supabase
+    .from("contacts")
+    .update({
+      last_whatsapp_at: now.toISOString(),
+      whatsapp_window_expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+      ...(intent === "sair"
+        ? { consent_status: "optout", optout_at: now.toISOString() }
+        : {}),
+    })
+    .eq("id", contact.id);
+
+  if (lastSend?.[0]?.id) {
+    await supabase
+      .from("sends")
+      .update({ status: "respondido", responded_at: now.toISOString() })
+      .eq("id", lastSend[0].id);
+  }
+}
+
+Deno.serve(async (req) => {
+  const url = new URL(req.url);
+
+  // Verificação do webhook na tela da Meta.
+  if (req.method === "GET") {
+    const mode = url.searchParams.get("hub.mode");
+    const token = url.searchParams.get("hub.verify_token");
+    const challenge = url.searchParams.get("hub.challenge") || "";
+    if (mode === "subscribe" && token === Deno.env.get("WHATSAPP_VERIFY_TOKEN")) {
+      return new Response(challenge, { status: 200 });
+    }
+    return new Response("forbidden", { status: 403 });
+  }
+
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+
+  const rawBody = await req.text();
+  if (!(await validSignature(req, rawBody))) {
+    return new Response("invalid signature", { status: 403 });
+  }
+
+  try {
+    const payload = JSON.parse(rawBody);
+    for (const entry of payload.entry || []) {
+      for (const change of entry.changes || []) {
+        const value = change.value || {};
+        const phoneNumberId = String(value.metadata?.phone_number_id || "");
+        for (const status of value.statuses || []) await handleStatus(status);
+        for (const message of value.messages || []) {
+          await handleMessage(phoneNumberId, message);
+        }
+      }
+    }
+  } catch (error) {
+    console.error("whatsapp-webhook", error);
+  }
+
+  // A Meta espera 200 rápido; erros internos ficam no log, não viram retry infinito.
+  return new Response("ok", { status: 200 });
+});

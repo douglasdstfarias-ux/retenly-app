@@ -222,7 +222,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.11";
+window.RETENLY_VERSION = "20261216.12";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -465,9 +465,25 @@ function segmentCopy(){
     servicos:{cta:'Quer que eu reserve um atendimento pra você essa semana?',hot:'Quer que eu reserve um atendimento pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
   }[merchantSegmentKind()];
 }
+// Rodapé de opt-out discreto e humano: a saída continua clara (proteção
+// anti-ban/consentimento), mas sem quebrar o clima da conversa de venda.
+function optoutFooter(){
+  const kw=(state.merchant&&state.merchant.optout_keyword)||'SAIR';
+  return `Se preferir não receber, é só responder ${kw}.`;
+}
+function softenOptoutFooter(text){
+  const kw=String((state.merchant&&state.merchant.optout_keyword)||'SAIR').trim()||'SAIR';
+  let out=String(text||'').trim();
+  // Modelos antigos salvos ganham a frase leve sem duplicar a saída.
+  out=out.replace(/Se não quiser receber, responde\s+(\S+?)\./gi,'Se preferir não receber, é só responder $1.');
+  const escKw=kw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const hasKeyword=new RegExp('(^|[^A-Za-zÀ-ÿ])'+escKw+'([^A-Za-zÀ-ÿ]|$)','i').test(out);
+  if(!hasKeyword) out=(out?out+' ':'')+optoutFooter();
+  return out;
+}
 function defaultCampaignTemplate(){
   const copy=segmentCopy();
-  return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. Se não quiser receber, responde SAIR.`;
+  return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
 }
 function suggestedReply(intent, contact){
   const m = state.merchant || {}; const name = (contact?.name||'').split(' ')[0] || 'tudo bem';
@@ -1498,7 +1514,7 @@ function dashboardView(m){
 function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
   const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy();
-  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. Se não quiser receber, responde ${m.optout_keyword||'SAIR'}.`;
+  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. ${optoutFooter()}`;
 }
 
 // ---------- Retornos por serviço (ciclo por serviço + profissional) ----------
@@ -1970,7 +1986,7 @@ function scheduledMessageTemplate(contact,subject,seen){
   const negocio=m.business_name||'aqui';
   const assunto=String(subject||'').trim();
   const sobre=assunto?('sobre '+assunto):'sobre o que conversamos';
-  const sair=' Se não quiser receber, responde '+(m.optout_keyword||'SAIR')+'.';
+  const sair=' '+optoutFooter();
   const kind=merchantSegmentKind();
   // "Dar uma olhadinha" só faz sentido se o cliente ainda não viu. Se já viu/
   // já conversaram, o convite é de avanço (fechar), não de olhar de novo.
@@ -2021,7 +2037,7 @@ function scheduledCallRowHtml(item){
     :status==='hoje'?'<span class="badge warn-badge">📅 hoje</span>'
     :'<span class="badge">programada</span>';
   const whats=consent==='autorizado'
-    ? `<a class="btn" ${waAttrs()} href="${waLink(phone,item.message)}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
+    ? `<a class="btn" ${waAttrs()} href="${waLink(phone,softenOptoutFooter(item.message))}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
     : consent==='optout'?'<span class="badge">pediu SAIR — não chamar</span>'
     : '<span class="badge warn-badge">autorização pendente — não chamar</span>';
   return `<div class="scheduled-row${due?' due':''}">
@@ -3523,7 +3539,7 @@ function renderTemplate(tpl,c){
     out=out.replace(/,?\s*(?:ou\s+)?(?:agenda aqui|veja aqui|card[aá]pio\/pedido aqui|pedido aqui|cat[aá]logo aqui|agenda|link)\s*:\s*(?=[.!?]|$)/gi,'');
     out=out.replace(/\s*:\s*(?=[.!?]|$)/g,'');
   }
-  return out.replace(/\s+([.!?,;:])/g,'$1').replace(/\s{2,}/g,' ').trim();
+  return softenOptoutFooter(out.replace(/\s+([.!?,;:])/g,'$1').replace(/\s{2,}/g,' ').trim());
 }
 async function buildQueue(campaignId){
   if(previewWriteBlocked())return;
@@ -3591,7 +3607,7 @@ function queueFocusHtml(){
     <div class="compact-meta"><span>${esc(queueClientMeta(c))}</span><span class="badge">${esc(sendStatusLabel(next.status))}</span></div>
     <div class="queue-message">${esc(next.message||'')}</div>
     <div class="queue-actions">
-      <a class="btn queue-whatsapp" ${waAttrs()} href="${waLink(c.phone,next.message)}" onclick="return guardQueueWhatsApp('${next.id}',event)">Abrir WhatsApp</a>
+      <a class="btn queue-whatsapp" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(next.message))}" onclick="return guardQueueWhatsApp('${next.id}',event)">Abrir WhatsApp</a>
       <button type="button" onclick="markSent('${next.id}',this)">Marcar enviado</button>
       <button type="button" class="secondary" onclick="skipSend('${next.id}')">Pular por agora</button>
       <button type="button" class="secondary queue-skip" onclick="cancelSend('${next.id}',this)">Cancelar envio para este cliente</button>
@@ -3607,7 +3623,7 @@ function sendResultsHtml(){
   const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,sendListState.limit);
   const rows=visible.map(x=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const actions=st==='pendente'
-    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,x.message)}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
+    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(x.message))}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
     : `<button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button>`;
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(sendStatusLabel(st))}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions">${actions}</div></div>`;}).join('');
   const empty=sendListState.status==='pendente'?'Fila limpa: nenhum cliente pendente.':'Nenhum envio neste filtro.';

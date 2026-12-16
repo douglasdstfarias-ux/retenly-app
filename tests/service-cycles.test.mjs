@@ -49,7 +49,8 @@ assert.match(msg, /Maria/);
 assert.match(msg, /2 meses da sua progressiva com Ana/);
 assert.match(msg, /retoque de raiz/);
 assert.match(msg, /Responde QUERO/);
-assert.match(msg, /responde SAIR/);
+assert.match(msg, /Se preferir não receber, é só responder SAIR\./);
+assert.doesNotMatch(msg, /Se não quiser receber/);
 
 // Corte recente -> em dia; corte perto do ciclo -> vencendo
 const corteEmDia = serviceReturnStatus(

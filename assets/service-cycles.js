@@ -459,7 +459,7 @@
       + ' Já faz ' + timePhrase(ret.daysSince) + ' ' + possessive + ' ' + serviceLabel + professional
       + ' — ' + callToAction
       + ' Responde ' + (merchant.booking_keyword || 'QUERO') + ' que eu te passo os horários.' + booking
-      + ' Se não quiser receber, responde ' + (merchant.optout_keyword || 'SAIR') + '.';
+      + ' Se preferir não receber, é só responder ' + (merchant.optout_keyword || 'SAIR') + '.';
   }
 
   // ---- Busca/resolução de cliente e validação do registro de serviço ----

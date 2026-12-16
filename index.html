@@ -177,10 +177,13 @@ body.previewing .queue-fab{bottom:calc(72px + max(env(safe-area-inset-bottom,0px
 body:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(164px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .merchant-cover{text-align:center;padding:2px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
-/* Logo da capa: quadrada, centralizada e contida (~200px no celular),
-   um pouco maior que o original, sem empurrar abas e números. */
-.merchant-cover-logo{display:block;margin:0 auto 16px;width:min(200px,52vw);max-width:100%;height:auto;max-height:210px;object-fit:contain;background:rgba(255,255,255,.96);border-radius:24px;padding:8px;box-shadow:0 14px 32px rgba(0,0,0,.24)}
-.merchant-cover-initial{width:min(200px,52vw);max-width:100%;aspect-ratio:1;margin:0 auto 16px;border-radius:28px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:clamp(4rem,16vw,5.5rem);font-weight:800;box-shadow:0 14px 32px rgba(0,0,0,.20)}
+/* Logo da capa: MESMA altura do print (~160px), largura ocupando quase
+   toda a capa (retângulo vermelho do Bio). Logo quadrada não deforma:
+   fica inteira no centro e as laterais são a própria logo desfocada. */
+.merchant-cover-logo-wrap{position:relative;width:96%;height:160px;margin:0 auto 16px;border-radius:24px;overflow:hidden;background:rgba(255,255,255,.96);box-shadow:0 14px 32px rgba(0,0,0,.24)}
+.merchant-cover-logo-wrap::before{content:"";position:absolute;inset:-24px;background-image:var(--cover-logo);background-size:cover;background-position:center;filter:blur(22px) saturate(1.15);opacity:.85}
+.merchant-cover-logo{position:relative;display:block;margin:0 auto;height:100%;width:auto;max-width:100%;object-fit:contain;padding:6px}
+.merchant-cover-initial{width:96%;max-width:100%;height:160px;margin:0 auto 16px;border-radius:24px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:clamp(4rem,16vw,5.5rem);font-weight:800;box-shadow:0 14px 32px rgba(0,0,0,.20)}
 .merchant-cover h1{margin:0 auto;max-width:24ch}
 .merchant-cover .cover-invite{margin-top:12px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;min-height:44px}
 .logo-settings{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
@@ -251,7 +254,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.33";
+window.RETENLY_VERSION = "20261216.34";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1402,7 +1405,7 @@ function merchantInitial(merchant){
 function merchantCoverHtml(){
   const m=state.merchant; const logo=merchantLogo(m);
   const segment=m.segment?`<div><span class="cover-segment">${esc(m.segment)}</span></div>`:'';
-  if(logo) return `<div class="merchant-cover"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"><h1>${esc(m.business_name)}</h1>${segment}</div>`;
+  if(logo) return `<div class="merchant-cover"><div class="merchant-cover-logo-wrap" style="--cover-logo:url(&quot;${esc(String(logo).replace(/"/g,'%22'))}&quot;)"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"></div><h1>${esc(m.business_name)}</h1>${segment}</div>`;
   return `<div class="merchant-cover"><div class="merchant-cover-initial" aria-hidden="true">${esc(merchantInitial(m))}</div><h1>${esc(m.business_name)}</h1>${segment}<div><button type="button" class="cover-invite" onclick="openSettings('negocio')">Adicionar minha logo</button></div></div>`;
 }
 async function persistMerchantLogo(dataUrl){

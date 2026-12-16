@@ -118,6 +118,19 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .loading{color:var(--muted);padding:44px 0;text-align:center;font-weight:600}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
 .checklist{display:grid;gap:8px;margin-top:12px}.check-step{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.check-step.done{opacity:.78}.check-mark{width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);font-weight:900}.check-step.done .check-mark{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.check-step strong{display:block;line-height:1.25}.check-step small{color:var(--muted)}.check-step button{margin:0;min-height:38px;padding:7px 11px}.funnel{display:grid;gap:8px;margin-top:12px}.funnel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.funnel-row strong{display:block}.funnel-row small{color:var(--muted)}.funnel-value{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}.funnel-rate{display:block;font-size:.78rem;color:var(--muted);font-weight:700}@media(max-width:760px){.check-step{grid-template-columns:34px minmax(0,1fr)}.check-step button{grid-column:2;width:100%}}
+.service-form-feedback{margin:12px 0;padding:12px 14px;border-radius:12px;border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
+.service-form-feedback.success{border-color:var(--brand);background:var(--surface2);color:var(--ink)}
+.service-form-feedback small{display:block;margin-top:4px;font-weight:500;opacity:.85;overflow-wrap:anywhere}
+.field-error{display:block;margin-top:5px;color:var(--danger);font-size:.86rem;font-weight:700}
+input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mix(in srgb,var(--danger) 35%,transparent)}
+.client-picker{position:relative}
+.client-picker input{margin-bottom:0}
+.client-suggestions{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);padding:4px}
+.client-suggestions[hidden]{display:none}
+.client-suggestion{display:flex;width:100%;min-height:48px;margin:0;padding:9px 11px;border:0;border-radius:9px;background:transparent;color:var(--ink);text-align:left;align-items:center;justify-content:flex-start;font-weight:700}
+.client-suggestion small{display:block;color:var(--muted);font-weight:600}
+.client-suggestion:hover,.client-suggestion.active{background:var(--surface2)}
+.client-picker-hint{display:block;margin-top:5px;color:var(--muted);font-size:.86rem;font-weight:600}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js"></script>
@@ -148,7 +161,7 @@ const app = document.getElementById('app');
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
 const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -860,25 +873,121 @@ function serviceReturnStatusBadge(ret){
   if(ret.status==='vencendo') return `<span class="badge warn-badge">vence em ${ret.dueInDays} dia(s)</span>`;
   return `<span class="badge ok">em dia · volta em ${ret.dueInDays} dia(s)</span>`;
 }
+function serviceFormFieldError(field){
+  const msg=state.serviceFormFeedback?.errors?.[field];
+  return msg?`<span class="field-error" id="serviceError-${field}">${esc(msg)}</span>`:'';
+}
+function serviceFormInvalid(field){
+  return state.serviceFormFeedback?.errors?.[field]?` aria-invalid="true" aria-describedby="serviceError-${field}"`:'';
+}
 function registerServiceFormHtml(){
   const lib=window.RetenlyServiceCycles;
-  const clients=state.contacts.filter(c=>c.consent_status!=='optout').slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'));
   const profile=lib?lib.resolveSegmentProfile(state.merchant?.segment):null;
   const segmentServices=profile?profile.services:[];
   const services=segmentServices.map(x=>`<option value="${esc(x.label)}"></option>`).join('');
   const servicePlaceholder=segmentServices.length?`Ex.: ${segmentServices.slice(0,3).map(x=>x.label).join(', ')}`:'Informe o serviço realizado';
-  return `<details class="fold" style="margin-top:14px"><summary>Registrar serviço realizado</summary>
-  <form style="margin-top:10px" onsubmit="registerService(event)">
+  const values=state.serviceFormValues||{};
+  const feedback=state.serviceFormFeedback;
+  const feedbackHtml=feedback?`<div class="service-form-feedback ${feedback.type==='success'?'success':''}" id="serviceFormFeedback" role="${feedback.type==='success'?'status':'alert'}" aria-live="polite"><strong>${esc(feedback.message)}</strong>${feedback.detail?`<small>${esc(feedback.detail)}</small>`:''}</div>`:'';
+  return `<details class="fold" style="margin-top:14px" ${state.serviceFormOpen||feedback?'open':''} ontoggle="state.serviceFormOpen=this.open"><summary>Registrar serviço realizado</summary>
+  <form id="registerServiceForm" style="margin-top:10px" novalidate onsubmit="registerService(event)">
     <p class="muted">${esc(profile?profile.example:'O Retenly guarda serviço, profissional e data — e chama o cliente de volta quando o ciclo do serviço vencer.')} Serviço fora da lista também é aceito e usa o ciclo padrão do segmento${profile?` (${profile.defaultCycleDays} dias)`:''}.</p>
+    ${feedbackHtml}
     <div class="split">
-      <label>Cliente<select name="contact_id" required><option value="">Escolha o cliente</option>${clients.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} — ${esc(formatPhoneBR(c.phone))}</option>`).join('')}</select></label>
-      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="${esc(servicePlaceholder)}" required><datalist id="serviceCycleOptions">${services}</datalist></label>
-      <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}"></label>
-      <label>Data<input name="performed_at" type="date" value="${today()}" required></label>
-      <label>Valor (R$, opcional)<input name="value" type="number" step="0.01" min="0" placeholder="0,00"></label>
+      <label>Cliente
+        <span class="client-picker">
+          <input name="client_query" id="serviceClientQuery" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="Digite o nome ou telefone do cliente" value="${esc(values.clientQuery||'')}" role="combobox" aria-expanded="false" aria-controls="serviceClientSuggestions" aria-autocomplete="list"${serviceFormInvalid('client')} oninput="serviceClientSearch(this)" onfocus="serviceClientSearch(this)" onkeydown="serviceClientKeydown(event)" onblur="setTimeout(hideServiceClientSuggestions,180)">
+          <span class="client-suggestions" id="serviceClientSuggestions" role="listbox" hidden></span>
+        </span>
+        <input type="hidden" name="contact_id" id="serviceContactId" value="${esc(values.contactId||'')}">
+        <span class="client-picker-hint" id="serviceClientHint">${values.contactId?'Cliente selecionado. Confira o telefone antes de salvar.':'Comece a digitar e toque no cliente certo. Quem pediu SAIR não aparece.'}</span>
+        ${serviceFormFieldError('client')}
+      </label>
+      <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="${esc(servicePlaceholder)}" value="${esc(values.serviceName||'')}" aria-required="true"${serviceFormInvalid('service')}><datalist id="serviceCycleOptions">${services}</datalist>${serviceFormFieldError('service')}</label>
+      <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}" value="${esc(values.professionalName||'')}"></label>
+      <label>Data<input name="performed_at" type="date" value="${esc(values.performedAt||today())}" max="${today()}" aria-required="true"${serviceFormInvalid('date')}>${serviceFormFieldError('date')}</label>
+      <label>Valor (R$, opcional)<input name="value" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 35,50" value="${esc(values.value||'')}"${serviceFormInvalid('value')}>${serviceFormFieldError('value')}</label>
     </div>
-    <button>Salvar serviço e programar retorno</button>
+    <button type="submit">Salvar serviço e programar retorno</button>
   </form></details>`;
+}
+function hideServiceClientSuggestions(){
+  const box=document.getElementById('serviceClientSuggestions');
+  const input=document.getElementById('serviceClientQuery');
+  if(box) box.hidden=true;
+  if(input) input.setAttribute('aria-expanded','false');
+}
+function serviceClientSearch(input){
+  const lib=window.RetenlyServiceCycles;
+  const box=document.getElementById('serviceClientSuggestions');
+  const hidden=document.getElementById('serviceContactId');
+  const hint=document.getElementById('serviceClientHint');
+  if(!lib||!box) return;
+  // Digitou de novo: a seleção anterior não vale mais até tocar num nome.
+  if(hidden) hidden.value='';
+  if(hint) hint.textContent='Toque no cliente certo da lista. Confira o telefone se houver nomes repetidos.';
+  const query=input.value.trim();
+  const found=lib.searchServiceClients(state.contacts,query,8);
+  if(!query && !found.length){ hideServiceClientSuggestions(); return; }
+  box.innerHTML=found.length
+    ? found.map((c,i)=>`<button type="button" class="client-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onmousedown="event.preventDefault()" onclick="selectServiceClient('${esc(c.id)}')"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${c.consent_status==='pendente'?' · autorização pendente':''}</small></span></button>`).join('')
+    : '<div class="list-empty">Nenhum cliente com esse nome ou telefone. Confira a escrita.</div>';
+  box.hidden=false;
+  input.setAttribute('aria-expanded','true');
+}
+function selectServiceClient(contactId){
+  const lib=window.RetenlyServiceCycles;
+  const contact=state.contacts.find(c=>String(c.id)===String(contactId));
+  const input=document.getElementById('serviceClientQuery');
+  const hidden=document.getElementById('serviceContactId');
+  const hint=document.getElementById('serviceClientHint');
+  if(!contact||!input) return;
+  input.value=lib?lib.serviceClientLabel(contact):contact.name;
+  if(hidden) hidden.value=contact.id;
+  input.removeAttribute('aria-invalid');
+  if(hint) hint.textContent='Cliente selecionado: '+formatPhoneBR(contact.phone)+(contact.consent_status==='pendente'?' (autorização pendente: só entra na lista de retornos depois de autorizar)':'');
+  hideServiceClientSuggestions();
+  document.querySelector('#registerServiceForm [name="service_name"]')?.focus();
+}
+function serviceClientKeydown(event){
+  const box=document.getElementById('serviceClientSuggestions');
+  if(!box||box.hidden) return;
+  const options=[...box.querySelectorAll('.client-suggestion')];
+  if(!options.length) return;
+  const current=options.findIndex(o=>o.classList.contains('active'));
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+    event.preventDefault();
+    const next=event.key==='ArrowDown'
+      ? Math.min(options.length-1,current+1)
+      : Math.max(0,current<0?0:current-1);
+    options.forEach((o,i)=>{o.classList.toggle('active',i===next);o.setAttribute('aria-selected',i===next?'true':'false');});
+    options[next].scrollIntoView({block:'nearest'});
+  }else if(event.key==='Enter'&&current>=0){
+    event.preventDefault();
+    selectServiceClient(options[current].dataset.contactId);
+  }else if(event.key==='Escape'){
+    hideServiceClientSuggestions();
+  }
+}
+function friendlyServiceSaveError(err){
+  const raw=String(err?.message||err||'erro desconhecido');
+  if(/failed to fetch|network|load failed|offline/i.test(raw)) return {message:'Não consegui falar com o servidor. Confira sua internet e toque em salvar de novo — nada foi registrado ainda.',detail:raw};
+  if(/row-level security|permission|not authorized|unauthorized|jwt|session/i.test(raw)) return {message:'Sua sessão não tem permissão para salvar neste negócio agora. Saia, entre de novo e tente outra vez.',detail:raw};
+  if(/service_history|schema cache|column|relation|does not exist/i.test(raw)) return {message:'O banco ainda não tem uma parte da estrutura nova de serviços. Tente de novo; se continuar, me avise para rodar a atualização do banco.',detail:raw};
+  if(/check constraint|violates|invalid input|status/i.test(raw)) return {message:'O banco recusou algum dado do registro. Confira cliente, serviço e data e tente de novo.',detail:raw};
+  return {message:'Não consegui registrar o serviço agora. Confira os campos e tente de novo.',detail:raw};
+}
+function applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents){
+  const localContact=state.contacts.find(c=>String(c.id)===String(contact.id));
+  if(localContact){
+    localContact.last_service=service;
+    localContact.last_visit_date=performedAt;
+    if(professional) localContact.professional_name=professional;
+    if(valueCents>0) localContact.expected_value_cents=valueCents;
+  }
+  const serviceLabel=professional?`${service} — com ${professional}`:service;
+  state.appointments.unshift({id:'local-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,service_name:serviceLabel,professional_name:professional||null,status:'realizado',revenue_cents:valueCents,created_at:new Date().toISOString()});
+  state.serviceHistory.unshift({id:'local-hist-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,professional_name:professional||null,service_name:service,performed_at:performedAt,value_cents:valueCents});
 }
 function serviceReturnsHtml(){
   const lib=window.RetenlyServiceCycles;
@@ -910,15 +1019,62 @@ function serviceReturnsHtml(){
 }
 async function registerService(e){
   e.preventDefault();
-  const f=new FormData(e.target);
-  const contact=state.contacts.find(c=>c.id===f.get('contact_id'));
-  const service=String(f.get('service_name')||'').trim();
-  const professional=String(f.get('professional_name')||'').trim();
-  const performedAt=String(f.get('performed_at')||today()).slice(0,10);
-  const valueCents=Math.round(Number(String(f.get('value')||'0').replace(',','.'))*100)||0;
-  if(!contact||!service) return notify('Escolha o cliente e informe o serviço realizado.');
-  const btn=e.target.querySelector('button'); if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  const form=e.target;
+  const f=new FormData(form);
+  const lib=window.RetenlyServiceCycles;
+  const values={
+    clientQuery:String(f.get('client_query')||'').trim(),
+    contactId:String(f.get('contact_id')||''),
+    serviceName:String(f.get('service_name')||'').trim(),
+    professionalName:String(f.get('professional_name')||'').trim(),
+    performedAt:String(f.get('performed_at')||'').slice(0,10),
+    value:String(f.get('value')||'').trim()
+  };
+  state.serviceFormValues=values;
+  state.serviceFormOpen=true;
+  const checked=lib?lib.validateServiceRegistration({
+    contacts:state.contacts,clientQuery:values.clientQuery,contactId:values.contactId,
+    serviceName:values.serviceName,professionalName:values.professionalName,
+    performedAt:values.performedAt,value:values.value,today:today()
+  }):{ok:false,errors:{client:'A busca de clientes não carregou. Atualize a página e tente de novo.'}};
+  if(!checked.ok){
+    state.serviceFormFeedback={type:'error',message:'Falta conferir: '+Object.values(checked.errors).join(' '),errors:checked.errors};
+    render();
+    const firstField=checked.errors.client?'client_query':checked.errors.service?'service_name':checked.errors.date?'performed_at':'value';
+    const field=document.querySelector(`#registerServiceForm [name="${firstField}"]`);
+    document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+    field?.focus({preventScroll:true});
+    if(checked.errors.client) serviceClientSearch(document.getElementById('serviceClientQuery'));
+    return;
+  }
+  const {contact,serviceName:service,professionalName:professional,performedAt,valueCents}=checked;
+  const btn=form.querySelector('button[type="submit"]');
+  if(btn){btn.disabled=true;btn.textContent='Salvando...';}
+  const cycle=lib?(lib.findServiceCycle(service,state.merchant?.segment)||lib.defaultServiceCycle(service,state.merchant?.segment)):null;
+  const successMessage=()=>{
+    const first=String(contact.name||'Cliente').split(' ')[0];
+    const base=cycle?`Serviço registrado para ${first}. Retorno programado em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:`Serviço registrado para ${first}.`;
+    return contact.consent_status==='pendente'
+      ? base+' Como a autorização está pendente, ele só aparece na lista de retornos depois de autorizar.'
+      : base+' Já aparece na lista de retornos por serviço aqui em cima.';
+  };
   try{
+    if(!sb||!state.merchant){
+      // Modo demo/sem banco: salva neste aparelho e mostra na lista na hora.
+      applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
+      try{
+        const key='retenly-demo-service-registrations';
+        const saved=JSON.parse(localStorage.getItem(key)||'[]');
+        saved.push({contactId:contact.id,service,professional,performedAt,valueCents,at:new Date().toISOString()});
+        localStorage.setItem(key,JSON.stringify(saved));
+      }catch(err){/* localStorage indisponível: a tela já reflete o registro */}
+      state.serviceFormFeedback={type:'success',message:successMessage(),detail:'Salvo neste aparelho (modo de demonstração, sem banco conectado).'};
+      state.serviceFormValues=null;
+      render();
+      document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+      notify(successMessage());
+      return;
+    }
     // Histórico completo (migração 006). Se a tabela ainda não existir,
     // ignora e segue com appointments + contacts, sem quebrar o registro.
     try{
@@ -948,13 +1104,20 @@ async function registerService(e){
       upd=await sb.from('contacts').update({last_service:service,last_visit_date:performedAt}).eq('id',contact.id).eq('merchant_id',state.merchant.id);
     }
     if(upd.error) throw upd.error;
-    await loadMerchantData(state.merchant.id); render();
-    const lib=window.RetenlyServiceCycles;
-    const cycle=lib?(lib.findServiceCycle(service,state.merchant?.segment)||lib.defaultServiceCycle(service,state.merchant?.segment)):null;
-    notify(cycle?`Serviço registrado. ${contact.name.split(' ')[0]} volta para a lista em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:'Serviço registrado no histórico do cliente.');
+    // Mostra na lista imediatamente, mesmo se a recarga do banco demorar.
+    applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
+    state.serviceFormFeedback={type:'success',message:successMessage()};
+    state.serviceFormValues=null;
+    render();
+    document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+    notify(successMessage());
+    try{ await loadMerchantData(state.merchant.id); render(); }catch(err){/* lista local já está atualizada */}
   }catch(err){
-    if(btn){btn.disabled=false;btn.textContent='Salvar serviço e programar retorno';}
-    notify(err.message||'Não consegui registrar o serviço. Tente de novo.');
+    const friendly=friendlyServiceSaveError(err);
+    state.serviceFormFeedback={type:'error',message:friendly.message,detail:'Motivo técnico: '+friendly.detail};
+    render();
+    document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+    notify(friendly.message);
   }
 }
 // ---------- Importação em lote de clientes ----------

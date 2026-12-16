@@ -462,6 +462,155 @@
       + ' Se não quiser receber, responde ' + (merchant.optout_keyword || 'SAIR') + '.';
   }
 
+  // ---- Busca/resolução de cliente e validação do registro de serviço ----
+  // Lógica pura para o formulário "Registrar serviço realizado": o dono
+  // digita nome ou telefone em vez de rolar um <select> enorme, e a
+  // validação é explícita (a HTML5 dentro de <details> pode ficar invisível).
+  function normalizeSearchText(value) {
+    return String(value || '')
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  }
+
+  function phoneDigits(value) {
+    var d = String(value || '').replace(/\D/g, '');
+    if ((d.length === 12 || d.length === 13) && d.indexOf('55') === 0) d = d.slice(2);
+    return d;
+  }
+
+  function formatPhoneForLabel(value) {
+    var d = phoneDigits(value);
+    if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7);
+    if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6);
+    return String(value || '').trim();
+  }
+
+  // Rótulo que desambigua nomes repetidos: "Maria Silva — (81) 99999-8888".
+  function serviceClientLabel(contact) {
+    if (!contact) return '';
+    var phone = formatPhoneForLabel(contact.phone);
+    return String(contact.name || 'Cliente sem nome') + (phone ? ' — ' + phone : '');
+  }
+
+  function eligibleServiceClients(contacts) {
+    return (contacts || []).filter(function (c) {
+      return c && String(c.consent_status || '').toLowerCase() !== 'optout';
+    });
+  }
+
+  // Filtra por nome (sem acento, por palavras) ou por trecho do telefone.
+  function searchServiceClients(contacts, query, limit) {
+    var clients = eligibleServiceClients(contacts).slice().sort(function (a, b) {
+      return String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR');
+    });
+    var q = normalizeSearchText(query);
+    var qDigits = String(query || '').replace(/\D/g, '');
+    if (!q && !qDigits) return clients.slice(0, limit || 8);
+    var tokens = q.split(' ').filter(Boolean);
+    return clients.filter(function (c) {
+      var name = normalizeSearchText(c.name);
+      var label = normalizeSearchText(serviceClientLabel(c));
+      var byName = tokens.length && tokens.every(function (t) { return name.indexOf(t) !== -1 || label.indexOf(t) !== -1; });
+      var byPhone = qDigits.length >= 3 && phoneDigits(c.phone).indexOf(qDigits.replace(/^55(?=\d{10,11}$)/, '')) !== -1;
+      return byName || byPhone;
+    }).slice(0, limit || 8);
+  }
+
+  // Resolve o texto digitado (+ id escolhido no autocomplete) para UM cliente.
+  // Nunca adivinha entre homônimos: devolve erro pedindo o telefone.
+  function resolveServiceClient(contacts, query, selectedId) {
+    var clients = eligibleServiceClients(contacts);
+    var text = String(query || '').trim();
+    if (selectedId) {
+      var byId = clients.find(function (c) { return String(c.id) === String(selectedId); });
+      if (byId && (!text || normalizeSearchText(text) === normalizeSearchText(serviceClientLabel(byId))
+        || normalizeSearchText(text) === normalizeSearchText(byId.name))) {
+        return { contact: byId, error: '', candidates: [byId] };
+      }
+      if (byId && !text) return { contact: byId, error: '', candidates: [byId] };
+    }
+    if (!text) return { contact: null, error: 'Digite o nome do cliente e escolha na lista que aparece.', candidates: [] };
+    var exactLabel = clients.filter(function (c) {
+      return normalizeSearchText(serviceClientLabel(c)) === normalizeSearchText(text);
+    });
+    if (exactLabel.length === 1) return { contact: exactLabel[0], error: '', candidates: exactLabel };
+    var qDigits = phoneDigits(text);
+    if (qDigits.length >= 8) {
+      var byPhone = clients.filter(function (c) { return phoneDigits(c.phone) === qDigits; });
+      if (byPhone.length === 1) return { contact: byPhone[0], error: '', candidates: byPhone };
+      if (byPhone.length > 1) return { contact: null, error: 'Esse telefone aparece em mais de um cliente. Escolha o nome certo na lista.', candidates: byPhone };
+    }
+    var exactName = clients.filter(function (c) {
+      return normalizeSearchText(c.name) === normalizeSearchText(text);
+    });
+    if (exactName.length === 1) return { contact: exactName[0], error: '', candidates: exactName };
+    if (exactName.length > 1) {
+      return { contact: null, error: 'Tem mais de um cliente com esse nome. Escolha pelo telefone na lista.', candidates: exactName };
+    }
+    var found = searchServiceClients(clients, text, 50);
+    if (found.length === 1) return { contact: found[0], error: '', candidates: found };
+    if (found.length > 1) {
+      return { contact: null, error: 'Achei ' + found.length + ' clientes parecidos. Toque no nome certo da lista (confira o telefone).', candidates: found.slice(0, 8) };
+    }
+    return { contact: null, error: 'Não achei nenhum cliente com esse nome ou telefone. Confira a escrita ou cadastre o cliente antes.', candidates: [] };
+  }
+
+  // Valor em reais aceitando vírgula ou ponto: "35,50", "1.234,56", "35.50".
+  function parseServiceValueCents(value) {
+    var raw = String(value == null ? '' : value).trim().replace(/^R\$\s*/i, '');
+    if (!raw) return { cents: 0, error: '' };
+    if (!/^-?[\d.,]+$/.test(raw)) return { cents: 0, error: 'Valor inválido. Use só números, ex.: 35,50.' };
+    var normalized = raw.indexOf(',') !== -1
+      ? raw.replace(/\./g, '').replace(',', '.')
+      : raw;
+    var amount = Number(normalized);
+    if (!isFinite(amount)) return { cents: 0, error: 'Valor inválido. Use só números, ex.: 35,50.' };
+    if (amount < 0) return { cents: 0, error: 'O valor não pode ser negativo.' };
+    if (amount > 1000000) return { cents: 0, error: 'Valor muito alto. Confira se digitou certo.' };
+    return { cents: Math.round(amount * 100), error: '' };
+  }
+
+  function isRealDateOnly(value) {
+    var s = String(value || '').slice(0, 10);
+    var m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return false;
+    var d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    return d.getUTCFullYear() === Number(m[1]) && d.getUTCMonth() === Number(m[2]) - 1 && d.getUTCDate() === Number(m[3]);
+  }
+
+  // Validação completa do formulário. Retorna erros por campo para a tela
+  // destacar o campo faltante e mostrar a mensagem junto ao formulário.
+  function validateServiceRegistration(input) {
+    input = input || {};
+    var errors = {};
+    var resolved = resolveServiceClient(input.contacts || [], input.clientQuery, input.contactId);
+    if (!resolved.contact) errors.client = resolved.error;
+    var service = String(input.serviceName || '').trim();
+    if (!service) errors.service = 'Informe o serviço realizado (ex.: corte, progressiva, banho).';
+    else if (service.length > 120) errors.service = 'Nome do serviço muito longo. Resuma em poucas palavras.';
+    var performedAt = String(input.performedAt || '').slice(0, 10);
+    var today = String(input.today || new Date().toISOString().slice(0, 10)).slice(0, 10);
+    if (!performedAt) errors.date = 'Informe a data em que o serviço foi feito.';
+    else if (!isRealDateOnly(performedAt)) errors.date = 'Data inválida. Confira dia, mês e ano.';
+    else if (performedAt > today) errors.date = 'A data está no futuro. Serviço realizado precisa ser hoje ou antes.';
+    else if (performedAt < '2000-01-01') errors.date = 'Data muito antiga. Confira o ano digitado.';
+    var parsedValue = parseServiceValueCents(input.value);
+    if (parsedValue.error) errors.value = parsedValue.error;
+    return {
+      ok: Object.keys(errors).length === 0,
+      errors: errors,
+      contact: resolved.contact,
+      candidates: resolved.candidates,
+      serviceName: service,
+      professionalName: String(input.professionalName || '').trim(),
+      performedAt: performedAt,
+      valueCents: parsedValue.cents
+    };
+  }
+
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -477,7 +626,13 @@
     serviceReturnStatus: serviceReturnStatus,
     buildServiceReturns: buildServiceReturns,
     timePhrase: timePhrase,
-    serviceReturnMessage: serviceReturnMessage
+    serviceReturnMessage: serviceReturnMessage,
+    normalizeSearchText: normalizeSearchText,
+    serviceClientLabel: serviceClientLabel,
+    searchServiceClients: searchServiceClients,
+    resolveServiceClient: resolveServiceClient,
+    parseServiceValueCents: parseServiceValueCents,
+    validateServiceRegistration: validateServiceRegistration
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

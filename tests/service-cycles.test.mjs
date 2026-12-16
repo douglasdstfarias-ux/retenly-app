@@ -9,6 +9,11 @@ const {
   serviceReturnMessage,
   resolveSegmentProfile,
   listSegmentServices,
+  serviceClientLabel,
+  searchServiceClients,
+  resolveServiceClient,
+  parseServiceValueCents,
+  validateServiceRegistration,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -240,5 +245,62 @@ assert.equal(thorRet.status, "vencido");
 const msgPet = serviceReturnMessage(thor, thorRet, { business_name: "Pet Feliz", segment: "Pet shop" });
 assert.match(msgPet, /banho do Thor/);
 assert.doesNotMatch(msgPet, /seu pet/);
+
+// ---- Busca de cliente por nome/telefone + validação do registro ----
+const clientesBusca = [
+  { id: "m1", name: "Maria Silva", phone: "5581999998888", consent_status: "autorizado" },
+  { id: "m2", name: "Maria Silva", phone: "5581988887777", consent_status: "autorizado" },
+  { id: "j1", name: "João Pedro", phone: "5581977776666", consent_status: "pendente" },
+  { id: "x1", name: "Maria Saiu", phone: "5581966665555", consent_status: "optout" },
+];
+// Busca por parte do nome, sem acento; opt-out nunca aparece
+assert.deepEqual(searchServiceClients(clientesBusca, "maria").map((c) => c.id), ["m1", "m2"]);
+assert.deepEqual(searchServiceClients(clientesBusca, "joao").map((c) => c.id), ["j1"]);
+// Busca por trecho do telefone
+assert.deepEqual(searchServiceClients(clientesBusca, "99999").map((c) => c.id), ["m1"]);
+assert.deepEqual(searchServiceClients(clientesBusca, "99998888").map((c) => c.id), ["m1"]);
+// Rótulo desambigua homônimos pelo telefone
+assert.equal(serviceClientLabel(clientesBusca[0]), "Maria Silva — (81) 99999-8888");
+// Nome repetido sem telefone: não adivinha, pede escolha
+const homonima = resolveServiceClient(clientesBusca, "Maria Silva");
+assert.equal(homonima.contact, null);
+assert.match(homonima.error, /mais de um cliente/);
+assert.equal(homonima.candidates.length, 2);
+// Rótulo completo e telefone resolvem para o cliente certo
+assert.equal(resolveServiceClient(clientesBusca, "Maria Silva — (81) 98888-7777").contact.id, "m2");
+assert.equal(resolveServiceClient(clientesBusca, "81999998888").contact.id, "m1");
+assert.equal(resolveServiceClient(clientesBusca, "", "j1").contact.id, "j1");
+// Texto que não corresponde a ninguém: erro claro
+assert.match(resolveServiceClient(clientesBusca, "Zuleica").error, /Não achei nenhum cliente/);
+assert.match(resolveServiceClient(clientesBusca, "").error, /Digite o nome/);
+// Valor com vírgula/ponto
+assert.equal(parseServiceValueCents("35,50").cents, 3550);
+assert.equal(parseServiceValueCents("1.234,56").cents, 123456);
+assert.equal(parseServiceValueCents("35.50").cents, 3550);
+assert.equal(parseServiceValueCents("").cents, 0);
+assert.match(parseServiceValueCents("-10").error, /negativo/);
+assert.match(parseServiceValueCents("abc").error, /inválido/);
+// Validação completa: sucesso e erros por campo
+const registroOk = validateServiceRegistration({
+  contacts: clientesBusca, clientQuery: "Maria Silva — (81) 99999-8888",
+  serviceName: "Progressiva", professionalName: "Ana",
+  performedAt: "2026-12-16", value: "180,00", today: TODAY,
+});
+assert.equal(registroOk.ok, true);
+assert.equal(registroOk.contact.id, "m1");
+assert.equal(registroOk.valueCents, 18000);
+const registroRuim = validateServiceRegistration({
+  contacts: clientesBusca, clientQuery: "Maria Silva",
+  serviceName: "  ", performedAt: "2026-12-20", value: "-5", today: TODAY,
+});
+assert.equal(registroRuim.ok, false);
+assert.match(registroRuim.errors.client, /mais de um cliente/);
+assert.match(registroRuim.errors.service, /Informe o serviço/);
+assert.match(registroRuim.errors.date, /futuro/);
+assert.match(registroRuim.errors.value, /negativo/);
+assert.match(validateServiceRegistration({
+  contacts: clientesBusca, clientQuery: "João Pedro", serviceName: "Corte",
+  performedAt: "2026-02-31", value: "", today: TODAY,
+}).errors.date, /inválida/);
 
 console.log("service-cycles: todos os testes passaram");

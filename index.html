@@ -159,7 +159,8 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .hot-banner .hot-wait{font-weight:800;background:rgba(255,255,255,.16);border-radius:999px;padding:2px 9px;white-space:nowrap}
 .hot-banner.urgent{background:#5f0f08;border-color:#ff7a59}
 .hot-banner.urgent .hot-wait{background:#ffcf3f;color:#4a2400}
-.hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
+.hot-banner{cursor:pointer}.hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
+.focus-reply{border:2px solid #c2410c;background:#fff7ed}.focus-reply .focus-msg{font-size:1.05rem;background:#fff;border:1px solid #fed7aa;border-radius:12px;padding:12px;margin:10px 0}.focus-reply textarea{width:100%;box-sizing:border-box}
 @keyframes hotPulse{0%,100%{transform:scale(1);box-shadow:0 12px 32px rgba(124,29,18,.30)}50%{transform:scale(1.012);box-shadow:0 12px 38px rgba(255,90,40,.55)}}
 @media(max-width:760px){.hot-banner{top:78px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
@@ -257,7 +258,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.36";
+window.RETENLY_VERSION = "20261216.37";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -680,7 +681,7 @@ function showReplyNotification(title,body){
   try{
     if(replyAlertMode==='off'||!('Notification' in window)||Notification.permission!=='granted') return false;
     const n=new Notification(title,{body,tag:'retenly-resposta',renotify:true});
-    n.onclick=()=>{ try{window.focus();}catch(e){} if(state.merchant){state.tab='respostas';render();} n.close(); };
+    n.onclick=()=>{ try{window.focus();}catch(e){} if(state.merchant&&typeof openHotReply==='function')openHotReply(); n.close(); };
     return true;
   }catch(e){ return false; }
 }
@@ -764,7 +765,7 @@ function refreshHotAlert(nowMs){
     stopHotRepeat();
   }
   if(!hot.length){
-    if(banner){ banner.hidden=true; banner.innerHTML=''; banner.classList.remove('urgent'); }
+    if(banner){ banner.hidden=true; banner.innerHTML=''; banner.classList.remove('urgent'); banner.removeAttribute('onclick'); }
     document.title=HOT_ALERT_BASE_TITLE;
     setHotFavicon(0);
     stopHotRepeat();
@@ -781,16 +782,34 @@ function refreshHotAlert(nowMs){
   if(banner){
     banner.className='hot-banner'+(waitMin>=15?' urgent':'');
     banner.hidden=false;
-    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda — mesmo no silencioso, este aviso não some sozinho.'}</small></div><button type="button" onclick="goHotReplies()">Responder agora</button>`;
+    banner.setAttribute('onclick',`openHotReply('${oldest.id}')`);
+    banner.setAttribute('title','Toque para responder agora');
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda — mesmo no silencioso, este aviso não some sozinho.'} Toque aqui para abrir a resposta.</small></div><button type="button" onclick="event.stopPropagation();openHotReply('${oldest.id}')">Responder agora</button>`;
   }
   document.title=`(${hot.length}) 🔥 Retenly — cliente quente esperando`;
   setHotFavicon(hot.length);
   if(replyAlertEnabled&&!hotRepeatTimer&&hotRepeatCount<HOT_REPEAT_MAX) scheduleHotRepeat(signature);
   return hot;
 }
-function goHotReplies(){
-  replyListState.filter='novo'; replyListState.limit=10;
+let focusReplyId='';
+function openHotReply(replyId){
+  // Clique no alerta vermelho abre DIRETO a janela de resposta daquele
+  // cliente (mensagem visível + campo/botões), sem caçar na lista.
+  const hot=hotWaitingReplies();
+  const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||null;
+  focusReplyId=target?String(target.id):'';
+  if(typeof replyListState!=='undefined'){replyListState.query='';replyListState.filter='todas';replyListState.limit=10;}
   setTab('respostas');
+  setTimeout(()=>{
+    const el=document.getElementById('focusReplyCard');
+    if(el){el.scrollIntoView({behavior:'smooth',block:'start'});document.getElementById('focusReplyText')?.focus({preventScroll:true});}
+  },80);
+}
+function goHotReplies(){ openHotReply(); }
+function closeFocusReply(){ focusReplyId=''; render(); }
+function updateFocusReplyLink(){
+  const ta=document.getElementById('focusReplyText');const a=document.getElementById('focusReplyWhats');
+  if(ta&&a)a.href=waLink(a.dataset.phone||'',ta.value);
 }
 // Atualiza o tempo de espera do banner a cada 30s, sem redesenhar a tela.
 // Também confere chamada programada que venceu/chegou a hora com o app aberto.
@@ -1539,7 +1558,7 @@ function renderApp(){
 let returnListState = {query:'', minDays:0, limit:20, classification:'todas'};
 const LAST_VISIT_QUALITY={confirmada:'Data confirmada',estimada:'Data estimada',desconhecida:'Data desconhecida'};
 const REGISTRATION_SOURCE={manual:'Cadastro manual',importacao:'Importação',link:'Link/QR',outro:'Outra origem'};
-const RECOVERY_CLASS={inatividade_confirmada:'Inatividade confirmada',historico_desconhecido:'Histórico desconhecido',em_acompanhamento:'Em acompanhamento',recuperado:'Recuperado'};
+const RECOVERY_CLASS={inatividade_confirmada:'Inatividade confirmada',historico_desconhecido:'Histórico desconhecido',em_acompanhamento:'Em acompanhamento',recuperado:'Recuperado',perdido:'Perdido'};
 function lastVisitQuality(c){
   const explicit=String(c?.last_visit_quality||'').toLowerCase();
   if(LAST_VISIT_QUALITY[explicit])return explicit;
@@ -1555,8 +1574,24 @@ function registrationSource(c){
   if(/import|appbarber|trinks|excel|csv|planilha|agenda|google contatos|celular/.test(text))return 'importacao';
   return 'manual';
 }
+function recentReplyEngagement(c,withinDays=30){
+  // Quem respondeu há pouco está em conversa/acompanhamento — inclusive
+  // depois de "Já tratei". Sem isto, o cliente quente tratado caía de
+  // volta em inatividade ("perdido") só pela data da última visita.
+  // SAIR não conta como engajamento: opt-out segue fora de tudo.
+  const cutoff=Date.now()-withinDays*86400000;
+  return (state.replies||[]).some(r=>{
+    if(String(r.contact_id)!==String(c?.id))return false;
+    if(effectiveReplyIntent(r)==='sair')return false;
+    const t=Math.max(new Date(r.handled_at||0).getTime()||0,new Date(r.created_at||0).getTime()||0);
+    return t>=cutoff;
+  });
+}
 function contactRecoveryClass(c){
   const explicit=String(c?.recovery_status||'').toLowerCase();
+  // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
+  // tira o cliente das listas via consent_status) — nunca por tratar resposta.
+  if(explicit==='perdido'||explicit==='lost')return 'perdido';
   const attended=state.appointments.some(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase()));
   const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
   const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
@@ -1567,7 +1602,7 @@ function contactRecoveryClass(c){
   const cutoff=Date.now()-30*86400000;
   const activeSend=state.sends.some(x=>x.contact_id===c.id&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
   const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase()));
-  if(activeSend||activeAppointment||(days!==null&&days<30))return 'em_acompanhamento';
+  if(activeSend||activeAppointment||recentReplyEngagement(c)||(days!==null&&days<30))return 'em_acompanhamento';
   if(days!==null&&days>=30)return 'inatividade_confirmada';
   return 'historico_desconhecido';
 }
@@ -1677,7 +1712,7 @@ function homeReturnRows(){
   const lib=window.RetenlyServiceCycles;
   if(lib){
     serviceReturnsData()
-      .filter(x=>x.ret.status==='vencido'||x.ret.status==='vencendo')
+      .filter(x=>(x.ret.status==='vencido'||x.ret.status==='vencendo')&&!recentReplyEngagement(x.contact))
       .forEach(({contact:c,ret})=>{
         if(seen.has(String(c.id))) return; seen.add(String(c.id));
         rows.push({contact:c,reason:`${ret.serviceName} · ${ret.status==='vencido'?'vencido há '+ret.overdueDays+' dia(s)':'vence em '+ret.dueInDays+' dia(s)'}`,
@@ -1685,7 +1720,7 @@ function homeReturnRows(){
       });
   }
   state.contacts
-    .filter(c=>c.consent_status==='autorizado'&&!seen.has(String(c.id)))
+    .filter(c=>c.consent_status==='autorizado'&&!seen.has(String(c.id))&&!recentReplyEngagement(c)&&contactRecoveryClass(c)!=='perdido')
     .map(c=>({c,days:daysWithoutReturn(c)}))
     .filter(x=>x.days!==null&&x.days>=30)
     .sort((a,b)=>b.days-a.days)
@@ -4588,7 +4623,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -4715,7 +4750,10 @@ function repliesView(){
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
-  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
+  const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
+  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=focus.suggested_reply||suggestedReply(intent,c);const optout=String(c.consent_status||'').toLowerCase()==='optout';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(c.name||'Cliente')}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">“${esc(focus.raw_text||'')}”</div><label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+  return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
     <div class="client-picker reply-picker" onfocusout="replyClientFocusOut(event)">
@@ -4758,9 +4796,22 @@ async function addReply(e){
   await loadMerchantData(state.merchant.id); render();
   notify(`Resposta salva: ${replyIntentLabel(intent)}.`);
 }
+function replyStatusLabel(status){
+  return {novo:'novo',respondido:'já tratado',agendado:'agendado'}[String(status||'novo').toLowerCase()]||status;
+}
 async function handleReply(id){
   if(previewWriteBlocked()) return;
-  const {error}=await sb.from('replies').update({status:'respondido',handled_at:new Date().toISOString()}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
+  // "Já tratei" só encerra o alerta e marca a resposta como tratada.
+  // Não muda consentimento, não marca perdido e o cliente segue em
+  // acompanhamento (recentReplyEngagement) — perdido só explícito/SAIR.
+  const handledAt=new Date().toISOString();
+  const {error}=await sb.from('replies').update({status:'respondido',handled_at:handledAt}).eq('id',id);if(error)return notify(error.message);
+  const item=(state.replies||[]).find(r=>String(r.id)===String(id));
+  if(item){item.status='respondido';item.handled_at=handledAt;}
+  if(typeof focusReplyId!=='undefined'&&String(focusReplyId)===String(id))focusReplyId='';
+  refreshHotAlert();
+  await loadMerchantData(state.merchant.id);render();
+  notify('Marcado como já tratado. Cliente segue em acompanhamento.');
 }
 function createAppointment(replyId){ state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0); }
 function cancelAppointment(){ state.pendingAppointment=null; render(); }

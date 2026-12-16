@@ -151,6 +151,17 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .preview-bar{position:fixed;right:14px;bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
 .preview-bar[hidden]{display:none}
 .preview-bar button{margin:0;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap;font-size:.88rem}
+.merchant-cover{text-align:center;padding:6px 0 2px}
+.merchant-cover-logo{display:block;margin:0 auto 12px;max-width:min(320px,82%);max-height:150px;width:auto;height:auto;object-fit:contain;background:rgba(255,255,255,.94);border-radius:18px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.merchant-cover-initial{width:84px;height:84px;margin:0 auto 12px;border-radius:24px;display:grid;place-items:center;background:rgba(255,255,255,.14);border:1.5px solid rgba(255,255,255,.35);color:var(--accent);font-family:"Sora",sans-serif;font-size:2.4rem;font-weight:800}
+.merchant-cover h1{margin:0 auto;max-width:24ch}
+.merchant-cover .cover-invite{margin-top:12px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;min-height:44px}
+.logo-settings{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
+.logo-preview{width:104px;height:104px;flex:none;border-radius:18px;border:1px solid var(--line);background:var(--surface2);display:grid;place-items:center;overflow:hidden;color:var(--brand);font-family:"Sora",sans-serif;font-size:2.2rem;font-weight:800}
+.logo-preview img{width:100%;height:100%;object-fit:contain;background:#fff}
+.logo-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.logo-actions .btn,.logo-actions button{margin:0;min-height:48px}
+.logo-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
 .settings-menu{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow);margin-top:14px}
 .settings-item{display:flex;width:100%;min-height:60px;margin:0;padding:12px 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);align-items:center;gap:12px;text-align:left;font-weight:700}
 .settings-item:last-child{border-bottom:0}
@@ -183,7 +194,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.5";
+window.RETENLY_VERSION = "20261216.6";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1051,6 +1062,100 @@ function merchantSwitcher(){
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
 async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);await loadBillingData();render();}
+
+// ---------- Logo do comerciante (capa da tela inicial) ----------
+// Persistência do piloto: localStorage por negócio (funciona já, sem depender
+// de migração). Se o registro do negócio já trouxer coluna de logo do banco
+// (logo_url/logo_data_url), ela tem prioridade e a troca tenta gravar nela.
+// Produção ideal, quando houver acesso ao Supabase: bucket no Supabase
+// Storage + coluna logo_url em merchants, para a logo seguir o comerciante
+// em qualquer aparelho (localStorage fica só neste navegador).
+function merchantLogoKey(merchant){ return 'retenlyMerchantLogo:'+String(merchant?.id||''); }
+function merchantLogo(merchant){
+  const fromDb=merchant?.logo_url||merchant?.logo_data_url||'';
+  if(fromDb) return String(fromDb);
+  try{ return localStorage.getItem(merchantLogoKey(merchant))||''; }catch(e){ return ''; }
+}
+function merchantInitial(merchant){
+  const name=String(merchant?.business_name||'').trim();
+  return name ? name.charAt(0).toUpperCase() : 'R';
+}
+function merchantCoverHtml(){
+  const m=state.merchant; const logo=merchantLogo(m);
+  if(logo) return `<div class="merchant-cover"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"><h1>${esc(m.business_name)}</h1></div>`;
+  return `<div class="merchant-cover"><div class="merchant-cover-initial" aria-hidden="true">${esc(merchantInitial(m))}</div><h1>${esc(m.business_name)}</h1><button type="button" class="cover-invite" onclick="openSettings('negocio')">Adicionar minha logo</button></div>`;
+}
+async function persistMerchantLogo(dataUrl){
+  const m=state.merchant; if(!m) return;
+  try{
+    if(dataUrl) localStorage.setItem(merchantLogoKey(m),dataUrl);
+    else localStorage.removeItem(merchantLogoKey(m));
+  }catch(e){ /* armazenamento cheio/bloqueado: tenta o banco abaixo */ }
+  // Só grava no banco quando a coluna opcional já existe no registro;
+  // sem coluna, nada quebra e vale a cópia local deste aparelho.
+  const column=Object.prototype.hasOwnProperty.call(m,'logo_url')?'logo_url'
+    :Object.prototype.hasOwnProperty.call(m,'logo_data_url')?'logo_data_url':null;
+  if(column){
+    m[column]=dataUrl||null;
+    if(sb){ try{ await sb.from('merchants').update({[column]:dataUrl||null}).eq('id',m.id); }catch(e){} }
+  }
+}
+function resizeLogoImage(file){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file);
+    const img=new Image();
+    img.onload=()=>{
+      try{
+        const max=512;
+        const scale=Math.min(1,max/Math.max(img.naturalWidth||img.width,img.naturalHeight||img.height));
+        const w=Math.max(1,Math.round((img.naturalWidth||img.width)*scale));
+        const h=Math.max(1,Math.round((img.naturalHeight||img.height)*scale));
+        const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h;
+        const ctx=canvas.getContext('2d');
+        // PNG preserva transparência da logo; foto grande vira JPEG leve.
+        const keepPng=/png|webp|svg/i.test(file.type||'')||w*h<=512*512;
+        if(!keepPng){ ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,w,h); }
+        ctx.drawImage(img,0,0,w,h);
+        URL.revokeObjectURL(url);
+        resolve(keepPng?canvas.toDataURL('image/png'):canvas.toDataURL('image/jpeg',0.85));
+      }catch(e){ URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); reject(new Error('imagem inválida')); };
+    img.src=url;
+  });
+}
+async function handleMerchantLogo(input){
+  const file=input?.files?.[0];
+  if(input) input.value='';
+  if(previewWriteBlocked()) return;
+  if(!file) return;
+  if(!/^image\//.test(file.type||'')){ notify('Escolha uma imagem da sua logo (foto da galeria).'); return; }
+  try{
+    const dataUrl=await resizeLogoImage(file);
+    await persistMerchantLogo(dataUrl);
+    render();
+    notify('Logo salva! Ela já é a capa da sua tela inicial. 🎉');
+  }catch(e){ notify('Não consegui usar essa imagem. Tente outra foto da logo.'); }
+}
+async function removeMerchantLogo(){
+  if(previewWriteBlocked()) return;
+  await persistMerchantLogo('');
+  render();
+  notify('Logo removida. A capa voltou ao padrão.');
+}
+function merchantLogoSettingsHtml(){
+  const m=state.merchant; const logo=merchantLogo(m);
+  return `<div class="logo-settings">
+    <div class="logo-preview">${logo?`<img src="${esc(logo)}" alt="Prévia da logo de ${esc(m.business_name)}">`:esc(merchantInitial(m))}</div>
+    <div class="logo-actions">
+      <label class="btn" for="merchantLogoInput" onclick="return !previewWriteBlocked()">${logo?'Trocar logo':'Enviar minha logo'}</label>
+      <input class="logo-file-input" id="merchantLogoInput" type="file" accept="image/*" onchange="handleMerchantLogo(this)">
+      ${logo?'<button type="button" class="secondary" onclick="removeMerchantLogo()">Remover logo</button>':''}
+    </div>
+  </div>
+  <p class="muted">Sua logo vira a capa da tela inicial. Pode ser foto da galeria — a gente ajusta o tamanho sozinho.</p>`;
+}
+
 let merchantListLimit=10;
 function existingMerchantsList(){
   if(!state.merchants.length) return '<p class="muted">Nenhum negócio cadastrado ainda.</p>';
@@ -1087,7 +1192,10 @@ function renderApp(){
   const heroTitle = (state.tab==='admin'&&isAdminView()) ? 'Admin Douglas' : state.merchant.business_name;
   const heroText = (state.tab==='admin'&&isAdminView())
     ? `Negócio aberto nas outras abas: ${state.merchant.business_name}.` : '';
-  app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}${merchantSwitcher()}</section>${tabs()}${body}`;
+  const heroInner = (state.tab==='painel'&&!isAdminView())
+    ? merchantCoverHtml()
+    : `<h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}`;
+  app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${body}`;
 }
 
 // ---------- Lista priorizada de sem retorno (20 por vez) ----------
@@ -3394,7 +3502,7 @@ function saveAntiBanSettings(e){
 
 function businessSettingsHtml(){
   const m=state.merchant;
-  return `<form class="card" onsubmit="saveSettings(event)"><h2>🏪 Meu negócio</h2>
+  return `<form class="card" onsubmit="saveSettings(event)"><h2>🏪 Meu negócio</h2>${merchantLogoSettingsHtml()}
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>

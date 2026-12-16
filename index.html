@@ -30,6 +30,8 @@ a{color:var(--brand)}
 .brand small{display:block;color:var(--muted);font-size:.78rem}
 .session{font-size:.9rem;color:var(--muted);text-align:right;overflow-wrap:anywhere}
 .session button{min-height:40px;padding:7px 13px}
+.gear-btn{width:44px;height:44px;min-height:44px;padding:0;border-radius:999px;font-size:1.25rem;line-height:1;vertical-align:middle}
+.settings-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 4px}.settings-head h2{margin:0;font-size:1.5rem}.settings-head button{margin:0}
 .hero{margin-top:18px;border-radius:24px;color:#f2f8f2;padding:30px 24px 26px;background:radial-gradient(560px 300px at 88% -10%,rgba(200,241,105,.35),transparent 60%),linear-gradient(135deg,#0a4630,#0c5c3f 55%,#0e6b47);box-shadow:var(--shadow)}
 .hero h1{font-size:clamp(1.8rem,5vw,2.9rem);margin:0 0 12px;max-width:22ch}
 .hero p{color:#dcebe0;max-width:66ch;margin:0 0 10px}
@@ -145,6 +147,11 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
 .badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
 .badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
+.preview-bar{position:sticky;top:57px;z-index:48;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#20350a;color:#eef7d8;border:2px dashed var(--accent);border-radius:16px;padding:11px 16px;box-shadow:var(--shadow)}
+.preview-bar[hidden]{display:none}
+.preview-bar button{margin:0;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap}
+body.previewing .hot-banner{top:132px}
+@media(max-width:760px){.preview-bar{top:104px;align-items:stretch;flex-direction:column}.preview-bar button{width:100%}body.previewing .hot-banner{top:212px}}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
@@ -153,7 +160,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.1";
+window.RETENLY_VERSION = "20261216.2";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -169,6 +176,7 @@ window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/,
   <div class="brand"><span class="logo" aria-hidden="true">R</span><div><strong>Retenly</strong><small>cliente sumido virando receita</small></div></div>
   <div id="sessionBox" class="session">Piloto de 30 dias</div>
 </header>
+<div id="previewBar" class="preview-bar" role="status" hidden></div>
 <div id="hotAlertBanner" class="hot-banner" role="alert" aria-live="polite" hidden></div>
 <main id="app" class="wrap"><p class="loading">Carregando o Retenly…</p></main>
 <footer class="wrap foot">Retenly · piloto assistido pelo seu WhatsApp · automação oficial é fase seguinte · <a href="#termos">Termos e privacidade</a></footer>
@@ -178,10 +186,49 @@ const cfg = window.RETENLY_CONFIG || {};
 const hasSupabase = Boolean(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase);
 const sb = hasSupabase ? window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey) : null;
 const app = document.getElementById('app');
+// ---------- Prévia "Ver como comerciante" (só visual, para admin) ----------
+// Mostra a interface exatamente como o comerciante do negócio selecionado vê,
+// sem nada de admin. É só visual: escrita é bloqueada (formulários e banco)
+// para o admin não sujar os dados do cliente testando a tela dele.
+const PREVIEW_WRITE_MSG='Prévia como comerciante: ação desativada para não alterar os dados do cliente. Toque em "Sair da prévia" para voltar ao admin.';
+function isPreviewing(){ return Boolean(state.previewMerchant && state.profile?.role==='admin'); }
+function isAdminView(){ return state.profile?.role==='admin' && !isPreviewing(); }
+function previewWriteBlocked(){ if(!isPreviewing()) return false; notify(PREVIEW_WRITE_MSG); return true; }
+function refreshPreviewBar(){
+  const bar=document.getElementById('previewBar'); if(!bar) return;
+  const on=isPreviewing();
+  document.body?.classList?.toggle('previewing',on);
+  bar.hidden=!on;
+  bar.innerHTML=on?`<div>👁 <strong>Você está vendo como comerciante</strong> — ${esc(state.merchant?.business_name||'')} pelos olhos dele. Prévia só visual: salvar/alterar está desativado.</div><button type="button" onclick="exitMerchantPreview()">Sair da prévia</button>`:'';
+}
+function enterMerchantPreview(){
+  if(state.profile?.role!=='admin') return;
+  if(!state.merchant){ notify('Escolha um negócio antes: abra o comerciante que você quer enxergar e toque em "Ver como comerciante".'); state.tab='admin'; render(); return; }
+  state.previewMerchant=true; state.tab='painel'; render();
+  notify('Prévia ativa: é assim que o comerciante vê o painel dele. Ações de salvar estão desativadas.');
+}
+function exitMerchantPreview(){ state.previewMerchant=false; state.tab='admin'; render(); notify('Você voltou para a visão de admin.'); }
+// Rede de segurança: mesmo que algum botão escape do bloqueio de formulário,
+// nenhum insert/update/upsert/delete chega ao banco durante a prévia.
+if(sb && typeof sb.from==='function'){
+  const originalFrom=sb.from.bind(sb);
+  const blockedChain=()=>{ const chain={eq:()=>chain,neq:()=>chain,select:()=>chain,single:()=>chain,maybeSingle:()=>chain,order:()=>chain,limit:()=>chain,
+    then:(resolve)=>resolve({data:null,error:{message:PREVIEW_WRITE_MSG}})}; return chain; };
+  sb.from=(table)=>{
+    const builder=originalFrom(table);
+    return new Proxy(builder,{get(target,prop){
+      if(['insert','update','upsert','delete'].includes(prop)) return (...args)=>{ if(isPreviewing()){ notify(PREVIEW_WRITE_MSG); return blockedChain(); } return target[prop](...args); };
+      const value=target[prop]; return typeof value==='function'?value.bind(target):value;
+    }});
+  };
+}
+// Formulários são escrita: na prévia, nenhum submit passa (nem o que mexe
+// só no estado local antes de falar com o banco, ex.: ajustes do negócio).
+document.addEventListener('submit',(e)=>{ if(isPreviewing()){ e.preventDefault(); e.stopPropagation(); notify(PREVIEW_WRITE_MSG); } },true);
 const sessionBox = document.getElementById('sessionBox');
 const captureMerchantId = new URLSearchParams(location.search).get('cadastro') || '';
 const inviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -325,7 +372,11 @@ function effectiveReplyIntent(reply){
 }
 const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Loja','Serviços'];
 function segmentOptionsHtml(selected){
-  const current=String(selected||'Serviços');
+  // Sem segmento informado (criação de negócio): nenhuma pré-seleção.
+  // Pré-selecionar "Barbearia" fazia comerciante de outro ramo criar o
+  // negócio no segmento errado sem perceber.
+  const current=String(selected||'').trim();
+  if(!current) return `<option value="" selected disabled>Escolha o segmento do seu negócio</option>`+BUSINESS_SEGMENTS.map(o=>`<option>${esc(o)}</option>`).join('');
   const options=BUSINESS_SEGMENTS.includes(current)?BUSINESS_SEGMENTS:[current,...BUSINESS_SEGMENTS];
   return options.map(o=>`<option ${o===current?'selected':''}>${esc(o)}</option>`).join('');
 }
@@ -743,8 +794,32 @@ async function loadMerchantData(mid,opts){
   }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
   return trackReplyAlerts(mid,Boolean(opts&&opts.alertNewReplies));
 }
+// Receita de serviços realizados (registro de serviço com valor) é dinheiro
+// de verdade, mas NÃO é receita recuperada de campanha: fica separada para
+// não inflar o resultado do retorno (inclusive serviço retroativo/antigo).
+// Fonte principal: appointments status 'realizado'. Linhas do service_history
+// sem appointment correspondente (ex.: banco antigo que recusou o status)
+// também contam, sem duplicar o mesmo registro gravado nos dois lugares.
+function serviceRevenueMetrics(){
+  const norm=v=>String(v||'').split(' — com ')[0].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  const realized=(state.appointments||[]).filter(a=>String(a.status||'').toLowerCase()==='realizado'&&Number(a.revenue_cents||0)>0);
+  const keys=new Map();
+  realized.forEach(a=>{const k=[a.contact_id,norm(a.service_name),Number(a.revenue_cents||0)].join('|');keys.set(k,(keys.get(k)||0)+1);});
+  let historyOnly=0,historyCount=0;
+  (state.serviceHistory||[]).forEach(h=>{
+    const value=Number(h.value_cents||0); if(value<=0) return;
+    const k=[h.contact_id,norm(h.service_name),value].join('|');
+    if(keys.get(k)>0){keys.set(k,keys.get(k)-1);return;}
+    historyOnly+=value; historyCount++;
+  });
+  return {
+    revenue:realized.reduce((a,x)=>a+Number(x.revenue_cents||0),0)+historyOnly,
+    count:realized.length+historyCount
+  };
+}
 function metrics(){
   const funnel=funnelMetrics();
+  const service=serviceRevenueMetrics();
   return {
     contacts:state.contacts.length,
     authorized:state.contacts.filter(c=>c.consent_status==='autorizado').length,
@@ -755,6 +830,8 @@ function metrics(){
     attended:state.appointments.filter(a=>a.status==='atendido').length,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
     revenue:funnel.revenue,
+    serviceRevenue:service.revenue,
+    serviceCount:service.count,
     funnel
   };
 }
@@ -774,6 +851,7 @@ function funnelMetrics(){
   const appointmentRows=state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase()));
   const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido');
   const sales=confirmedSales();
+  const service=serviceRevenueMetrics();
   return {
     selected,
     sent:uniq(sentRows),
@@ -787,6 +865,8 @@ function funnelMetrics(){
     attendedTotal:attendedRows.length,
     sales:sales.length,
     revenue:sales.reduce((a,x)=>a+Number(x.revenue_cents||0),0),
+    serviceRevenue:service.revenue,
+    serviceCount:service.count,
     optout:uniq(state.replies.filter(r=>effectiveReplyIntent(r)==='sair')),
     optoutTotal:state.contacts.filter(c=>c.consent_status==='optout').length
   };
@@ -796,10 +876,11 @@ function renderConnectionError(){
   app.innerHTML=`<section class="hero"><h1>Não consegui conectar ao Retenly.</h1><p>A conexão segura com o banco de dados não carregou. Confira sua internet e tente de novo — seus dados continuam salvos no servidor, nada fica só neste aparelho.</p><p><button onclick="location.reload()">Tentar de novo</button></p></section>`;
 }
 function render(){
+  refreshPreviewBar();
   refreshHotAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
   sessionBox.innerHTML = state.user
-    ? `${esc(state.user.email)}<br><span class="badge">${state.profile?.role==='admin'?'Administrador':'Comerciante'}</span> <button class="secondary" onclick="logout()">Sair</button>`
+    ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?' <button type="button" class="secondary gear-btn" aria-label="Configurações" title="Configurações" onclick="openSettings()">⚙️</button>':''} <button class="secondary" onclick="logout()">Sair</button>`
     : 'Piloto de 30 dias';
   if(location.hash === '#termos') return renderTerms();
   if(!state.user) return renderAuth();
@@ -872,7 +953,7 @@ function renderAuth(){
   ${inviteBanner}
   <div class="split">
     <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
-    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia')}</select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
+    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
     <div class="card"><h3>Sem sistema? Cliente se cadastra pelo seu link/QR</h3><p class="muted">Coloque o link na bio, status e balcão. Cliente novo deixa nome, WhatsApp e autorização, e entra direto na sua lista. Quem já é cliente você importa do sistema, do grupo/etiqueta Clientes ou colando a lista.</p></div>
@@ -882,19 +963,20 @@ function renderAuth(){
 }
 async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
 function authRedirectUrl(){return `${location.origin}${location.pathname}${inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:''}`;}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null};importPreview=null;render();}
+async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
-  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required></label><label>Segmento<select name="segment">${segmentOptionsHtml('Serviços')}</select></label><label>WhatsApp<input name="whatsapp"></label><button>Criar negócio</button></form>`;
+  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
 }
-async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
+async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
-  const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte'],['ajustes','Ajustes']];
-  if(state.profile?.role==='admin') items.unshift(['admin','Admin Douglas']);
+  const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['suporte','Suporte']];
+  if(isAdminView()) items.unshift(['admin','Admin Douglas']);
   return `<nav class="tabs">${items.map(([id,label])=>`<button class="${state.tab===id?'active':''}" onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
 }
+function openSettings(){ setTab('ajustes'); }
 async function setTab(tab){
   state.tab=tab;
   // Defesa contra estado antigo/cache: aba de comerciante nunca fica presa sem negócio aberto.
@@ -905,6 +987,7 @@ async function setTab(tab){
   render();
 }
 function merchantSwitcher(){
+  if(isPreviewing()) return '';
   if(!state.merchants.length) return ''; if(state.merchants.length<2 && state.merchant) return '';
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
@@ -916,19 +999,23 @@ function existingMerchantsList(){
   return `<p class="return-count">Mostrando ${visible.length} de ${state.merchants.length} negócio(s)</p><div class="compact-list">${visible.map(m=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(m.business_name)}</div><div class="compact-meta"><span>${esc(m.segment||'')}</span>${m.owner_id===state.user?.id?'<span class="badge ok">seu negócio</span>':''}</div></div><div class="compact-actions"><button onclick="adminOpenMerchant('${m.id}')">Abrir</button></div></div>`).join('')}</div>${visible.length<state.merchants.length?`<button type="button" class="secondary list-more" onclick="merchantListLimit+=10;render()">Mostrar mais 10 (${state.merchants.length-visible.length} restante(s))</button>`:''}`;
 }
 function noMerchantView(){
-  return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Ajustes trabalham dentro de um negócio. A aba Admin Douglas continua disponível para monitorar todos.</p>
-  <h3>Negócios existentes</h3>${existingMerchantsList()}
-  <h3 style="margin-top:20px">Ou crie um novo negócio</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required value="Barbearia Douglas Santos"></label><label>Segmento<select name="segment">${segmentOptionsHtml('Barbearia')}</select></label><label>WhatsApp<input name="whatsapp" value="5581996971788"></label><button>Criar meu negócio</button></form></div>`;
+  const admin=isAdminView();
+  return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Configurações (engrenagem ⚙️) trabalham dentro de um negócio.${admin?' A aba Admin Douglas continua disponível para monitorar todos.':''}</p>
+  ${state.merchants.length?`<h3>${admin?'Negócios existentes':'Seus negócios'}</h3>${existingMerchantsList()}`:''}
+  <h3 style="margin-top:20px">${state.merchants.length?'Ou crie um novo negócio':'Crie o seu negócio'}</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar meu negócio</button></form></div>`;
 }
 function renderApp(){
   if(!state.merchant){
-    const adminBody = state.tab==='admin' ? adminView() : noMerchantView();
-    app.innerHTML=`<section class="hero"><h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>${merchantSwitcher()}</section>${tabs()}${adminBody}`;
+    const adminBody = (state.tab==='admin'&&isAdminView()) ? adminView() : noMerchantView();
+    const hero = isAdminView()
+      ? `<h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>`
+      : `<h1>Vamos abrir o seu negócio</h1><p>Escolha o seu negócio abaixo ou crie um novo com os seus dados. Seus clientes, envios, respostas e receita ficam separados dos outros comerciantes.</p>`;
+    app.innerHTML=`<section class="hero">${hero}${merchantSwitcher()}</section>${tabs()}${adminBody}`;
     return;
   }
   const m=metrics();
   let body='';
-  if(state.tab==='admin') body=adminView();
+  if(state.tab==='admin'&&isAdminView()) body=adminView();
   else if(state.tab==='captar') body=captureView();
   else if(state.tab==='contatos') body=contactsView();
   else if(state.tab==='campanhas') body=campaignsView();
@@ -938,8 +1025,8 @@ function renderApp(){
   else if(state.tab==='suporte') body=supportView();
   else if(state.tab==='ajustes') body=settingsView();
   else body=dashboardView(m);
-  const heroTitle = state.tab==='admin' ? 'Admin Douglas' : state.merchant.business_name;
-  const heroText = state.tab==='admin'
+  const heroTitle = (state.tab==='admin'&&isAdminView()) ? 'Admin Douglas' : state.merchant.business_name;
+  const heroText = (state.tab==='admin'&&isAdminView())
     ? `Monitorando todos os comerciantes. Negócio aberto para as outras abas: ${state.merchant.business_name}.`
     : 'Dados salvos na sua conta, separados dos outros comerciantes. O administrador acompanha as métricas do piloto pelo painel dele, sem você precisar montar relatório.';
   app.innerHTML=`<section class="hero"><h1>${esc(heroTitle)}</h1><p>${esc(heroText)}</p>${merchantSwitcher()}</section>${tabs()}${body}`;
@@ -1089,9 +1176,9 @@ function firstStepHtml(){
 }
 function dashboardView(m){
   return `<div class="grid">
-    ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita confirmada',money(m.revenue))}
+    ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita recuperada',money(m.revenue))}${metricCard('Receita de serviços',money(m.serviceRevenue||0))}
   </div>
-  ${replyAlertHtml()}
+  <p class="muted" style="margin:8px 2px 0"><strong>Receita recuperada</strong> é a venda confirmada de quem voltou pela chamada. <strong>Receita de serviços</strong> é o valor dos serviços realizados que você registrou (${m.serviceCount||0} com valor) — entra na receita, mas separada, para serviço antigo/retroativo não inflar o resultado da campanha.</p>
   ${firstStepHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
@@ -1402,7 +1489,8 @@ async function registerService(e){
   const cycle=lib?(lib.findServiceCycle(service,state.merchant?.segment)||lib.defaultServiceCycle(service,state.merchant?.segment)):null;
   const successMessage=()=>{
     const first=String(contact.name||'Cliente').split(' ')[0];
-    const base=cycle?`Serviço registrado para ${first}. Retorno programado em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:`Serviço registrado para ${first}.`;
+    const moneyText=valueCents>0?` ${money(valueCents)} entrou em Receita de serviços no Painel (separado da receita recuperada de campanha).`:'';
+    const base=(cycle?`Serviço registrado para ${first}. Retorno programado em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:`Serviço registrado para ${first}.`)+moneyText;
     return contact.consent_status==='pendente'
       ? base+' Como a autorização está pendente, ele só aparece na lista de retornos depois de autorizar.'
       : base+' Já aparece na lista de retornos por serviço aqui em cima.';
@@ -1430,9 +1518,10 @@ async function registerService(e){
       const hist=await sb.from('service_history').insert({merchant_id:state.merchant.id,contact_id:contact.id,professional_name:professional||null,service_name:service,performed_at:performedAt,value_cents:valueCents});
       if(!hist.error) state.serviceHistoryAvailable=true;
     }catch(err){ /* fallback gracioso */ }
-    // Registro no histórico de atendimentos. Status "realizado" não conta
-    // como receita recuperada; bancos antigos sem esse status caem para
-    // "atendido" com valor zero, pelo mesmo motivo.
+    // Registro no histórico de atendimentos. Status "realizado" entra em
+    // Receita de serviços (serviceRevenueMetrics), separado da receita
+    // recuperada de campanha. Bancos antigos sem esse status caem para
+    // "atendido" com valor zero e o valor é recuperado do service_history.
     const serviceLabel=professional?`${service} — com ${professional}`:service;
     const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents};
     if(state.appointments.some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name'))) apptRow.professional_name=professional||null;
@@ -1878,6 +1967,7 @@ async function pickPhoneContacts(){
   }
 }
 async function confirmImport(){
+  if(previewWriteBlocked()) return;
   if(!importPreview) return;
   captureImportSettings(); const consent=importSettings.consent||'pendente';
   const source=importSettings.source||'Importação do comerciante';
@@ -2126,6 +2216,7 @@ async function saveContactEdit(e,id){
   await loadMerchantData(state.merchant.id);render();notify('Cliente corrigido.');
 }
 async function deleteContact(id){
+  if(previewWriteBlocked()) return;
   const c=state.contacts.find(x=>x.id===id); if(!c)return;
   const ok=confirm('Excluir definitivamente '+c.name+' ('+formatPhoneBR(c.phone)+')?\n\nIsso apaga o contato e o histórico ligado a ele neste negócio. Para só parar mensagens, use SAIR em vez de excluir.');
   if(!ok)return;
@@ -2149,6 +2240,7 @@ function exportContactsCsv(){
   notify(state.contacts.length+' contato(s) exportado(s) em CSV.');
 }
 async function setConsent(id,status){
+  if(previewWriteBlocked()) return;
   const current=state.contacts.find(c=>c.id===id);
   if(current?.consent_status==='optout'&&status!=='optout')return notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');
   const patch={consent_status:status,optout_at:status==='optout'?new Date().toISOString():null};
@@ -2345,7 +2437,7 @@ function refreshCampaignResults(){const el=document.getElementById('campaignResu
 function setCampaignQuery(value){campaignListState.query=value;campaignListState.limit=10;refreshCampaignResults();}
 function setCampaignStatusFilter(value){campaignListState.status=value;campaignListState.limit=10;render();}
 function showMoreCampaigns(){campaignListState.limit+=10;refreshCampaignResults();}
-async function toggleCampaignStatus(id){const c=state.campaigns.find(x=>x.id===id);if(!c)return;const status=String(c.status).toLowerCase()==='pausada'?'ativa':'pausada';const {error}=await sb.from('campaigns').update({status}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();}
+async function toggleCampaignStatus(id){if(previewWriteBlocked())return;const c=state.campaigns.find(x=>x.id===id);if(!c)return;const status=String(c.status).toLowerCase()==='pausada'?'ativa':'pausada';const {error}=await sb.from('campaigns').update({status}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();}
 function campaignsView(){
   const tagMap=new Map();
   state.contacts.filter(c=>c.consent_status!=='optout').forEach(c=>realContactTags(c).forEach(t=>{const k=t.toLowerCase();if(!tagMap.has(k))tagMap.set(k,{label:t,count:0});tagMap.get(k).count++}));
@@ -2454,8 +2546,8 @@ async function updateSendStatus(id,status,btn){
   render();
   notify(status==='enviado'?'Marcado como enviado. Cliente saiu da fila pendente.':'Envio cancelado. Cliente saiu da fila pendente.');
 }
-async function markSent(id,btn){return updateSendStatus(id,'enviado',btn);}
-async function cancelSend(id,btn){return updateSendStatus(id,'cancelado',btn);}
+async function markSent(id,btn){if(previewWriteBlocked())return;return updateSendStatus(id,'enviado',btn);}
+async function cancelSend(id,btn){if(previewWriteBlocked())return;return updateSendStatus(id,'cancelado',btn);}
 function quickReply(contactId,sendId){replyContactId=contactId;state.tab='respostas';render();setTimeout(()=>{const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
 let replyListState={query:'',filter:'todas',limit:10};
 let replyContactId='';
@@ -2601,7 +2693,7 @@ function repliesView(){
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
-  return `${replyAlertHtml()}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
+  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
     <div class="client-picker reply-picker" onfocusout="replyClientFocusOut(event)">
@@ -2646,6 +2738,7 @@ async function addReply(e){
   notify(`Resposta salva: ${replyIntentLabel(intent)}.`);
 }
 async function handleReply(id){
+  if(previewWriteBlocked()) return;
   const {error}=await sb.from('replies').update({status:'respondido',handled_at:new Date().toISOString()}).eq('id',id);if(error)return notify(error.message);await loadMerchantData(state.merchant.id);render();
 }
 function createAppointment(replyId){ state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0); }
@@ -2667,7 +2760,7 @@ function appointmentResultsHtml(){
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,appointmentListState.limit);
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'valor do serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -2683,7 +2776,8 @@ function funnelHtml(m){
     ['Agendamentos/pedidos',f.appointments,f.appointmentsTotal+' registro(s), contando clientes únicos aqui.',pct(f.appointments,f.interested)],
     ['Atendimentos concluídos',f.attended,f.attendedTotal+' atendimento(s) marcados como atendidos.',pct(f.attended,f.appointments)],
     ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.',pct(f.sales,f.attended)],
-    ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima.',''],
+    ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
+    ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],
     ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sent)]
   ];
   return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2>
@@ -2693,9 +2787,9 @@ function funnelHtml(m){
 }
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
-  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent}\nRespostas: ${f.replies} cliente(s) (${f.repliesTotal} registro(s))\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos/pedidos: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nSAIR: ${f.optout}`;
+  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent}\nRespostas: ${f.replies} cliente(s) (${f.repliesTotal} registro(s))\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos/pedidos: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nReceita de serviços realizados: ${money(f.serviceRevenue||0)}\nSAIR: ${f.optout}`;
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
-  return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita confirmada',money(f.revenue))}</div>
+  return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
   <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Valor de agendamento é previsto. Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor final — só então ele vira receita recuperada.</p>
@@ -2704,6 +2798,7 @@ function resultsView(m){
   <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
 }
 async function updateAppointment(id,status){
+  if(previewWriteBlocked()) return;
   const appointment=state.appointments.find(a=>a.id===id);
   if(!appointment)return;
   const patch={status};
@@ -2732,6 +2827,7 @@ async function updateAppointment(id,status){
   notify(status==='atendido'?(patch.revenue_cents>0?'Atendimento e venda confirmados. Receita entrou no funil.':'Atendimento concluído sem venda. Nenhuma receita foi contada.'):'Agendamento atualizado.');
 }
 async function requestReview(id){
+  if(previewWriteBlocked()) return;
   const a=state.appointments.find(x=>x.id===id);const c=state.contacts.find(x=>x.id===a.contact_id);
   const text=`Obrigado pela visita, ${(c.name||'').split(' ')[0]}! Se puder, deixa uma avaliação pra gente no Google: ${state.merchant.google_review_url||''}`;
   window.location.href=waLink(c.phone,text);
@@ -2884,7 +2980,11 @@ function subscriptionSettingsHtml(){
 }
 function settingsView(){
   const m=state.merchant;
-  return `${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
+  return `<div class="settings-head"><button type="button" class="secondary" onclick="setTab('painel')">← Voltar ao Painel</button><h2>⚙️ Configurações</h2></div>
+  <p class="muted">O que é ajuste fica aqui, fora da tela principal: alerta sonoro, assinatura e dados do negócio. O banner de cliente quente continua aparecendo no topo, porque é alerta, não configuração.</p>
+  ${replyAlertHtml()}
+  ${isAdminView()?`<div class="notice" style="margin:16px 0"><strong>👁 Ver como comerciante</strong> — enxergue o painel exatamente como ${esc(m.business_name)} vê, sem nada de admin. É só prévia visual: salvar/alterar fica desativado para não sujar os dados dele.<div style="margin-top:10px"><button type="button" onclick="enterMerchantPreview()">👁 Ver como comerciante</button></div></div>`:''}
+  ${subscriptionSettingsHtml()}<form class="card" onsubmit="saveSettings(event)"><h2>Ajustes do negócio</h2>
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>
@@ -2896,7 +2996,7 @@ function settingsView(){
   <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
   <button style="margin-top:14px">Salvar ajustes</button></form>`;
 }
-async function saveSettings(e){e.preventDefault();const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
+async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
   // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.
   if(Object.prototype.hasOwnProperty.call(state.merchant,'whatsapp_app'))row.whatsapp_app=whatsappApp;
   Object.assign(state.merchant,row);
@@ -2918,7 +3018,7 @@ function adminView(){
   const metricsTable = state.adminMetrics.length
     ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
+  return `<div class="notice" style="margin-bottom:16px"><strong>👁 Ver como comerciante</strong> — ${state.merchant?`veja o painel pelos olhos de <strong>${esc(state.merchant.business_name)}</strong>, sem abas nem selo de admin. Prévia só visual, escrita desativada.`:'abra um negócio abaixo primeiro e depois entre na prévia para ver o painel pelos olhos dele.'}<div style="margin-top:10px"><button type="button" onclick="enterMerchantPreview()">👁 Ver como comerciante</button></div></div>${billingSetupNotice()}${inviteAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
 async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
 function renderTerms(){

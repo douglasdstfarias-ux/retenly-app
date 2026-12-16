@@ -74,7 +74,7 @@ button.secondary,.btn.secondary{background:var(--surface);border-color:var(--lin
 button.warn{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
 button:disabled{opacity:.5;cursor:not-allowed}
-.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
+.tabs{position:relative;display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px;scroll-padding-inline:16px}
 .tabs button{background:var(--surface);border-color:var(--line);color:var(--ink);border-radius:999px;padding:9px 16px;min-height:44px;box-shadow:0 3px 10px rgba(12,60,40,.06)}@media(max-width:760px){.tabs{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 8px;margin-left:-16px;margin-right:-16px;padding-left:16px;padding-right:16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tabs::-webkit-scrollbar{display:none}.tabs button{flex:none;margin:0}}
 .tabs button.active{background:var(--brand);border-color:var(--brand);color:#fff}
 @media(prefers-color-scheme:dark){.tabs button.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}}
@@ -232,6 +232,8 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .scheduled-when.overdue{color:var(--danger)}
 .scheduled-row.budget-urgent{background:var(--warn-bg);border-left:5px solid #e0a800}
 .scheduled-budget{font-weight:800}
+.scheduled-row.review{border-left:5px solid #e0a800}
+.scheduled-message-edit{margin-top:8px}.scheduled-message-edit textarea{min-height:96px}.scheduled-message-edit button{margin:8px 0 0}
 .scheduled-budget-warning{background:var(--warn-bg);border:1px solid var(--warn-line);color:var(--warn-ink);border-radius:12px;padding:10px 12px;font-weight:700;margin:0 0 12px}
 .scheduled-budget-warning[hidden]{display:none}
 .date-shortcuts{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}
@@ -246,7 +248,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.18";
+window.RETENLY_VERSION = "20261216.19";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1090,9 +1092,13 @@ async function saveRecoveredValue(contactId,appointmentId){
   if(!parsed.valid||parsed.cents<=0){if(input){input.setAttribute('aria-invalid','true');input.focus();}return notify('Informe o valor da venda, ex.: 45,00.');}
   const appointment=(state.appointments||[]).find(a=>a.id===appointmentId);
   const destination=appointment&&String(appointment.status).toLowerCase()==='realizado'?'Receita de serviços':'Receita recuperada';
+  const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
+  const reviewSourceKey=appointment?'appointment:'+appointment.id:'recovered:'+contactId+':'+scheduledTodayKey();
   if(appointment&&String(appointment.id).startsWith('local-')){
-    appointment.revenue_cents=parsed.cents; render();
-    return notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`);
+    appointment.revenue_cents=parsed.cents;
+    const review=scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:reviewSourceKey});
+    render();
+    return notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review));
   }
   let error=null;
   if(appointment){
@@ -1105,8 +1111,9 @@ async function saveRecoveredValue(contactId,appointmentId){
     ({error}=await sb.from('appointments').insert(row));
   }
   if(error)return notify(error.message);
+  const review=scheduleGoogleReviewCall({contact,serviceName:appointment?.service_name||'Retorno Retenly',sourceKey:reviewSourceKey});
   await loadMerchantData(state.merchant.id); render();
-  notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`);
+  notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review));
 }
 function renderConnectionError(){
   sessionBox.textContent='Conexão indisponível';
@@ -1217,7 +1224,27 @@ async function createMerchant(e){e.preventDefault();const f=new FormData(e.targe
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
   if(isAdminView()) items.unshift(['admin','Admin Douglas']);
-  return `<nav class="tabs">${items.map(([id,label])=>`<button class="${state.tab===id?'active':''}" onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
+  return `<nav class="tabs" aria-label="Abas do Retenly">${items.map(([id,label])=>`<button type="button" data-tab="${id}" class="${state.tab===id?'active':''}" ${state.tab===id?'aria-current="page"':''} onclick="setTab('${id}')">${label}</button>`).join('')}</nav>`;
+}
+// A barra de abas rola na horizontal no celular. Como cada render recria a
+// barra (scrollLeft volta a zero), ancoramos a aba ativa no centro dela:
+// abrir em Clientes nunca pode mostrar a barra parada no Admin. O cálculo
+// mexe só no scroll horizontal da barra, sem pular a página.
+function anchorActiveTab(){
+  const nav=document.querySelector('.tabs');
+  const active=nav?.querySelector('button.active');
+  if(!nav||!active) return;
+  const max=Math.max(0,nav.scrollWidth-nav.clientWidth);
+  if(!max){ nav.scrollLeft=0; return; }
+  const navRect=nav.getBoundingClientRect();
+  const btnRect=active.getBoundingClientRect();
+  const target=nav.scrollLeft+(btnRect.left-navRect.left)-(nav.clientWidth-btnRect.width)/2;
+  nav.scrollLeft=Math.min(max,Math.max(0,target));
+}
+function anchorActiveTabSoon(){
+  anchorActiveTab();
+  // Segunda passada após o layout/fonte assentarem, mantendo a mesma âncora.
+  if(window.requestAnimationFrame) requestAnimationFrame(anchorActiveTab);
 }
 let settingsSection='menu';
 let settingsMenuOpen=false;
@@ -1436,6 +1463,7 @@ function renderApp(){
       ? `<h1>Admin Douglas</h1><p>Você monitora todos os comerciantes direto do banco: clientes, envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade — sem depender de ninguém te mandar relatório.</p>`
       : `<h1>Vamos abrir o seu negócio</h1>`;
     app.innerHTML=`<section class="hero">${hero}${merchantSwitcher()}</section>${tabs()}${adminBody}`;
+    anchorActiveTabSoon();
     return;
   }
   const m=metrics();
@@ -1457,6 +1485,7 @@ function renderApp(){
     ? merchantCoverHtml()
     : `<h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}`;
   app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${body}`;
+  anchorActiveTabSoon();
 }
 
 // ---------- Lista priorizada de sem retorno (20 por vez) ----------
@@ -1950,18 +1979,28 @@ async function registerService(e){
   const btn=form.querySelector('button[type="submit"]');
   if(btn){btn.disabled=true;btn.textContent='Salvando...';}
   const cycle=lib?(lib.findServiceCycle(service,state.merchant?.segment)||lib.defaultServiceCycle(service,state.merchant?.segment)):null;
+  // Avaliação no Google só nasce de serviço recente confirmado com valor:
+  // registrar serviço antigo/retroativo não pede avaliação de algo de meses atrás.
+  let reviewNotice='';
+  const maybeScheduleReview=()=>{
+    if(!(valueCents>0)) return;
+    if(performedAt<addDaysToKey(scheduledTodayKey(),-1)||performedAt>scheduledTodayKey()) return;
+    const review=scheduleGoogleReviewCall({contact,serviceName:service,sourceKey:'service:'+contact.id+':'+performedAt+':'+String(service).toLowerCase()});
+    reviewNotice=googleReviewScheduleNotice(review);
+  };
   const successMessage=()=>{
     const first=String(contact.name||'Cliente').split(' ')[0];
     const moneyText=valueCents>0?` ${money(valueCents)} entrou em Receita de serviços no Painel (separado da receita recuperada de campanha).`:'';
     const base=(cycle?`Serviço registrado para ${first}. Retorno programado em ${cycle.cycleDays} dias (${cycle.returnLabel}).`:`Serviço registrado para ${first}.`)+moneyText;
-    return contact.consent_status==='pendente'
+    return (contact.consent_status==='pendente'
       ? base+' Como a autorização está pendente, ele só aparece na lista de retornos depois de autorizar.'
-      : base+' Já aparece na lista de retornos por serviço aqui em cima.';
+      : base+' Já aparece na lista de retornos por serviço aqui em cima.')+reviewNotice;
   };
   try{
     if(!sb||!state.merchant){
       // Modo demo/sem banco: salva neste aparelho e mostra na lista na hora.
       applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
+      maybeScheduleReview();
       try{
         const key='retenly-demo-service-registrations';
         const saved=JSON.parse(localStorage.getItem(key)||'[]');
@@ -2007,6 +2046,7 @@ async function registerService(e){
     if(upd.error) throw upd.error;
     // Mostra na lista imediatamente, mesmo se a recarga do banco demorar.
     applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
+    maybeScheduleReview();
     state.serviceFormFeedback={type:'success',message:successMessage()};
     state.serviceFormValues=null;
     render();
@@ -2163,6 +2203,113 @@ function scheduledBudgetLabel(item){
 function scheduledBudgetAlertCalls(){
   return scheduledPendingCalls().filter(scheduledBudgetExpiringSoon);
 }
+
+// ---------- Avaliação no Google no dia seguinte ----------
+// Pedir avaliação na hora da venda pega o cliente na correria. Quando o
+// serviço/venda é confirmado com valor, o Retenly programa sozinho uma
+// chamada para o dia seguinte pedindo a avaliação, com a mensagem pronta
+// (editável na lista) e o link do negócio. Uma vez por atendimento/cliente
+// no dia: editar o valor depois não duplica. SAIR/pendente nunca recebe,
+// prévia não cria e o envio respeita o anti-ban como qualquer chamada.
+function googleReviewAutoEnabled(){
+  const merchant=state.merchant||{};
+  if(typeof merchant.google_review_auto==='boolean') return merchant.google_review_auto;
+  if(['sim','true','1'].includes(String(merchant.google_review_auto||'').toLowerCase())) return true;
+  if(['nao','não','false','0'].includes(String(merchant.google_review_auto||'').toLowerCase())) return false;
+  try{ return localStorage.getItem('retenlyGoogleReviewAuto:'+String(merchant.id||''))!=='0'; }
+  catch(e){ return true; }
+}
+function saveGoogleReviewAutoPreference(enabled){
+  const clean=Boolean(enabled);
+  if(state.merchant) state.merchant.google_review_auto=clean;
+  try{ localStorage.setItem('retenlyGoogleReviewAuto:'+String(state.merchant?.id||''),clean?'1':'0'); }catch(e){}
+  return clean;
+}
+function googleReviewUrl(){
+  const raw=String(state.merchant?.google_review_url||'').trim();
+  if(!raw) return '';
+  const candidate=/^https?:\/\//i.test(raw)?raw:'https://'+raw;
+  try{
+    const url=new URL(candidate);
+    return ['http:','https:'].includes(url.protocol)?url.href:'';
+  }catch(e){ return ''; }
+}
+function googleReviewServiceLabel(serviceName){
+  return String(serviceName||'').split(' — com ')[0].trim();
+}
+function googleReviewMessage(contact,serviceName){
+  const first=String(contact?.name||'').split(' ')[0]||'tudo bem';
+  const negocio=state.merchant?.business_name||'aqui';
+  const service=googleReviewServiceLabel(serviceName);
+  const pet=typeof petNameOf==='function'?petNameOf(contact):'';
+  const sobre=service?(' pelo serviço de '+service):' pela sua compra';
+  const petText=pet?(' O '+pet+' agradece também! 🐾'):'';
+  const link=googleReviewUrl();
+  const pedido=link
+    ? 'Se puder, deixa uma avaliação pra gente no Google: '+link+' — leva menos de um minuto e ajuda demais o nosso trabalho.'
+    : 'Se puder, deixa uma avaliação pra gente no Google procurando por '+negocio+' — ajuda demais o nosso trabalho.';
+  return `Oi, ${first}! Aqui é do ${negocio}. Obrigado pela confiança${sobre}.${petText} ${pedido} ${optoutFooter()}`;
+}
+function scheduleGoogleReviewCall(options){
+  const opts=options||{};
+  const contact=opts.contact||state.contacts.find(c=>String(c.id)===String(opts.contactId||''));
+  if(!state.merchant||!contact) return {created:false,reason:'sem-cliente'};
+  if(isPreviewing()) return {created:false,reason:'previa'};
+  if(!opts.manual&&!googleReviewAutoEnabled()) return {created:false,reason:'desativado'};
+  const consent=String(contact.consent_status||'').toLowerCase();
+  if(consent!=='autorizado') return {created:false,reason:consent==='optout'?'optout':'pendente'};
+  const todayKey=scheduledTodayKey();
+  const tomorrow=addDaysToKey(todayKey,1);
+  const sourceKey=String(opts.sourceKey||'');
+  const list=loadScheduledCalls();
+  const duplicate=list.find(x=>x.kind==='avaliacao_google'&&String(x.contact_id)===String(contact.id)&&(
+    (sourceKey&&String(x.source_key||'')===sourceKey)||
+    String(x.date)===tomorrow||
+    String(x.created_at||'').slice(0,10)===todayKey
+  ));
+  if(duplicate) return {created:false,reason:'duplicada',item:duplicate,date:duplicate.date,hasLink:Boolean(googleReviewUrl())};
+  // Não empilha duas mensagens para o mesmo cliente no mesmo dia: se já há
+  // chamada programada amanhã, a avaliação anda para o próximo dia livre.
+  let date=tomorrow;
+  for(let i=0;i<14&&list.some(x=>String(x.status||'pendente')==='pendente'&&String(x.contact_id)===String(contact.id)&&String(x.date)===date);i++){
+    date=addDaysToKey(date,1);
+  }
+  const service=googleReviewServiceLabel(opts.serviceName);
+  const item={
+    id:'sc-'+Date.now()+'-'+Math.random().toString(36).slice(2,8),
+    kind:'avaliacao_google',
+    source_key:sourceKey,
+    contact_id:contact.id,
+    contact_name:contact.name||'',
+    phone:contact.phone||'',
+    subject:'⭐ Avaliação no Google'+(service?' — '+service:''),
+    budget_cents:0,
+    budget_valid_until:'',
+    seen:'seen',
+    message:googleReviewMessage(contact,service),
+    date,
+    time:'',
+    status:'pendente',
+    created_at:new Date().toISOString(),
+    done_at:'',
+    alerted_for:'',
+    sent_recorded_date:''
+  };
+  list.push(item); saveScheduledCalls(list);
+  return {created:true,item,date,hasLink:Boolean(googleReviewUrl())};
+}
+function googleReviewScheduleNotice(result){
+  if(!result) return '';
+  if(result.created){
+    const when=result.date===addDaysToKey(scheduledTodayKey(),1)?'amanhã':scheduledDateFull(result.date);
+    return ' ⭐ Avaliação no Google programada para '+when+'.'
+      +(result.hasLink?'':' Cadastre o link de avaliação em ⚙️ → Meu negócio para a mensagem levar direto à página do Google.');
+  }
+  if(result.reason==='duplicada') return ' ⭐ A avaliação no Google já estava programada — não dupliquei.';
+  if(result.reason==='optout') return ' Avaliação no Google não programada: cliente pediu SAIR.';
+  if(result.reason==='pendente') return ' Avaliação no Google não programada: autorização pendente.';
+  return '';
+}
 function scheduledWhenLabel(item){
   const status=scheduledCallStatus(item);
   const time=item.time?' às '+item.time:'';
@@ -2270,15 +2417,16 @@ function scheduledCallRowHtml(item){
   const badge=status==='vencida'?'<span class="badge hot">⏰ vencida</span>'
     :status==='hoje'?'<span class="badge warn-badge">📅 hoje</span>'
     :'<span class="badge">programada</span>';
+  const reviewBadge=item.kind==='avaliacao_google'?'<span class="badge warn-badge">⭐ avaliação no Google</span>':'';
   const whats=consent==='autorizado'
     ? `<a class="btn" ${waAttrs()} href="${waLink(phone,softenOptoutFooter(item.message))}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
     : consent==='optout'?'<span class="badge">pediu SAIR — não chamar</span>'
     : '<span class="badge warn-badge">autorização pendente — não chamar</span>';
-  return `<div class="scheduled-row${due?' due':''}${budgetSoon||afterBudget?' budget-urgent':''}">
+  return `<div class="scheduled-row${item.kind==='avaliacao_google'?' review':''}${due?' due':''}${budgetSoon||afterBudget?' budget-urgent':''}">
     <div class="compact-main">
       <div class="compact-title">${esc(name)}${item.subject?' · '+esc(item.subject):''}</div>
-      <div class="compact-meta">${badge}${budgetBadge}${afterBudgetBadge}<span class="scheduled-when${status==='vencida'?' overdue':''}">${esc(scheduledWhenLabel(item))}</span>${budgetLabel?`<span class="scheduled-budget">💰 ${esc(budgetLabel)}</span>`:''}<span>${esc(formatPhoneBR(phone))}</span></div>
-      <details class="inline-fold"><summary>Mensagem pronta</summary><p class="muted" style="white-space:pre-wrap">${esc(item.message)}</p></details>
+      <div class="compact-meta">${badge}${reviewBadge}${budgetBadge}${afterBudgetBadge}<span class="scheduled-when${status==='vencida'?' overdue':''}">${esc(scheduledWhenLabel(item))}</span>${budgetLabel?`<span class="scheduled-budget">💰 ${esc(budgetLabel)}</span>`:''}<span>${esc(formatPhoneBR(phone))}</span></div>
+      <details class="inline-fold"><summary>Mensagem pronta (pode editar)</summary><div class="scheduled-message-edit"><textarea id="scheduled-message-${esc(item.id)}" aria-label="Mensagem programada para ${esc(name)}">${esc(item.message)}</textarea><button type="button" class="secondary" data-id="${esc(item.id)}" onclick="saveScheduledMessage(this.dataset.id)">Salvar mensagem</button></div></details>
     </div>
     <div class="compact-actions">${whats}
       <button type="button" class="secondary" data-id="${esc(item.id)}" onclick="completeScheduledCall(this.dataset.id)">Feita ✓</button>
@@ -2574,6 +2722,15 @@ function updateScheduledCall(id,patch){
   saveScheduledCalls(list);
   return item;
 }
+function saveScheduledMessage(id){
+  if(previewWriteBlocked()) return;
+  const textarea=document.getElementById('scheduled-message-'+id);
+  const message=String(textarea?.value||'').trim();
+  if(!message){ notify('A mensagem não pode ficar vazia.'); textarea?.focus(); return; }
+  updateScheduledCall(id,{message});
+  render();
+  notify('Mensagem programada atualizada.');
+}
 function recordScheduledSend(item){
   // Conta no limite diário anti-ban como qualquer chamada. Registra uma vez
   // por dia por chamada programada, mesmo se abrir o WhatsApp de novo.
@@ -2680,13 +2837,18 @@ function refreshScheduledAlert(){
   const overdue=dueCalls.some(x=>scheduledCallStatus(x)==='vencida');
   const budgetNames=budgetDue.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]+' ('+scheduledBudgetLabel(x)+')');
   const budgetExtra=budgetDue.length>3?' e mais '+(budgetDue.length-3):'';
-  const headline=dueCalls.length===1
+  const reviewDue=dueCalls.filter(x=>x.kind==='avaliacao_google');
+  const headline=dueCalls.length&&reviewDue.length===dueCalls.length
+    ? '⭐ Pedido de avaliação no Google '+(overdue?'vencido':'para hoje')+': '+names.join(', ')+extra
+    : dueCalls.length===1
     ? '📅 Chamada programada '+(overdue?'vencida':'para hoje')+': '+names[0]
     : dueCalls.length>1
     ? '📅 '+dueCalls.length+' chamadas programadas para hoje'+(overdue?' (tem vencida!)':'')+': '+names.join(', ')+extra
     : '💰 Orçamento '+(budgetDue.some(x=>scheduledBudgetStatus(x)==='vence-hoje')?'vencendo hoje':'vencendo amanhã')+': '+budgetNames.join(', ')+budgetExtra;
   const subline=budgetDue.length
     ? 'Orçamento vencendo: '+budgetNames.join(', ')+budgetExtra+'. Chame antes de vencer para não perder a venda.'
+    : reviewDue.length===dueCalls.length
+    ? 'Serviço/venda de ontem confirmado: abra a mensagem pronta e peça a avaliação enquanto a experiência está fresca.'
     : 'Cliente quente não espera: abra a mensagem pronta e chame agora.';
   if(banner){
     banner.hidden=false;
@@ -2707,7 +2869,7 @@ function refreshScheduledAlert(){
     list.forEach(x=>{ if(fresh.some(f=>String(f.id)===String(x.id))) x.alerted_for=todayKey; });
     saveScheduledCalls(list);
     playReplyAlertSound(true);
-    showScheduledNotification(budgetDue.length?'💰 Orçamento vencendo':'📅 Chamada programada para hoje',
+    showScheduledNotification(budgetDue.length?'💰 Orçamento vencendo':(reviewDue.length&&reviewDue.length===dueCalls.length?'⭐ Pedido de avaliação no Google':'📅 Chamada programada para hoje'),
       (budgetDue.length?budgetNames.join(', ')+budgetExtra+' — chame antes de vencer.':names.join(', ')+extra+' — abra o Retenly e chame agora.'));
   }
   return due;
@@ -4194,7 +4356,7 @@ function appointmentResultsHtml(){
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
   const visible=filtered.slice(0,appointmentListState.limit);
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}<button class="secondary" onclick="requestReview('${a.id}')">Avaliação</button></div></div>`;}).join('');
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}${(confirmed||realizado)&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -4257,15 +4419,25 @@ async function updateAppointment(id,status){
   if(status==='atendido'&&hasContactColumn('recovery_status')){
     await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:new Date().toISOString(),last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',appointment.contact_id).eq('merchant_id',state.merchant.id);
   }
+  let reviewNotice='';
+  if(status==='atendido'&&patch.revenue_cents>0){
+    const contact=state.contacts.find(c=>String(c.id)===String(appointment.contact_id));
+    reviewNotice=googleReviewScheduleNotice(scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:'appointment:'+appointment.id}));
+  }
   await loadMerchantData(state.merchant.id);render();
-  notify(status==='atendido'?(patch.revenue_cents>0?'Atendimento e venda confirmados. Receita entrou no funil.':'Atendimento concluído sem venda. Nenhuma receita foi contada.'):'Agendamento atualizado.');
+  notify((status==='atendido'?(patch.revenue_cents>0?'Atendimento e venda confirmados. Receita entrou no funil.':'Atendimento concluído sem venda. Nenhuma receita foi contada.'):'Agendamento atualizado.')+reviewNotice);
 }
-async function requestReview(id){
+function requestReview(id){
   if(previewWriteBlocked()) return;
-  const a=state.appointments.find(x=>x.id===id);const c=state.contacts.find(x=>x.id===a.contact_id);
-  const text=`Obrigado pela visita, ${(c.name||'').split(' ')[0]}! Se puder, deixa uma avaliação pra gente no Google: ${state.merchant.google_review_url||''}`;
-  window.location.href=waLink(c.phone,text);
-  await sb.from('appointments').update({review_requested_at:new Date().toISOString()}).eq('id',id);
+  const a=state.appointments.find(x=>x.id===id);
+  const c=state.contacts.find(x=>String(x.id)===String(a?.contact_id));
+  const confirmed=['atendido','realizado'].includes(String(a?.status||'').toLowerCase())&&Number(a?.revenue_cents||0)>0;
+  if(!a||!c||!confirmed) return notify('A avaliação é programada depois que o serviço/venda for confirmado com valor.');
+  // Botão manual agenda para amanhã mesmo com o automático desligado:
+  // foi o comerciante quem pediu, mas continua uma vez por atendimento.
+  const review=scheduleGoogleReviewCall({contact:c,serviceName:a.service_name,sourceKey:'appointment:'+a.id,manual:true});
+  render();
+  notify(googleReviewScheduleNotice(review).trim()||'Avaliação no Google não programada.');
 }
 function tutorialHtml(){
   const topic=(title,body)=>`<details class="fold tutorial-topic"><summary>${title}</summary><div style="margin-top:10px">${body}</div></details>`;
@@ -4294,6 +4466,8 @@ function tutorialHtml(){
   ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto — se o cliente pediu <strong>orçamento</strong>, informe também o <strong>valor</strong> e a <strong>validade</strong> (3, 7 ou 15 dias) que a mensagem cita os dois e o Retenly avisa quando o orçamento estiver vencendo — diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
   <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
+  ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, marcar “Atendido / venda” ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
+  <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>
     <li>Preço, dúvida, “não agora”, agradecimento e motivo têm classificação própria — não viram quente nem SAIR.</li>
@@ -4501,8 +4675,12 @@ function businessSettingsHtml(){
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>
+  <details class="fold"><summary>⭐ Avaliação no Google</summary><div style="margin-top:10px">
+  <label>Pedido automático de avaliação<select name="google_review_auto"><option value="sim" ${googleReviewAutoEnabled()?'selected':''}>Ativado — programar para o dia seguinte à venda/serviço confirmado</option><option value="nao" ${googleReviewAutoEnabled()?'':'selected'}>Desativado — não programar sozinho</option></select></label>
+  <label>Link de avaliação do Google<input name="google_review_url" type="url" inputmode="url" placeholder="Ex.: https://g.page/r/.../review" value="${esc(m.google_review_url||'')}"></label>
+  <p class="muted">Ao confirmar serviço/venda com valor, o Retenly programa a chamada ⭐ para amanhã, com mensagem pronta editável em Clientes → Chamadas programadas. Sem o link, a mensagem pede a avaliação sem levar direto à página do Google.</p></div></details>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
-  <label>Link avaliação Google<input name="google_review_url" value="${esc(m.google_review_url||'')}"></label><label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
+  <label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
   <details class="fold"><summary>Sinal Pix opcional</summary><div style="margin-top:10px"><label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
   <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
@@ -4531,9 +4709,10 @@ function settingsView(){
     <button type="button" class="settings-item" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>${esc(state.user?.email||'Encerrar sessão neste aparelho')}</small></span><span class="si-arrow">›</span></button>
   </nav>`;
 }
-async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
+async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
   // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.
   if(Object.prototype.hasOwnProperty.call(state.merchant,'whatsapp_app'))row.whatsapp_app=whatsappApp;
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'google_review_auto'))row.google_review_auto=googleReviewAuto;
   Object.assign(state.merchant,row);
   const {error}=await sb.from('merchants').update(row).eq('id',state.merchant.id);if(error)return notify(error.message);await load();}
 let adminListState={query:'',status:'todos',limit:10};

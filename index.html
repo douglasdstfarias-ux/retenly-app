@@ -23,18 +23,23 @@ body{margin:0;background:var(--bg);color:var(--ink);font-family:"Public Sans",sy
 h1,h2,h3{font-family:"Sora","Public Sans",system-ui,sans-serif;line-height:1.18;letter-spacing:-.02em}
 a{color:var(--brand)}
 .wrap{max-width:1060px;margin:0 auto;padding:0 16px 8px}
-.topbar{position:sticky;top:0;z-index:50;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 16px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
-.brand{display:flex;gap:10px;align-items:center}
-.logo{width:36px;height:36px;border-radius:10px;background:var(--brand);color:var(--accent);display:grid;place-items:center;font-weight:900;font-size:1.1rem;flex:none}
+.topbar{position:sticky;top:0;z-index:50;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:nowrap;padding:10px 16px;background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line);box-shadow:0 6px 24px rgba(12,60,40,.06)}
+.brand{display:flex;gap:10px;align-items:center;min-width:0}.brand>div{min-width:0}.brand strong,.brand small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.logo{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--brand),var(--brand2));color:var(--accent);display:grid;place-items:center;font-weight:900;font-size:1.15rem;flex:none;box-shadow:0 6px 16px rgba(12,92,63,.28)}
 .brand strong{font-family:"Sora",sans-serif;font-size:1.12rem}
 .brand small{display:block;color:var(--muted);font-size:.78rem}
-.session{font-size:.9rem;color:var(--muted);text-align:right;overflow-wrap:anywhere}
+.session{font-size:.9rem;color:var(--muted);text-align:right;margin-left:auto;flex:none;display:flex;align-items:center}
 .session button{min-height:40px;padding:7px 13px}
-.gear-btn{width:44px;height:44px;min-height:44px;padding:0;border-radius:999px;font-size:1.25rem;line-height:1;vertical-align:middle}
+.gear-btn{width:48px;height:48px;min-height:48px;padding:0;margin:0;border-radius:999px;font-size:1.35rem;line-height:1;vertical-align:middle;background:var(--surface);border:1px solid var(--line);box-shadow:0 6px 18px rgba(12,60,40,.14);transition:transform .25s ease,box-shadow .25s ease}.gear-btn:hover{transform:rotate(35deg);box-shadow:0 8px 22px rgba(12,60,40,.20)}.gear-btn[aria-expanded="true"]{background:var(--surface2);border-color:var(--brand)}@media(prefers-reduced-motion:reduce){.gear-btn{transition:none}.gear-btn:hover{transform:none}}
 .gear-wrap{position:relative;display:inline-block;vertical-align:middle}
 .gear-popover{position:fixed;left:12px;top:12px;width:min(260px,calc(100vw - 24px));max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);overflow-y:auto;overscroll-behavior:contain;background:#ffffff;color:#14231a;border:2px solid #0c5c3f;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,.38),0 4px 14px rgba(0,0,0,.22);z-index:200;text-align:left;transform-origin:top right;animation:gearPop .16s ease-out}
 .gear-popover[hidden]{display:none}
 .gear-popover-head{padding:10px 14px 7px;font-weight:800;font-size:.95rem;color:#0c5c3f;border-bottom:1px solid #d8e2d8;background:#eef4ee}
+.gear-account{padding:10px 14px;border-bottom:1px solid #d8e2d8;background:#f7faf7}
+.gear-account .ga-email{display:block;font-weight:700;font-size:.86rem;color:#14231a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gear-account .ga-role{display:inline-block;margin-top:3px;font-size:.72rem;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:#0c5c3f;background:#e3f0e3;border-radius:999px;padding:2px 8px}
+.gear-popover .settings-item.gear-logout{border-top:2px solid #e3ece3;color:#8a2a22}
+.gear-popover .settings-item.gear-logout .si-main small{color:#a06a64}
 .gear-popover .settings-item{min-height:48px;padding:8px 12px;gap:9px;background:#ffffff;color:#14231a;border-bottom:1px solid #e3ece3}
 .gear-popover .settings-item:last-child{border-bottom:0}
 .gear-popover .settings-item:active,.gear-popover .settings-item:hover{background:#eef4ee}
@@ -43,7 +48,7 @@ a{color:var(--brand)}
 @keyframes gearPop{from{opacity:0;transform:translateY(-6px) scale(.98)}to{opacity:1;transform:translateY(0) scale(1)}}
 @media(prefers-reduced-motion:reduce){.gear-popover{animation:none}}
 .settings-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 4px}.settings-head h2{margin:0;font-size:1.5rem}.settings-head button{margin:0}
-.hero{margin-top:18px;border-radius:24px;color:#f2f8f2;padding:30px 24px 26px;background:radial-gradient(560px 300px at 88% -10%,rgba(200,241,105,.35),transparent 60%),linear-gradient(135deg,#0a4630,#0c5c3f 55%,#0e6b47);box-shadow:var(--shadow)}
+.hero{margin-top:16px;border-radius:28px;color:#f2f8f2;padding:32px 24px 28px;background:radial-gradient(560px 300px at 88% -10%,rgba(200,241,105,.38),transparent 60%),radial-gradient(420px 260px at -10% 110%,rgba(200,241,105,.16),transparent 60%),linear-gradient(135deg,#093f2b,#0c5c3f 55%,#0e6b47);box-shadow:0 18px 44px rgba(9,63,43,.28);overflow:hidden}
 .hero h1{font-size:clamp(1.8rem,5vw,2.9rem);margin:0 0 12px;max-width:22ch}
 .hero p{color:#dcebe0;max-width:66ch;margin:0 0 10px}
 .hero label{color:#fff;font-weight:700;display:block;max-width:420px}
@@ -69,8 +74,8 @@ button.secondary,.btn.secondary{background:var(--surface);border-color:var(--lin
 button.warn{background:var(--warn-bg);border-color:var(--warn-line);color:var(--warn-ink)}
 button.danger{background:var(--danger);border-color:var(--danger);color:#fff}
 button:disabled{opacity:.5;cursor:not-allowed}
-.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px}
-.tabs button{background:var(--surface);border-color:var(--line);color:var(--ink);border-radius:999px;padding:9px 16px;min-height:44px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:16px 0 4px}
+.tabs button{background:var(--surface);border-color:var(--line);color:var(--ink);border-radius:999px;padding:9px 16px;min-height:44px;box-shadow:0 3px 10px rgba(12,60,40,.06)}@media(max-width:760px){.tabs{flex-wrap:nowrap;overflow-x:auto;padding:2px 2px 8px;margin-left:-16px;margin-right:-16px;padding-left:16px;padding-right:16px;scrollbar-width:none;-webkit-overflow-scrolling:touch}.tabs::-webkit-scrollbar{display:none}.tabs button{flex:none;margin:0}}
 .tabs button.active{background:var(--brand);border-color:var(--brand);color:#fff}
 @media(prefers-color-scheme:dark){.tabs button.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}}
 .table{margin-top:8px}
@@ -98,7 +103,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .import-methods>div{background:var(--surface2);border:1px solid var(--line);border-radius:14px;padding:14px}
 .import-methods p{margin:6px 0 0;font-size:.93rem}
 .import-preview{margin-top:16px;border-color:var(--brand);padding:14px}
-.import-sticky{position:sticky;top:60px;z-index:40;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--surface);border:1px solid var(--brand);border-radius:14px;padding:10px 12px;box-shadow:var(--shadow);margin:12px 0}
+.import-sticky{position:sticky;top:78px;z-index:40;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--surface);border:1px solid var(--brand);border-radius:14px;padding:10px 12px;box-shadow:var(--shadow);margin:12px 0}
 .import-sticky strong{font-size:.98rem}.import-sticky button{margin:0;white-space:nowrap}
 .import-controls{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.import-controls button{min-height:38px;padding:7px 11px;font-size:.88rem;margin:0}
 .import-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}
@@ -111,7 +116,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .import-remove{width:32px;height:32px;min-height:32px;padding:0;margin:0;border-radius:999px;background:transparent;border-color:transparent;color:var(--muted);font-size:1.05rem}
 .import-remove:hover{border-color:var(--line);color:var(--danger)}
 .import-empty{padding:14px;color:var(--muted)}
-@media(max-width:760px){.import-preview{padding:12px}.import-sticky{top:104px;align-items:stretch;flex-direction:column}.import-sticky button{width:100%}.import-row{grid-template-columns:30px minmax(0,1fr) 30px;padding:8px}.import-name{font-size:.98rem}.import-meta{font-size:.82rem}}
+@media(max-width:760px){.import-preview{padding:12px}.import-sticky{top:78px;align-items:stretch;flex-direction:column}.import-sticky button{width:100%}.import-row{grid-template-columns:30px minmax(0,1fr) 30px;padding:8px}.import-name{font-size:.98rem}.import-meta{font-size:.82rem}}
 .import-blocked{opacity:.62}
 .return-tools{display:grid;gap:10px;margin:12px 0}.return-tools label{margin:0}.return-filters{display:flex;flex-wrap:wrap;gap:6px}.return-filters button{min-height:40px;padding:8px 13px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink)}.return-filters button.active{background:var(--brand);border-color:var(--brand);color:#fff}.return-count{font-weight:800;color:var(--brand);margin:0}.return-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}.return-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.return-row:last-child{border-bottom:0}.return-row:nth-child(even){background:var(--surface2)}.return-main{min-width:0}.return-name{font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.return-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.3;margin-top:3px}.return-meta .badge{font-size:.72rem;padding:1px 7px}.return-actions{display:flex;gap:6px;align-items:center}.return-actions .btn,.return-actions button{min-height:40px;padding:8px 12px;margin:0;white-space:nowrap}.return-more{width:100%;margin:12px 0 0}.return-empty{padding:16px;color:var(--muted)}
 @media(max-width:760px){.return-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}.return-actions{display:grid;grid-template-columns:1fr auto}.return-actions .btn,.return-actions button{width:100%}.return-meta{font-size:.82rem}}
@@ -147,7 +152,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .client-suggestion small{display:block;color:var(--muted);font-weight:600}
 .client-suggestion:hover,.client-suggestion.active{background:var(--surface2)}
 .client-picker-hint{display:block;margin-top:5px;color:var(--muted);font-size:.86rem;font-weight:600}
-.hot-banner{position:sticky;top:57px;z-index:49;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7c1d12;color:#fff;border:2px solid #ffb199;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(124,29,18,.35);animation:hotPulse 1.6s ease-in-out infinite}
+.hot-banner{position:sticky;top:78px;z-index:49;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7c1d12;color:#fff;border:2px solid #ffb199;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(124,29,18,.35);animation:hotPulse 1.6s ease-in-out infinite}
 .hot-banner[hidden]{display:none}
 .hot-banner strong{font-size:1.02rem}
 .hot-banner .hot-wait{font-weight:800;background:rgba(255,255,255,.16);border-radius:999px;padding:2px 9px;white-space:nowrap}
@@ -155,16 +160,16 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .hot-banner.urgent .hot-wait{background:#ffcf3f;color:#4a2400}
 .hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
 @keyframes hotPulse{0%,100%{transform:scale(1);box-shadow:0 12px 32px rgba(124,29,18,.30)}50%{transform:scale(1.012);box-shadow:0 12px 38px rgba(255,90,40,.55)}}
-@media(max-width:760px){.hot-banner{top:104px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
+@media(max-width:760px){.hot-banner{top:78px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
 @media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
 .badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
 .badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
 .preview-bar{position:fixed;right:12px;max-width:calc(100vw - 24px);bottom:calc(14px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));z-index:90;display:flex;gap:8px;align-items:center;background:#20350a;color:#eef7d8;border:1.5px dashed var(--accent);border-radius:999px;padding:5px 6px 5px 13px;box-shadow:0 8px 24px rgba(0,0,0,.28);font-size:.88rem;font-weight:800}
 .preview-bar[hidden]{display:none}
 .preview-bar button{margin:0;min-height:36px;padding:6px 14px;border-radius:999px;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);white-space:nowrap;font-size:.88rem}
-.merchant-cover{text-align:center;padding:6px 0 2px}
-.merchant-cover-logo{display:block;margin:0 auto 12px;max-width:min(320px,82%);max-height:150px;width:auto;height:auto;object-fit:contain;background:rgba(255,255,255,.94);border-radius:18px;padding:10px;box-shadow:0 8px 24px rgba(0,0,0,.18)}
-.merchant-cover-initial{width:84px;height:84px;margin:0 auto 12px;border-radius:24px;display:grid;place-items:center;background:rgba(255,255,255,.14);border:1.5px solid rgba(255,255,255,.35);color:var(--accent);font-family:"Sora",sans-serif;font-size:2.4rem;font-weight:800}
+.merchant-cover{text-align:center;padding:4px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
+.merchant-cover-logo{display:block;margin:0 auto 14px;max-width:min(320px,82%);max-height:150px;width:auto;height:auto;object-fit:contain;background:rgba(255,255,255,.96);border-radius:20px;padding:12px;box-shadow:0 14px 34px rgba(0,0,0,.24)}
+.merchant-cover-initial{width:88px;height:88px;margin:0 auto 14px;border-radius:26px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:2.5rem;font-weight:800;box-shadow:0 14px 34px rgba(0,0,0,.20)}
 .merchant-cover h1{margin:0 auto;max-width:24ch}
 .merchant-cover .cover-invite{margin-top:12px;background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.4);color:#fff;min-height:44px}
 .logo-settings{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:12px 0}
@@ -189,18 +194,25 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .option-item .oi-main small{display:block;color:var(--muted);font-weight:600;font-size:.85rem}
 .option-item .oi-check{color:var(--brand);font-weight:900;font-size:1.15rem;flex:none}
 .option-item:disabled{opacity:.55;cursor:not-allowed}
-.home-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:16px}
-.home-head h2{margin:0;font-size:1.45rem}
-.home-next{min-height:52px;font-size:1rem;margin:0}
+.home-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px}
+.home-head h2{margin:0;font-size:1.55rem;letter-spacing:-.02em}
+.home-next{min-height:54px;font-size:1rem;margin:0;padding:13px 22px;border-radius:16px;box-shadow:0 12px 28px rgba(12,92,63,.30)}
+.home-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.home-metric{padding:16px;border-radius:20px;border-top:4px solid var(--brand)}
+.home-metric .label{font-size:.74rem}
+.home-metric .metric{font-size:clamp(1.45rem,4.5vw,2rem);margin-top:4px;overflow-wrap:anywhere}
+.home-return{margin-top:14px;border-radius:22px;padding:18px}
+.home-return h2{margin-bottom:12px}
+@media(max-width:760px){.home-head{align-items:stretch;flex-direction:column}.home-next{width:100%}.home-metrics{grid-template-columns:1fr 1fr;gap:10px}.home-metric{padding:14px}.hero{padding:26px 18px 22px;border-radius:24px}}
 .home-hot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7c1d12;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800}
 .home-hot button{margin:0;background:#fff;border-color:#fff;color:#7c1d12}
 .tutorial-topic p,.tutorial-topic li{margin:6px 0}
 .tutorial-topic ol,.tutorial-topic ul{margin:8px 0;padding-left:20px}
-.scheduled-banner{position:sticky;top:57px;z-index:48;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7a4a00;color:#fff;border:2px solid #ffcf3f;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(122,74,0,.35)}
+.scheduled-banner{position:sticky;top:78px;z-index:48;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7a4a00;color:#fff;border:2px solid #ffcf3f;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(122,74,0,.35)}
 .scheduled-banner[hidden]{display:none}
 .scheduled-banner strong{font-size:1.02rem}
 .scheduled-banner button{margin:0;background:#fff;border-color:#fff;color:#7a4a00;white-space:nowrap}
-@media(max-width:760px){.scheduled-banner{top:104px;align-items:stretch;flex-direction:column}.scheduled-banner button{width:100%}}
+@media(max-width:760px){.scheduled-banner{top:78px;align-items:stretch;flex-direction:column}.scheduled-banner button{width:100%}}
 .home-scheduled{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7a4a00;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800}
 .home-scheduled button{margin:0;background:#fff;border-color:#fff;color:#7a4a00}
 .scheduled-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface);margin:12px 0}
@@ -226,7 +238,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.15";
+window.RETENLY_VERSION = "20261216.16";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1044,10 +1056,12 @@ function render(){
   refreshHotAlert();
   if(typeof refreshScheduledAlert==='function') refreshScheduledAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
+  // Topo limpo: marca à esquerda, engrenagem no canto superior direito.
+  // E-mail, selo e Sair moram dentro do menu da engrenagem.
   sessionBox.innerHTML = state.user
-    ? `${esc(state.user.email)}<br><span class="badge">${isAdminView()?'Administrador':'Comerciante'}</span>${state.merchant?` <span class="gear-wrap"><button type="button" id="gearBtn" class="secondary gear-btn" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="${settingsMenuOpen?'true':'false'}" onclick="toggleSettingsMenu(event)">⚙️</button>${settingsMenuHtml()}</span>`:''} <button class="secondary" onclick="logout()">Sair</button>`
+    ? `<span class="gear-wrap"><button type="button" id="gearBtn" class="secondary gear-btn" aria-label="Configurações" title="Configurações" aria-haspopup="menu" aria-expanded="${settingsMenuOpen?'true':'false'}" onclick="toggleSettingsMenu(event)">⚙️</button>${settingsMenuHtml()}</span>`
     : 'Piloto de 30 dias';
-  if(settingsMenuOpen && (!state.user || !state.merchant)) settingsMenuOpen=false;
+  if(settingsMenuOpen && !state.user) settingsMenuOpen=false;
   if(settingsMenuOpen) requestAnimationFrame(()=>syncSettingsMenu());
   if(location.hash === '#termos') return renderTerms();
   if(!state.user) return renderAuth();
@@ -1132,7 +1146,7 @@ async function login(e){e.preventDefault();const f=new FormData(e.target);const 
 function authRedirectUrl(){return `${location.origin}${location.pathname}${inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:''}`;}
 async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,previewMerchant:false};importPreview=null;render();}
+async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
@@ -1147,8 +1161,11 @@ let settingsSection='menu';
 let settingsMenuOpen=false;
 function settingsMenuHtml(){
   const item=(section,icon,title,sub)=>`<button type="button" role="menuitem" class="settings-item" onclick="chooseSettingsSection('${section}')"><span class="si-icon">${icon}</span><span class="si-main">${title}<small>${sub}</small></span><span class="si-arrow">›</span></button>`;
+  const role=isPreviewing()?'Comerciante · prévia':(isAdminView()?'Administrador':'Comerciante');
   return `<div id="settingsPopover" class="gear-popover" role="menu" aria-label="Configurações" ${settingsMenuOpen?'':'hidden'}>
     <div class="gear-popover-head">⚙️ Configurações</div>
+    <div class="gear-account"><span class="ga-email">${esc(state.user?.email||'')}</span><span class="ga-role">${role}</span></div>
+    ${state.merchant?`
     ${item('notificacoes','🔔','Notificações',replyAlertModeLabel(replyAlertMode))}
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
@@ -1156,8 +1173,14 @@ function settingsMenuHtml(){
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
-    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
+    ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}`:''}
+    <button type="button" role="menuitem" class="settings-item gear-logout" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>Encerrar sessão neste aparelho</small></span><span class="si-arrow">›</span></button>
   </div>`;
+}
+function confirmLogout(){
+  closeSettingsMenu();
+  const extra=isPreviewing()?'\n\nVocê está na prévia como comerciante: isto sai da sua conta de verdade. Para só sair da prévia, use a pílula 👁 Prévia no canto da tela.':'';
+  if(window.confirm('Sair da sua conta do Retenly?'+extra)) logout();
 }
 function positionSettingsMenu(){
   const pop=document.getElementById('settingsPopover');
@@ -1175,8 +1198,7 @@ function positionSettingsMenu(){
   const width=Math.min(260,Math.max(0,vw-margin*2));
   const rect=gear.getBoundingClientRect();
   // Alinhada à direita da engrenagem, mas sempre inteira na tela:
-  // se a engrenagem está no meio (ao lado de "Sair"), a janela desliza
-  // para a direita em vez de vazar cortada pela esquerda.
+  // a janela desliza para dentro da tela em vez de vazar cortada.
   const left=Math.min(Math.max(rect.right-width,vx+margin),vx+vw-width-margin);
   const top=rect.bottom+8;
   pop.style.width=width+'px';
@@ -1258,8 +1280,9 @@ function merchantInitial(merchant){
 }
 function merchantCoverHtml(){
   const m=state.merchant; const logo=merchantLogo(m);
-  if(logo) return `<div class="merchant-cover"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"><h1>${esc(m.business_name)}</h1></div>`;
-  return `<div class="merchant-cover"><div class="merchant-cover-initial" aria-hidden="true">${esc(merchantInitial(m))}</div><h1>${esc(m.business_name)}</h1><button type="button" class="cover-invite" onclick="openSettings('negocio')">Adicionar minha logo</button></div>`;
+  const segment=m.segment?`<div><span class="cover-segment">${esc(m.segment)}</span></div>`:'';
+  if(logo) return `<div class="merchant-cover"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"><h1>${esc(m.business_name)}</h1>${segment}</div>`;
+  return `<div class="merchant-cover"><div class="merchant-cover-initial" aria-hidden="true">${esc(merchantInitial(m))}</div><h1>${esc(m.business_name)}</h1>${segment}<div><button type="button" class="cover-invite" onclick="openSettings('negocio')">Adicionar minha logo</button></div></div>`;
 }
 async function persistMerchantLogo(dataUrl){
   const m=state.merchant; if(!m) return;
@@ -1549,19 +1572,19 @@ function dashboardView(m){
   const next=homeNextStep(hot,needReturn);
   const visible=needReturn.slice(0,5);
   return `<div class="home-head"><h2>Olá! 👋</h2><button type="button" class="home-next" onclick="${next.action}">${next.label}</button></div>
-  <div class="grid">
-    ${metricCard('🔥 Esperando resposta',hot.length)}${metricCard('Precisam voltar',needReturn.length)}${metricCard('Receita recuperada',money(m.revenue))}${metricCard('Receita de serviços',money(m.serviceRevenue||0))}
+  <div class="home-metrics">
+    ${metricCard('🔥 Esperando resposta',hot.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
   </div>
   ${hot.length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><button type="button" onclick="goHotReplies()">Responder agora</button></div>`:''}
   ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
-  <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2>
+  <div class="card home-return"><h2>Quem precisa voltar hoje</h2>
   ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
   ${needReturn.length>visible.length?`<button type="button" class="secondary list-more" onclick="setTab('contatos')">Ver todos (${needReturn.length})</button>`:''}`
   :state.contacts.length?'<p class="muted">Ninguém vencido por enquanto. 🎉</p>'
   :'<p class="muted">Traga seus clientes para ver quem precisa voltar.</p>'}
   </div>`;
 }
-function metricCard(label,value){return `<div class="card"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
+function metricCard(label,value,cls){return `<div class="card${cls?' '+cls:''}"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
   const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy(c);
   return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. ${optoutFooter()}`;
@@ -4419,6 +4442,7 @@ function settingsView(){
     ${item('negocio','🏪','Meu negócio',esc(m.business_name))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
     ${isAdminView()?item('previa','👁','Ver como comerciante','Prévia do painel dele'):''}
+    <button type="button" class="settings-item" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>${esc(state.user?.email||'Encerrar sessão neste aparelho')}</small></span><span class="si-arrow">›</span></button>
   </nav>`;
 }
 async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:f.get('google_review_url'),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};

@@ -117,7 +117,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .toast-close{position:absolute;top:6px;right:6px;width:36px;height:36px;min-height:36px;margin:0;padding:0;border:0;border-radius:999px;background:transparent;color:inherit;font-size:1.35rem;line-height:1;pointer-events:auto}
 .loading{color:var(--muted);padding:44px 0;text-align:center;font-weight:600}
 @media(prefers-reduced-motion:reduce){.toast{transition:none}}
-.checklist{display:grid;gap:8px;margin-top:12px}.check-step{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.check-step.done{opacity:.78}.check-mark{width:30px;height:30px;border-radius:999px;display:grid;place-items:center;background:var(--surface);border:1px solid var(--line);font-weight:900}.check-step.done .check-mark{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}.check-step strong{display:block;line-height:1.25}.check-step small{color:var(--muted)}.check-step button{margin:0;min-height:38px;padding:7px 11px}.funnel{display:grid;gap:8px;margin-top:12px}.funnel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.funnel-row strong{display:block}.funnel-row small{color:var(--muted)}.funnel-value{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}.funnel-rate{display:block;font-size:.78rem;color:var(--muted);font-weight:700}@media(max-width:760px){.check-step{grid-template-columns:34px minmax(0,1fr)}.check-step button{grid-column:2;width:100%}}
+.funnel{display:grid;gap:8px;margin-top:12px}.funnel-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--line);border-radius:14px;padding:10px 12px;background:var(--surface2)}.funnel-row strong{display:block}.funnel-row small{color:var(--muted)}.funnel-value{font-size:1.35rem;font-weight:900;font-variant-numeric:tabular-nums;text-align:right}.funnel-rate{display:block;font-size:.78rem;color:var(--muted);font-weight:700}
 .service-form-feedback{margin:12px 0;padding:12px 14px;border-radius:12px;border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-ink);font-weight:600}
 .service-form-feedback.success{border-color:var(--brand);background:var(--surface2);color:var(--ink)}
 .service-form-feedback small{display:block;margin-top:4px;font-weight:500;opacity:.85;overflow-wrap:anywhere}
@@ -836,17 +836,11 @@ function refreshReturnResults(){
 function setReturnQuery(value){ returnListState.query=value; returnListState.limit=20; refreshReturnResults(); }
 function setReturnMinDays(days){ returnListState.minDays=Number(days)||0; returnListState.limit=20; render(); }
 function showMoreReturnContacts(){ returnListState.limit+=20; refreshReturnResults(); }
-function activationChecklistHtml(){
-  const inactive=state.contacts.filter(c=>c.consent_status!=='optout'&&contactRecoveryClass(c)==='inatividade_confirmada').length;
-  const steps=[
-    {done:state.contacts.length>0,title:'Trazer clientes',text:state.contacts.length?state.contacts.length+' cliente(s) na base.':'Importe, cadastre manualmente ou compartilhe seu link/QR.',tab:'contatos',label:state.contacts.length?'Ver clientes':'Importar/cadastrar'},
-    {done:inactive>0,title:'Identificar quem está inativo',text:inactive?inactive+' cliente(s) com inatividade identificada.':'Sem data confiável, o cliente fica como histórico desconhecido — não vira inativo no chute.',tab:'contatos',label:'Ver situações'},
-    {done:state.campaigns.length>0,title:'Criar campanha de retorno',text:state.campaigns.length?state.campaigns.length+' campanha(s) criada(s).':'Escolha faixa/etiqueta e limite do lote.',tab:'campanhas',label:'Criar campanha'},
-    {done:state.sends.some(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase())),title:'Enviar o primeiro lote',text:state.sends.some(x=>x.status==='pendente')?'Há cliente esperando na fila de envios.':'Gere a fila e envie pelo seu WhatsApp, em lote pequeno.',tab:state.sends.some(x=>x.status==='pendente')?'envios':'campanhas',label:state.sends.some(x=>x.status==='pendente')?'Abrir fila':'Gerar fila'},
-    {done:state.replies.length>0||state.appointments.length>0,title:'Registrar o resultado',text:(state.replies.length||state.appointments.length)?state.replies.length+' resposta(s) e '+state.appointments.length+' agendamento(s)/pedido(s) registrados.':'Registre resposta, objeção, agendamento e só confirme receita após atendimento/venda.',tab:'respostas',label:'Registrar resposta'}
-  ];
-  const done=steps.filter(x=>x.done).length;
-  return `<div class="card" style="margin-top:16px"><h2>Ativação do Retenly — ${done} de ${steps.length}</h2><p class="muted">Fluxo simples, sem virar CRM: trazer cliente, identificar inativo, chamar no WhatsApp e provar resultado.</p><div class="checklist">${steps.map((x,i)=>`<div class="check-step ${x.done?'done':''}"><span class="check-mark">${x.done?'✓':i+1}</span><div><strong>${esc(x.title)}</strong><small>${esc(x.text)}</small></div><button type="button" class="${x.done?'secondary':''}" onclick="setTab('${x.tab}')">${esc(x.label)}</button></div>`).join('')}</div></div>`;
+function firstStepHtml(){
+  // Painel enxuto: quem já tem base não vê tutorial duplicando as outras abas.
+  // Só negócio sem nenhum cliente ganha uma orientação curta de primeiro passo.
+  if(state.contacts.length) return '';
+  return `<div class="notice" style="margin:16px 0"><strong>Primeiro passo:</strong> traga seus clientes para o Retenly identificar quem sumiu e chamar de volta. <button type="button" onclick="setTab('contatos')">Importar/cadastrar clientes</button></div>`;
 }
 function dashboardView(m){
   const hot=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&r.status==='novo');
@@ -854,7 +848,7 @@ function dashboardView(m){
     ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita confirmada',money(m.revenue))}
   </div>
   ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
-  ${activationChecklistHtml()}
+  ${firstStepHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
 }

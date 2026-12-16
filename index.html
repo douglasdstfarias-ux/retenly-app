@@ -249,7 +249,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.23";
+window.RETENLY_VERSION = "20261216.24";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -364,6 +364,15 @@ const waLink = (phone,text,appPreference) => {
   return fallback;
 };
 const waAttrs = () => /Android|iPhone|iPad|iPod/i.test(navigator.userAgent||'') ? '' : 'target="_blank" rel="noopener"';
+// Busca por partes do nome, sem acento e sem caixa: "junio franca" e
+// "franca junio" acham "Júnior França" (cada palavra digitada precisa
+// aparecer no texto buscado, em qualquer ordem).
+const searchNorm = v => String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+function matchesSearch(query,haystack){
+  const q=searchNorm(query); if(!q) return true;
+  const hay=searchNorm(haystack);
+  return q.split(' ').every(token=>hay.includes(token));
+}
 document.addEventListener('click', event => {
   const link = event.target.closest?.('a[href^="whatsapp://"],a[href^="whatsapp-business://"]');
   if(!link) return;
@@ -474,8 +483,8 @@ function segmentOptionsHtml(selected){
   const options=BUSINESS_SEGMENTS.includes(current)?BUSINESS_SEGMENTS:[current,...BUSINESS_SEGMENTS];
   return options.map(o=>`<option ${o===current?'selected':''}>${esc(o)}</option>`).join('');
 }
-function merchantSegmentKind(){
-  const seg=String(state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function merchantSegmentKind(segmentOverride){
+  const seg=String(segmentOverride||state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   if(/barbearia|salao|cabelo|beleza|manicure|unha/.test(seg))return 'beleza';
   if(/estetica/.test(seg))return 'estetica';
   if(/pet|veterin|banho|tosa/.test(seg))return 'pet';
@@ -526,7 +535,7 @@ function petNameFieldHtml(value){
   if(!isPetShopMerchant()) return '';
   return `<label>Nome do pet<input name="pet_name" value="${esc(value||'')}" placeholder="Ex.: Thor" autocapitalize="words"></label>`;
 }
-function segmentCopy(contact){
+function segmentCopy(contact,segmentOverride){
   const pet=petNameOf(contact);
   const petRef=pet||'seu pet';
   return {
@@ -537,7 +546,7 @@ function segmentCopy(contact){
     loja:{cta:'Quer que eu te mostre as novidades e separe algo pra você?',hot:'Quer que eu separe seu pedido? Me diz o que você procura.',price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
     restaurante:{cta:'Quer fazer um pedido ou reservar uma mesa essa semana?',hot:'Quer fazer seu pedido agora? Me diz o que vai querer.',price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
     servicos:{cta:'Quer que eu reserve um atendimento pra você essa semana?',hot:'Quer que eu reserve um atendimento pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
-  }[merchantSegmentKind()];
+  }[merchantSegmentKind(segmentOverride)];
 }
 // Rodapé de opt-out discreto e humano: a saída continua clara (proteção
 // anti-ban/consentimento), mas sem quebrar o clima da conversa de venda.
@@ -1587,17 +1596,17 @@ function daysWithoutReturn(c){
   return tag ? Number(tag[1]) : null;
 }
 function prioritizedReturnContacts(){
-  const q=normKey(returnListState.query);
-  const qDigits=/[a-zA-ZÀ-ÿ]/.test(returnListState.query) ? '' : digits(returnListState.query);
+  const query=returnListState.query;
+  const qDigits=/[a-zA-ZÀ-ÿ]/.test(query) ? '' : digits(query);
   return state.contacts
     .filter(c=>c.consent_status!=='optout')
     .map(c=>({...c,_days:daysWithoutReturn(c)}))
     .filter(c=>!returnListState.minDays || (c._days!==null && c._days>=returnListState.minDays))
     .filter(c=>returnListState.classification==='todas'||contactRecoveryClass(c)===returnListState.classification)
     .filter(c=>{
-      if(!q && !qDigits) return true;
-      const haystack=normKey([c.name,petNameOf(c),c.last_service,c.tags,c.consent_status,recoveryClassLabel(c),LAST_VISIT_QUALITY[lastVisitQuality(c)],REGISTRATION_SOURCE[registrationSource(c)],c.consent_source].join(' '));
-      return (!!q && haystack.includes(q)) || (!!qDigits && digits(c.phone).includes(qDigits));
+      if(!String(query||'').trim()) return true;
+      const haystack=[c.name,petNameOf(c),c.phone,formatPhoneBR(c.phone),c.last_service,c.tags,c.consent_status,recoveryClassLabel(c),LAST_VISIT_QUALITY[lastVisitQuality(c)],REGISTRATION_SOURCE[registrationSource(c)],c.consent_source].join(' ');
+      return matchesSearch(query,haystack) || (!!qDigits && digits(c.phone).includes(qDigits));
     })
     .sort((a,b)=>{
       const consentRank=c=>c.consent_status==='autorizado'?0:1;
@@ -1784,10 +1793,9 @@ function fallbackSearchServiceClients(query){
   // Se o celular estiver com uma versão antiga em cache de
   // assets/service-cycles.js (sem searchServiceClients), a busca continua
   // funcionando aqui em vez de travar sem mostrar opção nenhuma.
-  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-  const q=norm(query).trim(); const digits=String(query||'').replace(/\D/g,'');
+  const phoneDigits=String(query||'').replace(/\D/g,'');
   return state.contacts.filter(c=>String(c.consent_status||'').toLowerCase()!=='optout')
-    .filter(c=>!q||norm(c.name).includes(q)||(digits.length>=3&&String(c.phone||'').replace(/\D/g,'').includes(digits)))
+    .filter(c=>matchesSearch(query,c.name)||(phoneDigits.length>=3&&String(c.phone||'').replace(/\D/g,'').includes(phoneDigits)))
     .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR')).slice(0,8);
 }
 function serviceClientSearch(input){
@@ -3140,14 +3148,14 @@ function buildImportPreview(rawRows, sourceLabel){
   setTimeout(()=>document.getElementById('importPreview')?.scrollIntoView({behavior:'smooth',block:'start'}),50);
 }
 function importRowMatchesFilter(row){
-  const q=normKey(importPreviewFilter.query);
-  const qDigits=digits(importPreviewFilter.query);
+  const query=importPreviewFilter.query;
+  const qDigits=/[a-zA-ZÀ-ÿ]/.test(query) ? '' : digits(query);
   const tags=importRowTags(row);
   if(importPreviewFilter.tag && !tags.some(t=>normKey(t)===normKey(importPreviewFilter.tag))) return false;
-  if(!q && !qDigits) return true;
-  const haystack=normKey([row.name,row.pet_name,row.last_service,tags.join(' '),row.duplicate,row.issue].join(' '));
+  if(!String(query||'').trim()) return true;
   const phoneDigits=digits(row.valid?row.phone:row.phoneRaw);
-  return (!!q && haystack.includes(q)) || (!!qDigits && phoneDigits.includes(qDigits));
+  const haystack=[row.name,row.pet_name,phoneDigits,row.last_service,tags.join(' '),row.duplicate,row.issue].join(' ');
+  return matchesSearch(query,haystack) || (!!qDigits && phoneDigits.includes(qDigits));
 }
 function setImportPreviewQuery(value){
   importPreviewFilter.query=value; importPreviewFilter.limit=20;
@@ -3425,9 +3433,128 @@ async function authorizePendingContacts(btn){
     buttons.forEach(b=>{b.disabled=false;b.textContent='Confirmar autorização dos '+pending.length+' clientes pendentes';});
   }finally{authorizingPending=false;}
 }
+// ---------- Mensagem de demonstração (só admin) ----------
+// Para mostrar a um comerciante prospect como a mensagem ficaria no
+// segmento DELE (ex.: dono da barbearia demonstrando para quem vende
+// carros), sem trocar o segmento do negócio. É teste 1 a 1 iniciado
+// pelo admin: NÃO entra na fila/campanha, NÃO salva cliente, NÃO exige
+// consentimento do prospect e NÃO conta no limite diário anti-banimento.
+// Envios normais continuam com toda a proteção (guardDirectWhatsApp /
+// guardQueueWhatsApp intactos).
+let demoForm={name:'',phone:'',business:'',segment:'Vendedor/Loja',product:'',seen:'seen',message:'',messageDirty:false};
+function demoBusinessLabel(){
+  const typed=String(demoForm.business||'').trim();
+  if(typed) return typed;
+  return {loja:'sua loja',beleza:'seu salão',estetica:'sua clínica',pet:'seu pet shop',oficina:'sua oficina',restaurante:'seu restaurante',servicos:'seu negócio'}[merchantSegmentKind(demoForm.segment)]||'seu negócio';
+}
+function demoProductRef(){
+  // "Corolla" -> "Aquele Corolla"; "a moto" -> "Aquela moto".
+  const raw=String(demoForm.product||'').trim();
+  if(!raw) return {seen:'Aquilo que você viu',unseen:'uma novidade pra você'};
+  const m=raw.match(/^(o|a|os|as)\s+(.+)$/i);
+  const article=m?m[1].toLowerCase():'o';
+  const noun=m?m[2]:raw;
+  const demonstrative={o:'Aquele',a:'Aquela',os:'Aqueles',as:'Aquelas'}[article];
+  return {seen:`${demonstrative} ${noun} que você viu`,unseen:`${article} ${noun}`};
+}
+function demoMessageText(){
+  const first=String(demoForm.name||'').trim().split(' ')[0]||'tudo bem';
+  const biz=demoBusinessLabel();
+  const kind=merchantSegmentKind(demoForm.segment);
+  const jaViu=demoForm.seen!=='unseen';
+  const product=String(demoForm.product||'').trim();
+  const sair=' '+optoutFooter();
+  if(kind==='loja'){
+    const ref=demoProductRef();
+    return jaViu
+      ? `Fala, ${first}! Aqui é da ${biz}. ${ref.seen} continua por aqui. Ficou alguma dúvida ou quer que eu já deixe tudo pronto para fecharmos? Me diz o melhor dia para você passar aqui e a gente resolve.${sair}`
+      : `Fala, ${first}! Aqui é da ${biz}. Separei ${ref.unseen} pra você dar uma olhadinha. Quer que eu agende um horário para você vir conhecer? Me diz o melhor dia para você?${sair}`;
+  }
+  const copy=segmentCopy(null,demoForm.segment);
+  const sobre=product?('sobre '+product):'sobre o que conversamos';
+  return jaViu
+    ? `Oi, ${first}! Aqui é do ${biz}. Como combinamos, estou te chamando ${sobre}. ${copy.cta}${sair}`
+    : `Oi, ${first}! Aqui é do ${biz}. Queria te apresentar ${product||'nosso trabalho'}. ${copy.cta}${sair}`;
+}
+function demoWhatsAppHref(){
+  const n=normalizePhoneBR(demoForm.phone);
+  const phone=n.valid?n.phone:normWhats(demoForm.phone);
+  return waLink(phone,String(demoForm.message||'').trim()||demoMessageText());
+}
+function refreshDemoPreview(){
+  if(!demoForm.messageDirty){
+    demoForm.message=demoMessageText();
+    const ta=document.getElementById('demoMessage');
+    if(ta) ta.value=demoForm.message;
+  }
+  const link=document.getElementById('demoWhatsAppLink');
+  if(link) link.href=demoWhatsAppHref();
+}
+function updateDemoField(field,value){
+  demoForm[field]=value;
+  if(field==='message') demoForm.messageDirty=true;
+  refreshDemoPreview();
+}
+function setDemoSeen(value){
+  demoForm.seen=value==='unseen'?'unseen':'seen';
+  document.querySelectorAll('.demo-seen-btn').forEach(b=>{
+    const active=(b.dataset.seen===demoForm.seen);
+    b.classList.toggle('active',active);
+    b.setAttribute('aria-pressed',String(active));
+  });
+  refreshDemoPreview();
+}
+function regenerateDemoMessage(){
+  demoForm.messageDirty=false;
+  refreshDemoPreview();
+  notify('Prévia gerada de novo no segmento escolhido. Pode editar antes de abrir no WhatsApp.');
+}
+function guardDemoWhatsApp(event){
+  // Demonstração do admin: sem limite diário, sem consentimento e sem
+  // gravar nada. Só valida o básico para o link abrir certo.
+  const fail=(msg,id)=>{ if(event)event.preventDefault(); notify(msg); document.getElementById(id)?.focus(); return false; };
+  if(!String(demoForm.name||'').trim()) return fail('Informe o nome do prospect para a demonstração ficar pessoal.','demoName');
+  const n=normalizePhoneBR(demoForm.phone);
+  if(!n.valid) return fail('Telefone do prospect inválido. Use DDD + número, ex.: (81) 99999-9999.','demoPhone');
+  if(!String(demoForm.message||'').trim()) return fail('A mensagem de demonstração está vazia. Gere a prévia ou escreva o texto.','demoMessage');
+  const link=document.getElementById('demoWhatsAppLink');
+  if(link) link.href=demoWhatsAppHref();
+  return true;
+}
+function demoMessageHtml(){
+  if(!isAdminView()) return '';
+  if(!demoForm.message&&!demoForm.messageDirty) demoForm.message=demoMessageText();
+  const seen=demoForm.seen!=='unseen';
+  return `<div class="card" style="margin-bottom:16px">
+    <h2>🎬 Mensagem de demonstração</h2>
+    <p class="muted">Mostre a um comerciante prospect como a mensagem ficaria <strong>no segmento dele</strong>, sem trocar o segmento do seu negócio. É só demonstração: <strong>não entra na fila nem em campanha, não salva como cliente e não conta no limite diário</strong> de proteção do número.</p>
+    <div class="split">
+      <div>
+        <label>Nome do prospect<input id="demoName" value="${esc(demoForm.name)}" placeholder="Ex.: Júnior França" autocapitalize="words" oninput="updateDemoField('name',this.value)"></label>
+        <label>WhatsApp do prospect<input id="demoPhone" value="${esc(demoForm.phone)}" placeholder="(81) 99999-9999" inputmode="tel" oninput="updateDemoField('phone',this.value)"></label>
+        <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa “sua loja”" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
+      </div>
+      <div>
+        <label>Segmento dele<select id="demoSegment" onchange="updateDemoField('segment',this.value)">${BUSINESS_SEGMENTS.map(o=>`<option ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+        <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Corolla" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
+        <label>Situação</label>
+        <div class="date-shortcuts" role="group" aria-label="O cliente já viu ou ainda não viu">
+          <button type="button" class="demo-seen-btn${seen?' active':''}" data-seen="seen" aria-pressed="${seen}" onclick="setDemoSeen('seen')">Já viu / já conversamos</button>
+          <button type="button" class="demo-seen-btn${seen?'':' active'}" data-seen="unseen" aria-pressed="${!seen}" onclick="setDemoSeen('unseen')">Ainda não viu</button>
+        </div>
+      </div>
+    </div>
+    <label>Prévia da mensagem (pode editar)<textarea id="demoMessage" style="min-height:110px" oninput="updateDemoField('message',this.value)">${esc(demoForm.message)}</textarea></label>
+    <div class="row">
+      <a class="btn" id="demoWhatsAppLink" ${waAttrs()} href="${esc(demoWhatsAppHref())}" onclick="return guardDemoWhatsApp(event)">Abrir no WhatsApp</a>
+      <button type="button" class="secondary" onclick="regenerateDemoMessage()">Gerar prévia de novo</button>
+    </div>
+  </div>`;
+}
+
 function contactsView(){
   const pickerSupported = 'contacts' in navigator && 'ContactsManager' in window;
-  return `<div class="card import-card">
+  return `${demoMessageHtml()}<div class="card import-card">
     <h2>Trazer seus clientes de uma vez</h2>${pendingAuthorizationHtml()}
     <p class="muted">Importe só clientes — nunca a agenda pessoal inteira. <button type="button" class="secondary" onclick="setTab('tutorial')">Como fazer</button></p>
     <div class="split" style="margin-top:14px">
@@ -4138,10 +4265,10 @@ function queueFocusHtml(){
 }
 function sendResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
-  const q=sendListState.query.trim().toLowerCase();
+  const q=sendListState.query;
   if(sendListState.status==='pendente'&&!q)return queueFocusHtml();
   const pending=pendingQueue();
-  const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&(!q||[c.name,c.phone,x.message,x.status].join(' ').toLowerCase().includes(q));});
+  const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),x.message,x.status].join(' '));});
   const visible=filtered.slice(0,sendListState.limit);
   const rows=visible.map(x=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const actions=st==='pendente'
     ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(x.message))}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
@@ -4180,11 +4307,11 @@ let replyListState={query:'',filter:'todas',limit:10};
 let replyContactId='';
 function replyResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
-  const q=replyListState.query.trim().toLowerCase();
+  const q=replyListState.query;
   const filtered=state.replies.filter(r=>{
     const c=byId[r.contact_id]||{}; const f=replyListState.filter; const intent=effectiveReplyIntent(r);
     const matchesFilter=f==='todas'||r.status===f||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
-    return matchesFilter&&(!q||[c.name,c.phone,r.raw_text,intent,replyIntentLabel(intent),replyKindBadge(r),r.status].join(' ').toLowerCase().includes(q));
+    return matchesFilter&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),r.raw_text,intent,replyIntentLabel(intent),replyKindBadge(r),r.status].join(' '));
   });
   const visible=filtered.slice(0,replyListState.limit);
   const rows=visible.map(r=>{
@@ -4203,14 +4330,11 @@ function searchReplyClients(query,limit=8){
   // Mesmo padrão da busca de cliente do serviço, mas aqui quem pediu SAIR
   // continua aparecendo (sinalizado): registrar a resposta dele — inclusive
   // um novo SAIR — precisa continuar possível. Nada é enviado por esta tela.
-  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-  const q=norm(query); const qDigits=String(query||'').replace(/\D/g,'');
-  const tokens=q.split(' ').filter(Boolean);
+  const qDigits=String(query||'').replace(/\D/g,'');
   return state.contacts.slice()
     .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))
     .filter(c=>{
-      const name=norm(c.name); const label=norm(replyClientLabel(c));
-      const byName=tokens.length&&tokens.every(t=>name.includes(t)||label.includes(t));
+      const byName=String(query||'').trim()!==''&&matchesSearch(query,String(c.name||'')+' '+replyClientLabel(c));
       const byPhone=qDigits.length>=3&&digits(c.phone).includes(qDigits.replace(/^55(?=\d{10,11}$)/,''));
       return byName||byPhone;
     }).slice(0,limit);
@@ -4382,8 +4506,8 @@ async function confirmAppointment(e){
 let appointmentListState={query:'',status:'todos',limit:10};
 function appointmentResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
-  const q=appointmentListState.query.trim().toLowerCase();
-  const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&(!q||[c.name,c.phone,a.status,a.service_name].join(' ').toLowerCase().includes(q));});
+  const q=appointmentListState.query;
+  const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),a.status,a.service_name].join(' '));});
   const visible=filtered.slice(0,appointmentListState.limit);
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}${(confirmed||realizado)&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
@@ -5385,8 +5509,8 @@ async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())retur
   const {error}=await sb.from('merchants').update(row).eq('id',state.merchant.id);if(error)return notify(error.message);await load();}
 let adminListState={query:'',status:'todos',limit:10};
 function adminResultsHtml(){
-  const q=adminListState.query.trim().toLowerCase();
-  const filtered=state.adminMetrics.filter(r=>(adminListState.status==='todos'||String(r.status||'').toLowerCase()===adminListState.status)&&(!q||[r.business_name,r.segment,r.owner_email,r.status].join(' ').toLowerCase().includes(q)));
+  const q=adminListState.query;
+  const filtered=state.adminMetrics.filter(r=>(adminListState.status==='todos'||String(r.status||'').toLowerCase()===adminListState.status)&&matchesSearch(q,[r.business_name,r.segment,r.owner_email,r.status].join(' ')));
   const visible=filtered.slice(0,adminListState.limit);
   const rows=visible.map(r=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(r.business_name)}</div><div class="compact-meta"><span class="badge">${esc(r.status)}</span><span>${esc(r.segment||'')}</span><span>${esc(r.owner_email||'')}</span></div><div class="compact-meta"><span>${r.contacts_count} clientes</span><span>${r.authorized_contacts} autorizados</span><span>${r.sent_count} enviados</span><span>${r.replies_count} respostas</span><span>${r.quero_count} QUERO</span><span>${r.appointments_count} agend./pedidos</span><span>${money(r.revenue_cents)}</span><span>${r.optout_count} SAIR</span>${r.last_activity_at?`<span>última atividade ${new Date(r.last_activity_at).toLocaleString('pt-BR')}</span>`:''}</div></div><div class="compact-actions"><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">Abrir</button></div></div>`).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.adminMetrics.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum comerciante neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="adminListState.limit+=10;refreshAdminResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
@@ -5400,7 +5524,7 @@ function adminView(){
   const metricsTable = state.adminMetrics.length
     ? `<div class="list-tools"><label>Buscar comerciante<input value="${esc(adminListState.query)}" placeholder="Negócio, segmento ou e-mail" oninput="adminListState.query=this.value;adminListState.limit=10;refreshAdminResults()"></label><div class="chip-row">${statuses.map(st=>`<button type="button" class="${adminListState.status===st?'active':''}" onclick="adminListState.status='${esc(st)}';adminListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div><div id="adminResults">${adminResultsHtml()}</div>`
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
-  return `${billingSetupNotice()}${inviteAdminHtml()}${referralAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
+  return `${demoMessageHtml()}${billingSetupNotice()}${inviteAdminHtml()}${referralAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
 async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
 function renderTerms(){

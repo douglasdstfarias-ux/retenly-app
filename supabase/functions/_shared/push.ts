@@ -8,6 +8,7 @@
 // o webhook continua gravando a resposta normalmente.
 
 import webpush from "npm:web-push@3.6.7";
+import { logPushDelivery, queueFallback } from "./fallback.ts";
 
 export interface PushPayload {
   title: string;
@@ -32,24 +33,49 @@ function ensureVapid(): boolean {
   return true;
 }
 
-// Envia para todos os aparelhos inscritos do negócio. Inscrição morta
-// (404/410) é apagada para não tentar de novo. Retorna quantos receberam.
+export interface PushResult {
+  sent: number;
+  failed: number;
+  subscriptions: number;
+}
+
+// Envia para todos os aparelhos inscritos do negócio, com log estruturado
+// (console JSON + push_delivery_logs/009) de cada resultado. Inscrição
+// morta (404/410) é apagada. Sem inscrição ou tudo falhando, o aviso entra
+// na fila de recuperação (queued_fallback) para e-mail/WhatsApp alternativo.
 // deno-lint-ignore no-explicit-any
-export async function sendPushToMerchant(
+export async function sendPushToMerchantDetailed(
   supabase: any,
   merchantId: string,
   payload: PushPayload,
-): Promise<number> {
-  if (!merchantId || !ensureVapid()) return 0;
+  replyId?: string | null,
+): Promise<PushResult> {
+  const result: PushResult = { sent: 0, failed: 0, subscriptions: 0 };
+  if (!merchantId) return result;
+  if (!ensureVapid()) {
+    await logPushDelivery(supabase, { merchant_id: merchantId, reply_id: replyId || null,
+      channel: "push", status: "failed", detail: "VAPID não configurado" });
+    await queueFallback(supabase, { merchantId, replyId, title: payload.title, body: payload.body }, "push sem VAPID");
+    return result;
+  }
   const { data: subs, error } = await supabase
     .from("push_subscriptions")
     .select("id, endpoint, p256dh, auth")
     .eq("merchant_id", merchantId);
   if (error) {
     console.warn("push: tabela push_subscriptions indisponível", error.message);
-    return 0;
+    await queueFallback(supabase, { merchantId, replyId, title: payload.title, body: payload.body },
+      "push_subscriptions indisponível: " + error.message);
+    return result;
   }
-  let sent = 0;
+  result.subscriptions = (subs || []).length;
+  if (!result.subscriptions) {
+    await logPushDelivery(supabase, { merchant_id: merchantId, reply_id: replyId || null,
+      channel: "push", status: "no_subscription", detail: "nenhum aparelho inscrito" });
+    await queueFallback(supabase, { merchantId, replyId, title: payload.title, body: payload.body },
+      "sem inscrição push");
+    return result;
+  }
   for (const sub of subs || []) {
     try {
       await webpush.sendNotification(
@@ -57,17 +83,35 @@ export async function sendPushToMerchant(
         JSON.stringify(payload),
         { TTL: 60 * 60, urgency: "high" },
       );
-      sent++;
+      result.sent++;
+      await logPushDelivery(supabase, { merchant_id: merchantId, reply_id: replyId || null,
+        channel: "push", status: "sent", detail: "aceito pelo serviço de push",
+        resolved_at: new Date().toISOString() });
     } catch (err) {
+      result.failed++;
       const status = (err as { statusCode?: number })?.statusCode;
+      await logPushDelivery(supabase, { merchant_id: merchantId, reply_id: replyId || null,
+        channel: "push", status: "failed", detail: `status ${status || "?"}: ${String(err).slice(0, 160)}` });
       if (status === 404 || status === 410) {
         await supabase.from("push_subscriptions").delete().eq("id", sub.id);
-      } else {
-        console.warn("push: falha ao enviar", status, String(err).slice(0, 200));
       }
     }
   }
-  return sent;
+  if (!result.sent) {
+    await queueFallback(supabase, { merchantId, replyId, title: payload.title, body: payload.body },
+      `push falhou em ${result.failed} aparelho(s)`);
+  }
+  return result;
+}
+
+// Compatível com os chamadores atuais (webhooks/push-test): só o total.
+// deno-lint-ignore no-explicit-any
+export async function sendPushToMerchant(
+  supabase: any,
+  merchantId: string,
+  payload: PushPayload,
+): Promise<number> {
+  return (await sendPushToMerchantDetailed(supabase, merchantId, payload)).sent;
 }
 
 export function hotReplyPush(contactName: string, replyId: string | null): PushPayload {

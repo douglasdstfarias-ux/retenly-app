@@ -20,16 +20,27 @@ self.addEventListener('push', (event) => {
   } catch (e) {
     data = { body: event.data ? event.data.text() : '' };
   }
-  const title = data.title || '🔥 Cliente quente no Retenly';
+  const title = data.title || '🔥 Cliente quer agendar';
+  const replyId = data.reply_id || data.replyId || '';
+  const url = data.url || (replyId ? './?resposta=' + encodeURIComponent(replyId) : './');
+  const icon = new URL('icon-192.png', self.registration.scope).href;
   const options = {
-    body: data.body || 'Um cliente quer agendar. Responda agora para não perder a venda.',
-    icon: 'icon-192.png',
-    badge: 'icon-192.png',
-    tag: data.tag || 'retenly-cliente-quente',
+    body: data.body || 'Cliente quente esperando. Toque para responder agora.',
+    icon,
+    badge: icon,
+    // Tag única por resposta: cada cliente quente aparece na barra,
+    // sem substituir/esconder o aviso anterior.
+    tag: data.tag || (replyId ? 'retenly-quente-' + replyId : 'retenly-quente-' + Date.now()),
     renotify: true,
     requireInteraction: true,
-    vibrate: [220, 110, 220, 110, 340],
-    data: { url: data.url || './?resposta=' },
+    silent: false,
+    timestamp: Date.now(),
+    vibrate: [300, 120, 300, 120, 500],
+    actions: [
+      { action: 'responder', title: 'Responder agora' },
+      { action: 'abrir', title: 'Abrir Retenly' },
+    ],
+    data: { url, reply_id: replyId },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });

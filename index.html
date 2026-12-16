@@ -269,7 +269,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.42";
+window.RETENLY_VERSION = "20261216.44";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1008,6 +1008,21 @@ async function registerServiceWorker(){
     return reg;
   }catch(e){ return null; }
 }
+let pushTouchAt=0;
+// Heartbeat da inscrição: a cada abertura/volta ao app, renova
+// last_seen_at para o servidor saber que este aparelho está vivo
+// (antes só gravava na ativação e o last_seen_at ficava congelado).
+async function touchPushSubscription(force){
+  if(!pushSupported()||!sb||!state.user||!state.merchant) return;
+  const now=Date.now();
+  if(!force&&now-pushTouchAt<60000) return;
+  pushTouchAt=now;
+  try{
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(sub) await savePushSubscription(sub);
+  }catch(e){/* heartbeat nunca quebra o app */}
+}
 async function refreshPushState(){
   pushState.supported=pushSupported();
   pushState.permission=('Notification' in window)?Notification.permission:'unsupported';
@@ -1016,6 +1031,7 @@ async function refreshPushState(){
     const reg=await navigator.serviceWorker.ready;
     const sub=await reg.pushManager.getSubscription();
     pushState.subscribed=Boolean(sub);
+    if(sub) touchPushSubscription();
   }catch(e){ pushState.subscribed=false; }
   return pushState;
 }
@@ -1190,9 +1206,9 @@ async function pollNewReplies(){
   finally{ replyPollBusy=false; }
 }
 setInterval(pollNewReplies,REPLY_POLL_MS);
-document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible')pollNewReplies(); });
-window.addEventListener('focus',()=>pollNewReplies());
-window.addEventListener('pageshow',()=>pollNewReplies());
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'){pollNewReplies();touchPushSubscription();} });
+window.addEventListener('focus',()=>{pollNewReplies();touchPushSubscription();});
+window.addEventListener('pageshow',()=>{pollNewReplies();touchPushSubscription(true);});
 function copyText(text){
   const done=()=>notify('Copiado. É só colar onde precisar.');
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,()=>copyFallback(text,done));}

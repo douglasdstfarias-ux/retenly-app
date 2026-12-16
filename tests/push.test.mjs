@@ -10,6 +10,14 @@ assert.match(sw, /showNotification/);
 assert.match(sw, /addEventListener\('notificationclick'/);
 assert.match(sw, /retenly-open-reply/);
 assert.match(sw, /requireInteraction: true/);
+assert.match(sw, /renotify: true/);
+assert.match(sw, /silent: false/);
+assert.match(sw, /actions:/);
+assert.match(sw, /Responder agora/);
+assert.match(sw, /retenly-quente-/);
+assert.match(read("supabase/functions/push-notify/index.ts"), /title:/);
+assert.match(read("supabase/functions/push-notify/index.ts"), /body:/);
+assert.match(read("supabase/functions/push-notify/index.ts"), /url:/);
 
 // Front: registra SW, pede permissão só no botão, grava inscrição
 const index = read("index.html");
@@ -47,3 +55,28 @@ assert.match(read("supabase/functions/push-test/index.ts"), /auth\.getUser/);
 assert.match(read("supabase/functions/push-test.single.ts"), /sendPushToMerchant/);
 
 console.log("push: ok");
+
+// Heartbeat: last_seen_at renova a cada abertura/volta ao app
+assert.match(index, /async function touchPushSubscription/);
+assert.match(index, /last_seen_at:new Date\(\)\.toISOString\(\)/);
+assert.match(index, /touchPushSubscription\(\)/);
+assert.match(index, /pageshow.*touchPushSubscription\(true\)/s);
+
+// Logs + recuperação + fallback sem secret = nada enviado
+const mig009 = read("supabase/migrations/009_push_logs_fallback.sql");
+assert.match(mig009, /create table if not exists public\.push_delivery_logs/);
+assert.match(mig009, /queued_fallback/);
+assert.match(mig009, /enable row level security/);
+assert.match(pushShared, /sendPushToMerchantDetailed/);
+assert.match(pushShared, /no_subscription/);
+assert.match(pushShared, /queueFallback/);
+const fallback = read("supabase/functions/_shared/fallback.ts");
+assert.match(fallback, /ZOHO_SMTP_USER/);
+assert.match(fallback, /smtp\.zoho\.com/);
+assert.match(fallback, /FALLBACK_WHATSAPP_ENABLED/);
+assert.match(fallback, /skipped_no_secret/);
+assert.doesNotMatch(fallback, /ZOHO_SMTP_PASS\s*=\s*"/);
+const notify = read("supabase/functions/push-notify/index.ts");
+assert.match(notify, /attemptFallback/);
+assert.match(read("supabase/functions/push-notify.single.ts"), /attemptFallback/);
+console.log("push logs/fallback: ok");

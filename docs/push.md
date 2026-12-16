@@ -50,3 +50,25 @@ fechado”). Sem isso, o app avisa só com a tela aberta.
 - Aparelho em Não Perturbe/silencioso pode segurar o som; a notificação
   continua na tela de bloqueio/central.
 - Cada aparelho precisa ativar uma vez; trocar de celular = ativar de novo.
+
+## Logs, recuperação e aviso alternativo (16/12/2026, v20261216.44)
+
+- **Heartbeat:** a cada abertura/volta ao app o front renova
+  `push_subscriptions.last_seen_at` (antes só na ativação — por isso
+  ficava congelado). Aparelho com `last_seen_at` velho = app não aberto
+  ou inscrição dormindo.
+- **Logs:** cada tentativa grava em `push_delivery_logs` (migração
+  `009_push_logs_fallback.sql`, rodar no SQL Editor) e no console
+  estruturado JSON: `sent`, `failed`, `no_subscription`.
+- **Recuperação/fallback:** push sem inscrição ou falhando entra como
+  `queued_fallback` e a `push-notify` tenta aviso alternativo na hora:
+  - E-mail Zoho SMTP: secrets `ZOHO_SMTP_USER` + `ZOHO_SMTP_PASS`
+    (destino `owner_email` do negócio ou `FALLBACK_EMAIL_TO`).
+  - WhatsApp via Kapso: `FALLBACK_WHATSAPP_ENABLED=true` +
+    `KAPSO_API_KEY` + `KAPSO_PHONE_NUMBER_ID` (destino
+    `FALLBACK_WHATSAPP_TO` ou `whatsapp_number` do negócio).
+  - **Sem secret, nada é enviado**: registra `skipped_no_secret` e o
+    aviso fica na fila para recuperação.
+- **Deploy:** republicar `push-notify` pelo arquivo único
+  `supabase/functions/push-notify.single.ts` (Verify JWT desligado,
+  header `x-retenly-secret` do trigger) e rodar a migração 009.

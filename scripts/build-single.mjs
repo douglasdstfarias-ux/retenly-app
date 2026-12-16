@@ -71,6 +71,6 @@ function build(fnName) {
   console.log("gerado", out);
 }
 
-for (const fn of ["kapso-webhook", "kapso-send", "push-test", "whatsapp-webhook"]) {
+for (const fn of ["kapso-webhook", "kapso-send", "push-test", "push-notify", "whatsapp-webhook"]) {
   build(fn);
 }

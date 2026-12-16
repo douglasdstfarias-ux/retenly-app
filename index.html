@@ -123,9 +123,11 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 .service-form-feedback small{display:block;margin-top:4px;font-weight:500;opacity:.85;overflow-wrap:anywhere}
 .field-error{display:block;margin-top:5px;color:var(--danger);font-size:.86rem;font-weight:700}
 input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mix(in srgb,var(--danger) 35%,transparent)}
-.client-picker{position:relative}
+.client-field{margin-bottom:12px}
+.client-field>label{margin-bottom:0}
+.client-picker{display:block}
 .client-picker input{margin-bottom:0}
-.client-suggestions{position:absolute;z-index:30;left:0;right:0;top:calc(100% + 4px);max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);box-shadow:var(--shadow);padding:4px}
+.client-suggestions{display:block;margin-top:6px;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:4px}
 .client-suggestions[hidden]{display:none}
 .client-suggestion{display:flex;width:100%;min-height:48px;margin:0;padding:9px 11px;border:0;border-radius:9px;background:transparent;color:var(--ink);text-align:left;align-items:center;justify-content:flex-start;font-weight:700}
 .client-suggestion small{display:block;color:var(--muted);font-weight:600}
@@ -133,7 +135,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .client-picker-hint{display:block;margin-top:5px;color:var(--muted);font-size:.86rem;font-weight:600}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js"></script>
+<script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
 <script>
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
@@ -894,15 +896,16 @@ function registerServiceFormHtml(){
     <p class="muted">${esc(profile?profile.example:'O Retenly guarda serviço, profissional e data — e chama o cliente de volta quando o ciclo do serviço vencer.')} Serviço fora da lista também é aceito e usa o ciclo padrão do segmento${profile?` (${profile.defaultCycleDays} dias)`:''}.</p>
     ${feedbackHtml}
     <div class="split">
-      <label>Cliente
-        <span class="client-picker">
-          <input name="client_query" id="serviceClientQuery" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="Digite o nome ou telefone do cliente" value="${esc(values.clientQuery||'')}" role="combobox" aria-expanded="false" aria-controls="serviceClientSuggestions" aria-autocomplete="list"${serviceFormInvalid('client')} oninput="serviceClientSearch(this)" onfocus="serviceClientSearch(this)" onkeydown="serviceClientKeydown(event)" onblur="setTimeout(hideServiceClientSuggestions,180)">
-          <span class="client-suggestions" id="serviceClientSuggestions" role="listbox" hidden></span>
-        </span>
+      <div class="client-field">
+        <label for="serviceClientQuery">Cliente</label>
+        <div class="client-picker" onfocusout="serviceClientFocusOut(event)">
+          <input name="client_query" id="serviceClientQuery" type="text" autocomplete="off" autocapitalize="words" enterkeyhint="search" placeholder="Digite o nome ou telefone do cliente" value="${esc(values.clientQuery||'')}" role="combobox" aria-expanded="false" aria-controls="serviceClientSuggestions" aria-autocomplete="list"${serviceFormInvalid('client')} oninput="serviceClientSearch(this)" onfocus="serviceClientSearch(this)" onkeydown="serviceClientKeydown(event)">
+          <div class="client-suggestions" id="serviceClientSuggestions" role="listbox" hidden></div>
+        </div>
         <input type="hidden" name="contact_id" id="serviceContactId" value="${esc(values.contactId||'')}">
         <span class="client-picker-hint" id="serviceClientHint">${values.contactId?'Cliente selecionado. Confira o telefone antes de salvar.':'Comece a digitar e toque no cliente certo. Quem pediu SAIR não aparece.'}</span>
         ${serviceFormFieldError('client')}
-      </label>
+      </div>
       <label>Serviço realizado<input name="service_name" list="serviceCycleOptions" placeholder="${esc(servicePlaceholder)}" value="${esc(values.serviceName||'')}" aria-required="true"${serviceFormInvalid('service')}><datalist id="serviceCycleOptions">${services}</datalist>${serviceFormFieldError('service')}</label>
       <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}" value="${esc(values.professionalName||'')}"></label>
       <label>Data<input name="performed_at" type="date" value="${esc(values.performedAt||today())}" max="${today()}" aria-required="true"${serviceFormInvalid('date')}>${serviceFormFieldError('date')}</label>
@@ -917,20 +920,45 @@ function hideServiceClientSuggestions(){
   if(box) box.hidden=true;
   if(input) input.setAttribute('aria-expanded','false');
 }
+function serviceClientFocusOut(event){
+  // Só fecha quando o foco sai de verdade do campo+lista. Tocar numa
+  // sugestão mantém o foco dentro do picker, então nada some no meio do toque.
+  if(event.currentTarget.contains(event.relatedTarget)) return;
+  setTimeout(()=>{ if(!document.querySelector('.client-picker:focus-within')) hideServiceClientSuggestions(); },120);
+}
+function fallbackSearchServiceClients(query){
+  // Se o celular estiver com uma versão antiga em cache de
+  // assets/service-cycles.js (sem searchServiceClients), a busca continua
+  // funcionando aqui em vez de travar sem mostrar opção nenhuma.
+  const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const q=norm(query).trim(); const digits=String(query||'').replace(/\D/g,'');
+  return state.contacts.filter(c=>String(c.consent_status||'').toLowerCase()!=='optout')
+    .filter(c=>!q||norm(c.name).includes(q)||(digits.length>=3&&String(c.phone||'').replace(/\D/g,'').includes(digits)))
+    .sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR')).slice(0,8);
+}
 function serviceClientSearch(input){
   const lib=window.RetenlyServiceCycles;
   const box=document.getElementById('serviceClientSuggestions');
   const hidden=document.getElementById('serviceContactId');
   const hint=document.getElementById('serviceClientHint');
-  if(!lib||!box) return;
+  if(!box) return;
   // Digitou de novo: a seleção anterior não vale mais até tocar num nome.
   if(hidden) hidden.value='';
   if(hint) hint.textContent='Toque no cliente certo da lista. Confira o telefone se houver nomes repetidos.';
   const query=input.value.trim();
-  const found=lib.searchServiceClients(state.contacts,query,8);
-  if(!query && !found.length){ hideServiceClientSuggestions(); return; }
+  // As opções aparecem logo ao completar 3 letras (ou 3 números do telefone),
+  // no mesmo toque de digitar — sem apagar, redigitar ou sair do campo.
+  const typed=Math.max(query.replace(/[^\p{L}]/gu,'').length,query.replace(/\D/g,'').length);
+  if(typed<3){
+    if(!query){ hideServiceClientSuggestions(); return; }
+    box.innerHTML='<div class="list-empty">Digite pelo menos 3 letras do nome (ou 3 números do telefone) que as opções aparecem aqui.</div>';
+    box.hidden=false;
+    input.setAttribute('aria-expanded','true');
+    return;
+  }
+  const found=(lib&&typeof lib.searchServiceClients==='function')?lib.searchServiceClients(state.contacts,query,8):fallbackSearchServiceClients(query);
   box.innerHTML=found.length
-    ? found.map((c,i)=>`<button type="button" class="client-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onmousedown="event.preventDefault()" onclick="selectServiceClient('${esc(c.id)}')"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${c.consent_status==='pendente'?' · autorização pendente':''}</small></span></button>`).join('')
+    ? found.map((c,i)=>`<button type="button" class="client-suggestion" role="option" aria-selected="false" data-contact-id="${esc(c.id)}" onclick="selectServiceClient(this.dataset.contactId)"><span>${esc(c.name||'Cliente sem nome')}<small>${esc(formatPhoneBR(c.phone))}${c.consent_status==='pendente'?' · autorização pendente':''}</small></span></button>`).join('')
     : '<div class="list-empty">Nenhum cliente com esse nome ou telefone. Confira a escrita.</div>';
   box.hidden=false;
   input.setAttribute('aria-expanded','true');
@@ -942,7 +970,7 @@ function selectServiceClient(contactId){
   const hidden=document.getElementById('serviceContactId');
   const hint=document.getElementById('serviceClientHint');
   if(!contact||!input) return;
-  input.value=lib?lib.serviceClientLabel(contact):contact.name;
+  input.value=(lib&&typeof lib.serviceClientLabel==='function')?lib.serviceClientLabel(contact):contact.name;
   if(hidden) hidden.value=contact.id;
   input.removeAttribute('aria-invalid');
   if(hint) hint.textContent='Cliente selecionado: '+formatPhoneBR(contact.phone)+(contact.consent_status==='pendente'?' (autorização pendente: só entra na lista de retornos depois de autorizar)':'');

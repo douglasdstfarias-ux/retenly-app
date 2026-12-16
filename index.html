@@ -258,7 +258,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.37";
+window.RETENLY_VERSION = "20261216.38";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -451,6 +451,10 @@ function classify(text){
   if(/^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora)$/.test(clean)) return 'quer_agendar';
   if(/\b(sim quero|quero sim|pode marcar|com certeza|quero agendar|quero marcar|pode reservar|reserva pra mim|reserva para mim)\b/.test(t)) return 'quer_agendar';
   if(/\b(marcar|agendar|reservar|quero um horário|quero um horario)\b/.test(t) && !naoAgora) return 'quer_agendar';
+  // "Tem vaga?", "vaga pra hoje?", "tem horário sábado?" = cliente quente,
+  // nunca dúvida/outra. Negativa explícita ("não tem vaga") não entra.
+  const perguntaVaga=/(\b(tem|têm|teria|sobrou|consegue|ainda tem|você tem|voce tem|vc tem|vocês têm|voces tem)\b[^.]*\b(vaga|horário|horario|encaixe)\b|\b(vaga|horário|horario|encaixe)\b[^.]*\b(hoje|amanhã|amanha|sábado|sabado|domingo|segunda|terça|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vaga|horário|horario)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vaga|horário|horario|encaixe)\b)/.test(t);
+  if(perguntaVaga && !naoAgora && !/\b(não|nao)\s+(tem|têm|teria)\b/.test(t)) return 'quer_agendar';
   // Agradecimento/recusa educada e motivo não viram cliente quente nem SAIR.
   const agradecimento=/\b(obrigado|obrigada|agradeço|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
   const motivo=hasReplyMotivo(t);
@@ -459,7 +463,7 @@ function classify(text){
   if(agradecimento) return 'agradecimento';
   if(naoAgora) return 'nao_agora';
   if(/(quanto custa|qual o valor|qual valor|preço|preco|valor|quanto fica|quanto é|quanto e|quanto\s*\?|quanto$)/.test(t)) return 'preco';
-  if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser|tem horário|tem horario)/.test(t)) return 'quer_agendar';
+  if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser|tem horário|tem horario)/.test(t) && !/\b(não|nao)\s+(tem|têm|teria)\b/.test(t)) return 'quer_agendar';
   if(/(\?|onde fica|endereço|endereco|que horas|abre|fecha|funciona|aceita|pix|cartão|cartao|como faço|como faco|dúvida|duvida|informação|informacao)/.test(t)) return 'duvida';
   return 'outra';
 }
@@ -472,15 +476,42 @@ function replyKindBadge(reply){
     const emojis=raw.replace(/[^\p{Extended_Pictographic}]/gu,'');
     return 'reação'+(emojis?' '+emojis:'');
   }
+  if(isAudioReply(reply))return replyTranscription(reply)?'áudio transcrito':'áudio aguardando transcrição';
   if(type==='image'||/^\[imagem\]/i.test(raw))return 'imagem';
   if(type==='video'||/^\[v[ií]deo\]/i.test(raw))return 'vídeo';
   if(raw&&!/^\[/.test(raw)&&!/[\p{L}\p{N}]/u.test(raw)&&/\p{Extended_Pictographic}/u.test(raw))return 'respondeu com emoji '+raw;
   return '';
 }
+function isAudioReply(reply){
+  const type=String(reply?.message_type||'').toLowerCase();
+  return type==='audio'||type==='voice'||/^\[áudio\]|^\[audio\]/i.test(String(reply?.raw_text||'').trim());
+}
+function replyTranscription(reply){ return String(reply?.transcription||'').trim(); }
+function audioAwaitingTranscription(reply){ return isAudioReply(reply)&&!replyTranscription(reply); }
+function replyDisplayText(reply){
+  if(isAudioReply(reply)){
+    const tr=replyTranscription(reply);
+    return tr?`🎙️ Áudio transcrito: “${tr}”`:'🎙️ Áudio aguardando transcrição — ouça no WhatsApp antes de responder.';
+  }
+  return String(reply?.raw_text||'');
+}
+// Sugestão segura: áudio sem transcrição NUNCA ganha resposta genérica
+// ("recebi, já te respondo") — não sabemos o que o cliente disse.
+function replySuggestion(reply,contact){
+  if(audioAwaitingTranscription(reply)) return '';
+  const intent=effectiveReplyIntent(reply);
+  if(isAudioReply(reply)) return suggestedReply(intent,contact);
+  return reply?.suggested_reply||suggestedReply(intent,contact);
+}
 function effectiveReplyIntent(reply){
   const stored=String(reply?.intent||'');
+  const text=replyTranscription(reply)||String(reply?.raw_text||'');
+  const fromText=classify(text);
+  // Transcrição manda; e "tem vaga" gravado como dúvida/outra vira quente.
+  if(replyTranscription(reply)) return fromText;
+  if(fromText==='quer_agendar'&&['outra','duvida','outro',''].includes(stored)) return 'quer_agendar';
   if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
-  return classify(reply?.raw_text||'');
+  return fromText;
 }
 const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Vendedor/Loja','Serviços'];
 function segmentOptionsHtml(selected){
@@ -879,17 +910,78 @@ function trackReplyAlerts(mid,alertNew){
   }
   return fresh;
 }
+// Cliente quente não espera: busca leve só de respostas a cada 15s com a
+// aba visível e na hora ao voltar para a aba/app. Sem recarregar a página
+// e sem apagar o que o comerciante está digitando.
+const REPLY_POLL_MS=15000;
+let knownReplySignatures=new Map();
+function replySignature(r){return [r.status,r.intent,r.raw_text,r.transcription,r.suggested_reply].map(v=>String(v||'')).join('|');}
+function snapshotFormState(){
+  const fields=[...document.querySelectorAll('#app input,#app textarea,#app select')];
+  const counts={}; const values=new Map();
+  fields.forEach(el=>{
+    const base=el.id?('id:'+el.id):('name:'+(el.name||el.type||el.tagName));
+    const idx=counts[base]=(counts[base]||0)+1;
+    values.set(base+'#'+idx,{value:el.value,checked:el.checked});
+  });
+  const active=document.activeElement;
+  let activeKey=null,selStart=null,selEnd=null;
+  if(active&&fields.includes(active)){
+    const base=active.id?('id:'+active.id):('name:'+(active.name||active.type||active.tagName));
+    // posição do ativo entre os campos de mesma chave
+    let n=0; for(const el of fields){const b=el.id?('id:'+el.id):('name:'+(el.name||el.type||el.tagName)); if(b===base)n++; if(el===active)break;}
+    activeKey=base+'#'+n;
+    try{selStart=active.selectionStart;selEnd=active.selectionEnd;}catch(e){}
+  }
+  return {values,activeKey,selStart,selEnd,scrollY:window.scrollY};
+}
+function restoreFormState(snap){
+  if(!snap)return;
+  const fields=[...document.querySelectorAll('#app input,#app textarea,#app select')];
+  const counts={};
+  fields.forEach(el=>{
+    const base=el.id?('id:'+el.id):('name:'+(el.name||el.type||el.tagName));
+    const idx=counts[base]=(counts[base]||0)+1;
+    const saved=snap.values.get(base+'#'+idx);
+    if(saved){ if(el.type==='checkbox'||el.type==='radio')el.checked=saved.checked; else if(el.value!==saved.value)el.value=saved.value; }
+    if(snap.activeKey===base+'#'+idx){
+      el.focus({preventScroll:true});
+      try{if(snap.selStart!=null)el.setSelectionRange(snap.selStart,snap.selEnd);}catch(e){}
+    }
+  });
+  if(Math.abs(window.scrollY-snap.scrollY)>2)window.scrollTo(0,snap.scrollY);
+}
+function renderPreservingTyping(){ const snap=snapshotFormState(); render(); restoreFormState(snap); }
 async function pollNewReplies(){
   if(replyPollBusy||!sb||!state.user||!state.merchant) return;
   if(document.visibilityState&&document.visibilityState!=='visible') return;
   replyPollBusy=true;
   try{
-    const fresh=await loadMerchantData(state.merchant.id,{alertNewReplies:true});
-    if(fresh&&fresh.length) render();
+    const {data,error}=await sb.from('replies').select('*').eq('merchant_id',state.merchant.id).order('created_at',{ascending:false}).limit(500);
+    if(error||!data) return;
+    const beforeIds=new Set(state.replies.map(r=>String(r.id)));
+    const changed=data.some(r=>beforeIds.has(String(r.id))&&knownReplySignatures.get(String(r.id))!==replySignature(r));
+    const hasNew=data.some(r=>!beforeIds.has(String(r.id)));
+    if(!hasNew&&!changed){ refreshHotAlert(); return; }
+    // Contato novo (primeira mensagem) precisa entrar para o alerta ter nome.
+    const knownContacts=new Set(state.contacts.map(c=>String(c.id)));
+    if(data.some(r=>r.contact_id&&!knownContacts.has(String(r.contact_id)))){
+      const contacts=await sb.from('contacts').select('*').eq('merchant_id',state.merchant.id).order('last_visit_date',{ascending:true});
+      if(!contacts.error&&contacts.data)state.contacts=applyLocalPetNames(contacts.data);
+    }
+    state.replies=data;
+    data.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
+    const fresh=trackReplyAlerts(state.merchant.id,true);
+    refreshHotAlert();
+    renderPreservingTyping();
+    return fresh;
   }catch(e){/* rede oscilou: tenta no próximo ciclo */}
   finally{ replyPollBusy=false; }
 }
-setInterval(pollNewReplies,60000);
+setInterval(pollNewReplies,REPLY_POLL_MS);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible')pollNewReplies(); });
+window.addEventListener('focus',()=>pollNewReplies());
+window.addEventListener('pageshow',()=>pollNewReplies());
 function copyText(text){
   const done=()=>notify('Copiado. É só colar onde precisar.');
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,()=>copyFallback(text,done));}
@@ -1034,6 +1126,7 @@ async function loadMerchantData(mid,opts){
     state.serviceHistory=history.error?[]:(history.data||[]);
     state.serviceHistoryAvailable=!history.error;
   }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
+  if(typeof knownReplySignatures!=='undefined')state.replies.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
   return trackReplyAlerts(mid,Boolean(opts&&opts.alertNewReplies));
 }
 // Receita de serviços realizados (registro de serviço com valor) é dinheiro
@@ -4623,7 +4716,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -4751,8 +4844,8 @@ function repliesView(){
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
-  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=focus.suggested_reply||suggestedReply(intent,c);const optout=String(c.consent_status||'').toLowerCase()==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(c.name||'Cliente')}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">“${esc(focus.raw_text||'')}”</div><label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(c.name||'Cliente')}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>

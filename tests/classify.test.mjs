@@ -40,4 +40,13 @@ assert.equal(normalizePhoneBR("5581999991234"), "5581999991234");
 assert.ok(phoneVariants("5581999991234").includes("81999991234"));
 assert.ok(phoneVariants("5581999991234").includes("558199991234"));
 
+
+// "Tem vaga?" é cliente quente, nunca dúvida/outra
+assert.equal(classifyReply("Tem vaga?"), "quer_agendar");
+assert.equal(classifyReply("tem vaga pra hoje?"), "quer_agendar");
+assert.equal(classifyReply("vaga pra amanhã?"), "quer_agendar");
+assert.equal(classifyReply("tem horário sábado?"), "quer_agendar");
+assert.equal(classifyReply("você tem horário essa semana?"), "quer_agendar");
+assert.equal(classifyReply("sobrou algum encaixe hoje?"), "quer_agendar");
+assert.equal(classifyReply("não tem vaga"), "outra");
 console.log("classify: todos os testes passaram");

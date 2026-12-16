@@ -157,6 +157,13 @@ function classifyReply(raw: string): ReplyIntent {
   if (/\b(marcar|agendar|reservar|quero um horario)\b/.test(t) && !naoAgora) {
     return "quer_agendar";
   }
+  // "Tem vaga?", "vaga pra hoje?", "tem horario sabado?" = cliente quente.
+  const perguntaVaga =
+    /(\b(tem|teria|sobrou|consegue|ainda tem|voce tem|vc tem|voces tem)\b[^.]*\b(vaga|horario|encaixe)\b|\b(vaga|horario|encaixe)\b[^.]*\b(hoje|amanha|sabado|domingo|segunda|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vaga|horario)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vaga|horario|encaixe)\b)/
+      .test(t);
+  if (perguntaVaga && !naoAgora && !/\bnao\s+(tem|teria)\b/.test(t)) {
+    return "quer_agendar";
+  }
 
   const agradecimento =
     /\b(obrigado|obrigada|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
@@ -171,7 +178,7 @@ function classifyReply(raw: string): ReplyIntent {
   if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
     return "preco";
   }
-  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t)) {
+  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\bnao\s+(tem|teria)\b/.test(t)) {
     return "quer_agendar";
   }
   if (

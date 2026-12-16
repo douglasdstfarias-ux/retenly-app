@@ -370,6 +370,130 @@ function notify(msg){
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>{ if(seq===toastSeq) hideToast(); },4000);
 }
+// ---------- Alerta sonoro de nova resposta ----------
+// Som via WebAudio (sem arquivo), vibração e notificação do navegador.
+// O navegador só libera áudio após interação: o contexto nasce no primeiro
+// toque/clique e o botão "Ativar alerta sonoro" pede as permissões.
+let replyAlertEnabled=false;
+try{ replyAlertEnabled=localStorage.getItem('retenlyReplyAlert')==='1'; }catch(e){}
+let replyAlertCtx=null;
+let knownReplyIds=new Set();
+let knownReplyMerchantId=null;
+let replyAlertBaselineReady=false;
+let replyPollBusy=false;
+function ensureReplyAlertAudio(){
+  try{
+    const AC=window.AudioContext||window.webkitAudioContext;
+    if(!AC) return null;
+    if(!replyAlertCtx) replyAlertCtx=new AC();
+    if(replyAlertCtx.state==='suspended') replyAlertCtx.resume().catch(()=>{});
+    return replyAlertCtx;
+  }catch(e){ return null; }
+}
+document.addEventListener('pointerdown',()=>{ if(replyAlertEnabled) ensureReplyAlertAudio(); },{passive:true});
+document.addEventListener('keydown',()=>{ if(replyAlertEnabled) ensureReplyAlertAudio(); });
+function playReplyTone(ctx,freq,startAt,dur,peak){
+  const osc=ctx.createOscillator(); const gain=ctx.createGain();
+  osc.type='sine'; osc.frequency.value=freq;
+  gain.gain.setValueAtTime(0.0001,startAt);
+  gain.gain.exponentialRampToValueAtTime(peak,startAt+0.02);
+  gain.gain.exponentialRampToValueAtTime(0.0001,startAt+dur);
+  osc.connect(gain); gain.connect(ctx.destination);
+  osc.start(startAt); osc.stop(startAt+dur+0.05);
+}
+function playReplyAlertSound(hot){
+  if(!replyAlertEnabled) return false;
+  const ctx=ensureReplyAlertAudio();
+  let played=false;
+  if(ctx){
+    const t=ctx.currentTime+0.03;
+    if(hot){ // cliente quente: três toques subindo, para não perder a venda
+      playReplyTone(ctx,880,t,0.22,0.25);
+      playReplyTone(ctx,1174.66,t+0.24,0.22,0.25);
+      playReplyTone(ctx,1567.98,t+0.48,0.34,0.28);
+    }else{ // resposta comum: toque simples e suave
+      playReplyTone(ctx,987.77,t,0.25,0.16);
+    }
+    played=true;
+  }
+  try{ if(navigator.vibrate) navigator.vibrate(hot?[220,110,220,110,340]:[140]); }catch(e){}
+  return played;
+}
+function showReplyNotification(title,body){
+  try{
+    if(!replyAlertEnabled||!('Notification' in window)||Notification.permission!=='granted') return false;
+    const n=new Notification(title,{body,tag:'retenly-resposta',renotify:true});
+    n.onclick=()=>{ try{window.focus();}catch(e){} if(state.merchant){state.tab='respostas';render();} n.close(); };
+    return true;
+  }catch(e){ return false; }
+}
+function alertNewReply(reply,contact){
+  const intent=effectiveReplyIntent(reply||{});
+  const hot=intent==='quer_agendar';
+  const name=(contact?.name||'Cliente').split(' ')[0];
+  playReplyAlertSound(hot);
+  showReplyNotification(
+    hot?`🔥 Cliente quente: ${name}`:`Nova resposta de ${name}`,
+    hot?'Quer agendar. Responda agora para não perder a venda.':`Resposta registrada: ${replyIntentLabel(intent)}.`
+  );
+  return hot;
+}
+async function toggleReplyAlert(){
+  replyAlertEnabled=!replyAlertEnabled;
+  try{ localStorage.setItem('retenlyReplyAlert',replyAlertEnabled?'1':'0'); }catch(e){}
+  if(replyAlertEnabled){
+    ensureReplyAlertAudio();
+    try{
+      if('Notification' in window&&Notification.permission==='default') await Notification.requestPermission();
+    }catch(e){}
+    playReplyAlertSound(true);
+    notify('Alerta sonoro ativado. Cliente quente toca 3 vezes e vibra.');
+  }else{
+    notify('Alerta sonoro desativado.');
+  }
+  render();
+}
+function testReplyAlert(){
+  ensureReplyAlertAudio();
+  const was=replyAlertEnabled; replyAlertEnabled=true;
+  playReplyAlertSound(true);
+  replyAlertEnabled=was;
+  notify('Esse é o toque de cliente quente. Se não ouviu, confira o volume do aparelho.');
+}
+function replyAlertHtml(){
+  const notif=('Notification' in window)?Notification.permission:'unsupported';
+  const notifText=notif==='granted'?' Notificação do navegador ativa.':notif==='denied'?' Notificação bloqueada no navegador; o som e a vibração continuam.':'';
+  return `<div class="notice ${replyAlertEnabled?'success':''}" style="margin:16px 0"><strong>${replyAlertEnabled?'🔔 Alerta sonoro ligado':'🔕 Alerta sonoro desligado'}</strong> — quando chegar resposta de cliente com o Retenly aberto, ele toca para você não perder a venda. Cliente quente (QUERO ou 👍) toca 3 vezes e vibra.${notifText}
+  <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button type="button" class="${replyAlertEnabled?'secondary':''}" onclick="toggleReplyAlert()">${replyAlertEnabled?'Desativar alerta sonoro':'Ativar alerta sonoro'}</button><button type="button" class="secondary" onclick="testReplyAlert()">Testar o som</button></div></div>`;
+}
+// Detecta respostas novas comparando ids conhecidos. Sem alerta no primeiro
+// carregamento nem ao trocar de negócio; cada resposta alerta uma vez só.
+function trackReplyAlerts(mid,alertNew){
+  const ids=new Set(state.replies.map(r=>String(r.id)));
+  let fresh=[];
+  if(replyAlertBaselineReady&&knownReplyMerchantId===String(mid)){
+    fresh=state.replies.filter(r=>!knownReplyIds.has(String(r.id)));
+  }
+  knownReplyIds=ids; knownReplyMerchantId=String(mid); replyAlertBaselineReady=true;
+  if(alertNew&&fresh.length){
+    const byId=Object.fromEntries(state.contacts.map(c=>[String(c.id),c]));
+    const hot=fresh.find(r=>effectiveReplyIntent(r)==='quer_agendar');
+    alertNewReply(hot||fresh[0],byId[String((hot||fresh[0]).contact_id)]);
+    if(fresh.length>1) notify(`${fresh.length} respostas novas de clientes. Veja na aba Respostas.`);
+  }
+  return fresh;
+}
+async function pollNewReplies(){
+  if(replyPollBusy||!sb||!state.user||!state.merchant) return;
+  if(document.visibilityState&&document.visibilityState!=='visible') return;
+  replyPollBusy=true;
+  try{
+    const fresh=await loadMerchantData(state.merchant.id,{alertNewReplies:true});
+    if(fresh&&fresh.length) render();
+  }catch(e){/* rede oscilou: tenta no próximo ciclo */}
+  finally{ replyPollBusy=false; }
+}
+setInterval(pollNewReplies,60000);
 function copyText(text){
   const done=()=>notify('Copiado. É só colar onde precisar.');
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,()=>copyFallback(text,done));}
@@ -482,7 +606,7 @@ async function loadBillingData(){
     state.invites=[]; state.subscriptions=[]; state.subscriptionPayments=[]; state.mySubscription=null;
   }
 }
-async function loadMerchantData(mid){
+async function loadMerchantData(mid,opts){
   const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
     sb.from('contacts').select('*').eq('merchant_id',mid).order('last_visit_date',{ascending:true}),
     sb.from('campaigns').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}),
@@ -498,6 +622,7 @@ async function loadMerchantData(mid){
     state.serviceHistory=history.error?[]:(history.data||[]);
     state.serviceHistoryAvailable=!history.error;
   }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
+  return trackReplyAlerts(mid,Boolean(opts&&opts.alertNewReplies));
 }
 function metrics(){
   const funnel=funnelMetrics();
@@ -848,6 +973,7 @@ function dashboardView(m){
     ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita confirmada',money(m.revenue))}
   </div>
   ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
+  ${replyAlertHtml()}
   ${firstStepHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><h2>Quem precisa voltar hoje</h2><p class="muted">Só os 20 mais prioritários aparecem primeiro: autorizados e há mais tempo sem retorno. Situação, qualidade da data e origem ficam visíveis para não tratar histórico desconhecido como inatividade.</p>${state.contacts.length?returnListHtml():'<p class="muted">Cadastre/importe clientes autorizados para começar.</p>'}</div>`;
@@ -2356,7 +2482,7 @@ function repliesView(){
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
-  return `${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
+  return `${replyAlertHtml()}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
     <div class="client-picker reply-picker" onfocusout="replyClientFocusOut(event)">
@@ -2396,6 +2522,7 @@ async function addReply(e){
   if(intent==='sair') await setConsent(contact.id,'optout');
   if(row.send_id) await sb.from('sends').update({status:'respondido',responded_at:new Date().toISOString()}).eq('id',row.send_id);
   replyListState.filter=intent; replyListState.limit=10;
+  alertNewReply({intent,raw_text:rawText},contact);
   await loadMerchantData(state.merchant.id); render();
   notify(`Resposta salva: ${replyIntentLabel(intent)}.`);
 }

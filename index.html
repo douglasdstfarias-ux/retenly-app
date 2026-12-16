@@ -133,10 +133,27 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .client-suggestion small{display:block;color:var(--muted);font-weight:600}
 .client-suggestion:hover,.client-suggestion.active{background:var(--surface2)}
 .client-picker-hint{display:block;margin-top:5px;color:var(--muted);font-size:.86rem;font-weight:600}
+.hot-banner{position:sticky;top:57px;z-index:49;margin:12px auto 0;max-width:1028px;width:calc(100% - 32px);display:flex;gap:12px;align-items:center;justify-content:space-between;background:#7c1d12;color:#fff;border:2px solid #ffb199;border-radius:16px;padding:13px 16px;box-shadow:0 12px 32px rgba(124,29,18,.35);animation:hotPulse 1.6s ease-in-out infinite}
+.hot-banner[hidden]{display:none}
+.hot-banner strong{font-size:1.02rem}
+.hot-banner .hot-wait{font-weight:800;background:rgba(255,255,255,.16);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.hot-banner.urgent{background:#5f0f08;border-color:#ff7a59}
+.hot-banner.urgent .hot-wait{background:#ffcf3f;color:#4a2400}
+.hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
+@keyframes hotPulse{0%,100%{transform:scale(1);box-shadow:0 12px 32px rgba(124,29,18,.30)}50%{transform:scale(1.012);box-shadow:0 12px 38px rgba(255,90,40,.55)}}
+@media(max-width:760px){.hot-banner{top:104px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
+@media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
+.badge.waiting{background:#7c1d12;border-color:#7c1d12;color:#fff}
+.badge.waiting.urgent{background:#ffcf3f;border-color:#ffcf3f;color:#4a2400}
 </style>
 <script src="assets/supabase.js"></script>
 <script src="assets/service-cycles.js?v=20261216-busca-cliente"></script>
+<script src="assets/version-check.js?v=20261216-atualizacao"></script>
 <script>
+// Versão publicada: subir junto com version.json a cada publicação
+// (ver docs/publicacao.md). É o que avisa quem está com o app aberto
+// de que tem versão nova, sem depender de limpar cache na mão.
+window.RETENLY_VERSION = "20261216.1";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -152,6 +169,7 @@ window.__retenlyAuthType = new URLSearchParams((location.hash||'').replace(/^#/,
   <div class="brand"><span class="logo" aria-hidden="true">R</span><div><strong>Retenly</strong><small>cliente sumido virando receita</small></div></div>
   <div id="sessionBox" class="session">Piloto de 30 dias</div>
 </header>
+<div id="hotAlertBanner" class="hot-banner" role="alert" aria-live="polite" hidden></div>
 <main id="app" class="wrap"><p class="loading">Carregando o Retenly…</p></main>
 <footer class="wrap foot">Retenly · piloto assistido pelo seu WhatsApp · automação oficial é fase seguinte · <a href="#termos">Termos e privacidade</a></footer>
 <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button class="toast-close" type="button" aria-label="Fechar notificação" onclick="hideToast()">×</button></div>
@@ -438,6 +456,105 @@ function alertNewReply(reply,contact){
   );
   return hot;
 }
+// ---------- Cliente quente no silencioso: banner, título e repetição ----------
+// Som não basta (celular em descanso/silencioso): enquanto houver cliente
+// quente não tratado, o banner fica fixo no topo, o título da aba mostra a
+// contagem e o toque/vibração repete a cada 2 min (máx. 5 repetições).
+const HOT_ALERT_BASE_TITLE='Retenly — cliente sumido virando receita';
+const HOT_REPEAT_MS=120000;
+const HOT_REPEAT_MAX=5;
+let hotRepeatTimer=null;
+let hotRepeatCount=0;
+let hotRepeatSignature='';
+function hotWaitingReplies(){
+  return (state.replies||[])
+    .filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')
+    .slice()
+    .sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+}
+function hotWaitingMinutes(reply,nowMs){
+  const t=new Date(reply?.created_at||0).getTime();
+  if(!Number.isFinite(t)||t<=0) return 0;
+  return Math.max(0,Math.floor(((nowMs??Date.now())-t)/60000));
+}
+function hotWaitingLabel(reply,nowMs){
+  const min=hotWaitingMinutes(reply,nowMs);
+  if(min<1) return 'esperando agora mesmo';
+  if(min<60) return `esperando há ${min} min`;
+  const h=Math.floor(min/60), rest=min%60;
+  return `esperando há ${h}h${rest?String(rest).padStart(2,'0'):''}`;
+}
+function setHotFavicon(count){
+  try{
+    let link=document.getElementById('hotFavicon');
+    if(!link){
+      link=document.createElement('link');
+      link.id='hotFavicon'; link.rel='icon'; link.type='image/svg+xml';
+      document.head.appendChild(link);
+    }
+    if(count>0){
+      const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#7c1d12"/><text x="32" y="44" font-size="34" font-weight="bold" text-anchor="middle" fill="#fff">${count>9?'9+':count}</text></svg>`;
+      link.href='data:image/svg+xml,'+encodeURIComponent(svg);
+    }else{
+      link.href='icon-192.png'; link.type='image/png';
+    }
+  }catch(e){}
+}
+function stopHotRepeat(){
+  if(hotRepeatTimer){ clearTimeout(hotRepeatTimer); hotRepeatTimer=null; }
+}
+function scheduleHotRepeat(signature){
+  stopHotRepeat();
+  if(!replyAlertEnabled||!signature||hotRepeatCount>=HOT_REPEAT_MAX) return;
+  hotRepeatTimer=setTimeout(()=>{
+    hotRepeatTimer=null;
+    const hot=hotWaitingReplies();
+    if(!hot.length||!replyAlertEnabled) return;
+    hotRepeatCount++;
+    playReplyAlertSound(true); // toque + vibração (vibra em muitos aparelhos mesmo no silencioso)
+    refreshHotAlert();
+  },HOT_REPEAT_MS);
+}
+function refreshHotAlert(nowMs){
+  const hot=(state.user&&state.merchant)?hotWaitingReplies():[];
+  const banner=document.getElementById('hotAlertBanner');
+  const signature=hot.map(r=>String(r.id)).join(',');
+  if(signature!==hotRepeatSignature){
+    hotRepeatSignature=signature;
+    hotRepeatCount=0;
+    stopHotRepeat();
+  }
+  if(!hot.length){
+    if(banner){ banner.hidden=true; banner.innerHTML=''; banner.classList.remove('urgent'); }
+    document.title=HOT_ALERT_BASE_TITLE;
+    setHotFavicon(0);
+    stopHotRepeat();
+    return hot;
+  }
+  const byId=Object.fromEntries((state.contacts||[]).map(c=>[String(c.id),c]));
+  const oldest=hot[0];
+  const waitMin=hotWaitingMinutes(oldest,nowMs);
+  const names=hot.slice(0,3).map(r=>(byId[String(r.contact_id)]?.name||'Cliente').split(' ')[0]);
+  const extra=hot.length>3?` e mais ${hot.length-3}`:'';
+  const headline=hot.length===1
+    ? `🔥 ${names[0]} quer agendar`
+    : `🔥 ${hot.length} clientes quentes esperando: ${names.join(', ')}${extra}`;
+  if(banner){
+    banner.className='hot-banner'+(waitMin>=15?' urgent':'');
+    banner.hidden=false;
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda — mesmo no silencioso, este aviso não some sozinho.'}</small></div><button type="button" onclick="goHotReplies()">Responder agora</button>`;
+  }
+  document.title=`(${hot.length}) 🔥 Retenly — cliente quente esperando`;
+  setHotFavicon(hot.length);
+  if(replyAlertEnabled&&!hotRepeatTimer&&hotRepeatCount<HOT_REPEAT_MAX) scheduleHotRepeat(signature);
+  return hot;
+}
+function goHotReplies(){
+  replyListState.filter='novo'; replyListState.limit=10;
+  setTab('respostas');
+}
+// Atualiza o tempo de espera do banner a cada 30s, sem redesenhar a tela.
+setInterval(()=>{ refreshHotAlert(); },30000);
 async function toggleReplyAlert(){
   replyAlertEnabled=!replyAlertEnabled;
   try{ localStorage.setItem('retenlyReplyAlert',replyAlertEnabled?'1':'0'); }catch(e){}
@@ -449,8 +566,10 @@ async function toggleReplyAlert(){
     playReplyAlertSound(true);
     notify('Alerta sonoro ativado. Cliente quente toca 3 vezes e vibra.');
   }else{
-    notify('Alerta sonoro desativado.');
+    stopHotRepeat();
+    notify('Alerta sonoro desativado. O banner de cliente quente continua visível.');
   }
+  refreshHotAlert();
   render();
 }
 function testReplyAlert(){
@@ -463,7 +582,7 @@ function testReplyAlert(){
 function replyAlertHtml(){
   const notif=('Notification' in window)?Notification.permission:'unsupported';
   const notifText=notif==='granted'?' Notificação do navegador ativa.':notif==='denied'?' Notificação bloqueada no navegador; o som e a vibração continuam.':'';
-  return `<div class="notice ${replyAlertEnabled?'success':''}" style="margin:16px 0"><strong>${replyAlertEnabled?'🔔 Alerta sonoro ligado':'🔕 Alerta sonoro desligado'}</strong> — quando chegar resposta de cliente com o Retenly aberto, ele toca para você não perder a venda. Cliente quente (QUERO ou 👍) toca 3 vezes e vibra.${notifText}
+  return `<div class="notice ${replyAlertEnabled?'success':''}" style="margin:16px 0"><strong>${replyAlertEnabled?'🔔 Alerta sonoro ligado':'🔕 Alerta sonoro desligado'}</strong> — quando chegar resposta de cliente com o Retenly aberto, ele toca para você não perder a venda. Cliente quente (QUERO ou 👍) toca 3 vezes, vibra, repete a cada 2 minutos (até 5 vezes) e fica num banner fixo no topo até ser tratado — funciona mesmo com o celular no silencioso, com o app aberto.${notifText}
   <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px"><button type="button" class="${replyAlertEnabled?'secondary':''}" onclick="toggleReplyAlert()">${replyAlertEnabled?'Desativar alerta sonoro':'Ativar alerta sonoro'}</button><button type="button" class="secondary" onclick="testReplyAlert()">Testar o som</button></div></div>`;
 }
 // Detecta respostas novas comparando ids conhecidos. Sem alerta no primeiro
@@ -677,6 +796,7 @@ function renderConnectionError(){
   app.innerHTML=`<section class="hero"><h1>Não consegui conectar ao Retenly.</h1><p>A conexão segura com o banco de dados não carregou. Confira sua internet e tente de novo — seus dados continuam salvos no servidor, nada fica só neste aparelho.</p><p><button onclick="location.reload()">Tentar de novo</button></p></section>`;
 }
 function render(){
+  refreshHotAlert();
   if(captureMerchantId && location.hash !== '#termos') return renderPublicCapture();
   sessionBox.innerHTML = state.user
     ? `${esc(state.user.email)}<br><span class="badge">${state.profile?.role==='admin'?'Administrador':'Comerciante'}</span> <button class="secondary" onclick="logout()">Sair</button>`
@@ -968,11 +1088,9 @@ function firstStepHtml(){
   return `<div class="notice" style="margin:16px 0"><strong>Primeiro passo:</strong> traga seus clientes para o Retenly identificar quem sumiu e chamar de volta. <button type="button" onclick="setTab('contatos')">Importar/cadastrar clientes</button></div>`;
 }
 function dashboardView(m){
-  const hot=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&r.status==='novo');
   return `<div class="grid">
     ${metricCard('Clientes autorizados',m.authorized)}${metricCard('Enviados',m.sent)}${metricCard('QUERO / quer agendar',m.quero)}${metricCard('Receita confirmada',money(m.revenue))}
   </div>
-  ${hot.length?`<div class="notice" style="margin:16px 0"><strong>${hot.length} cliente(s) quente(s) esperando.</strong> Responda agora na aba Respostas.</div>`:''}
   ${replyAlertHtml()}
   ${firstStepHtml()}
   ${serviceReturnsHtml()}
@@ -2352,7 +2470,8 @@ function replyResultsHtml(){
   const visible=filtered.slice(0,replyListState.limit);
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(r.status)}</span></div><p style="margin:6px 0">${esc(r.raw_text)}</p><details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(r.suggested_reply||suggestedReply(intent,c))}</p></details></div><div class="compact-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,r.suggested_reply||suggestedReply(intent,c))}">Responder</a><button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -2813,6 +2932,7 @@ function renderTerms(){
 window.addEventListener('hashchange',render);
 if(sb) sb.auth.onAuthStateChange((event)=>{ if(event==='PASSWORD_RECOVERY'){ state.needsPassword=true; load(); } });
 load();
+if(window.RetenlyVersionCheck && window.RetenlyVersionCheck.start) window.RetenlyVersionCheck.start();
 
 </script>
 </body>

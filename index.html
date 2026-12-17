@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.28">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.29">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.28"></script>
-<script src="assets/service-cycles.js?v=20261217.28"></script>
-<script src="assets/version-check.js?v=20261217.28"></script>
-<script src="assets/anti-ban.js?v=20261217.28"></script>
+<script src="assets/supabase.js?v=20261217.29"></script>
+<script src="assets/service-cycles.js?v=20261217.29"></script>
+<script src="assets/version-check.js?v=20261217.29"></script>
+<script src="assets/anti-ban.js?v=20261217.29"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.28";
+window.RETENLY_VERSION = "20261217.29";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -904,9 +904,17 @@ function catalogItemText(item,contact){
 // Enviar foto + valor: o wa.me não anexa imagem, então usa o compartilhar
 // do celular (escolhe o cliente no WhatsApp); sem suporte, baixa a foto e
 // abre a conversa com o texto pronto para anexar.
-async function shareCatalogItem(itemId,phone,contactName){
+async function shareCatalogItem(itemId,phone,contactName,contactId){
   const item=merchantCatalog().find(x=>String(x.id)===String(itemId));
   if(!item) return notify('Não encontrei esse item do catálogo. Atualize a página.');
+  const contact=contactId?state.contacts.find(c=>String(c.id)===String(contactId)):null;
+  if(contact){
+    if(personOptedOut(contact))return notify('Esse cliente pediu SAIR. Não chame — quem pediu SAIR fica fora de tudo.');
+    const {safety,allowance}=antiBanAllowance(null);
+    if(safety.paused)return notify(safety.message+' Para liberar depois de revisar: ⚙️ → Proteção do número.');
+    if(allowance.remainingToday<=0)return notify(allowance.message);
+    recordAntiBanOpen(contact,'Foto + valor: '+item.name,'foto');
+  }
   const text=catalogItemText(item,{name:contactName||''});
   if(item.photo){
     try{
@@ -931,7 +939,7 @@ function catalogPhotoButtonHtml(reply,contact){
   const found=text?findServicePrice(text,merchantServices()):null;
   if(!found?.photo||!found.id) return '';
   if(String(contact?.consent_status||'').toLowerCase()==='optout') return '';
-  return `<button type="button" class="secondary" onclick="shareCatalogItem('${esc(found.id)}','${esc(contact?.phone||'')}','${esc(safeFirstName(contact?.name))}')">📷 Foto + valor</button>`;
+  return `<button type="button" class="secondary" onclick="shareCatalogItem('${esc(found.id)}','${esc(contact?.phone||'')}','${esc(safeFirstName(contact?.name))}','${esc(contact?.id||'')}')">📷 Foto + valor</button>`;
 }
 function resizeCatalogPhoto(file){
   return new Promise((resolve,reject)=>{
@@ -1012,7 +1020,11 @@ function pickCatalogSuggestion(index){
 }
 function parsePriceInput(raw){
   const text=String(raw||'').trim(); if(!text) return null;
-  const normalized=text.replace(/R\$/gi,'').trim().replace(/\./g,'').replace(',','.');
+  // 35.50 é trinta e cinco e cinquenta (ponto decimal), 1.250 é milhar,
+  // 1.250,00 é milhar com vírgula. Remover todo ponto multiplicava por 100.
+  let normalized=text.replace(/R\$/gi,'').trim().replace(/\s+/g,'');
+  if(normalized.includes(',')) normalized=normalized.replace(/\./g,'').replace(',','.');
+  else if(/^\d{1,3}(\.\d{3})+$/.test(normalized)) normalized=normalized.replace(/\./g,'');
   const value=Number(normalized);
   if(!Number.isFinite(value)||value<0) return NaN;
   return Math.round(value*100);
@@ -1102,7 +1114,7 @@ function parseServicePrices(raw){
     const money=line.match(/R\$\s*[\d.,]+|\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i);
     const priceText=money?(money[0].toUpperCase().startsWith('R$')?money[0].replace(/\s+/,' '):'R$ '+money[0].replace(/\s*reais$/i,'').trim()):null;
     const name=line.replace(/R\$\s*[\d.,]+/i,'').replace(/\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i,'').replace(/[:\-–—=]+\s*$/,'').trim();
-    const cents=priceText?Math.round(Number(priceText.replace(/R\$\s*/,'').replace(/\./g,'').replace(',','.'))*100):null;
+    const cents=priceText?parsePriceInput(priceText):null;
     return {name:name||line,priceText,price_cents:Number.isFinite(cents)?cents:null};
   }).filter(x=>x.name);
 }
@@ -1177,7 +1189,7 @@ function pixDepositHintText(valueCents){
 }
 function updateAppointmentDepositHint(rawValue){
   const el=document.getElementById('appointmentDepositHint'); if(!el) return;
-  const cents=Math.round(Number(String(rawValue||'0').replace(',','.'))*100)||0;
+  const cents=parseMoneyCentsInput(rawValue||'0').cents||0;
   el.textContent=pixDepositHintText(cents);
 }
 function suggestedReply(intent, contact, questionText, variation){
@@ -1794,7 +1806,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.28');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.29');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2153,7 +2165,14 @@ async function loadMerchantData(mid,opts){
     sb.from('replies').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500),
     sb.from('appointments').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500)
   ]);
-  state.contacts=applyLocalPetNames(contacts.data||[]); state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
+  state.contacts=applyLocalPetNames(contacts.data||[]);
+  const optoutDupes=applyPersonOptout(state.contacts);
+  if(optoutDupes.length&&!(typeof isPreviewing==='function'&&isPreviewing())){
+    // Grava o SAIR nos duplicados para nenhum aparelho voltar a chamar.
+    sb.from('contacts').update({consent_status:'optout',optout_at:new Date().toISOString()})
+      .eq('merchant_id',mid).in('id',optoutDupes.map(c=>c.id)).then(()=>{},()=>{});
+  }
+  state.campaigns=campaigns.data||[]; state.sends=sends.data||[]; state.replies=replies.data||[]; state.appointments=appointments.data||[];
   // Histórico de serviços (migração 006): se a tabela ainda não existir,
   // o painel de retornos usa contacts/appointments e nada quebra.
   try{
@@ -2832,6 +2851,58 @@ function samePhoneContactIds(c){
     return !!tail&&phoneTailOf(x)===tail;
   }).map(x=>x.id);
   return ids.length?ids:[c?.id];
+}
+// SAIR é da PESSOA, não do cadastro: (81) 99999-0000, 8199990000 e
+// +55 81 99999-0000 são a mesma pessoa. Se um cadastro pediu SAIR, todos
+// os duplicados ficam fora de fila, retorno, oportunidade e avaliação.
+function personPhoneKey(phone){
+  let d=digits(phone);
+  if(d.length>11&&d.startsWith('55'))d=d.slice(2);
+  if(d.length===11&&d[2]==='9')d=d.slice(0,2)+d.slice(3);
+  return d.length>=10?d:'';
+}
+function isShortPhone(phone){
+  let d=digits(phone);
+  if(d.length>11&&d.startsWith('55'))d=d.slice(2);
+  return d.length>=8&&d.length<=9;
+}
+function samePersonPhone(a,b){
+  const ka=personPhoneKey(a), kb=personPhoneKey(b);
+  if(ka&&kb) return ka===kb;
+  // Sem DDD só liga pelo rabo de 8 dígitos; dois completos de DDD
+  // diferente com mesmo rabo são pessoas diferentes.
+  if(isShortPhone(a)||isShortPhone(b)){
+    const ta=phoneTailOf({phone:a}), tb=phoneTailOf({phone:b});
+    return !!ta&&ta===tb;
+  }
+  return false;
+}
+function samePersonContacts(contactOrPhone,list){
+  const phone=typeof contactOrPhone==='string'?contactOrPhone:contactOrPhone?.phone;
+  return (list||state.contacts||[]).filter(c=>samePersonPhone(c.phone,phone));
+}
+function personOptedOut(contactOrPhone,list){
+  return samePersonContacts(contactOrPhone,list).some(c=>String(c.consent_status||'').toLowerCase()==='optout');
+}
+function applyPersonOptout(contacts){
+  const list=contacts||[];
+  const optoutKeys=new Set(), optoutTails=new Set(), shortOptoutTails=new Set();
+  list.forEach(c=>{
+    if(String(c.consent_status||'').toLowerCase()!=='optout')return;
+    const key=personPhoneKey(c.phone);
+    if(key)optoutKeys.add(key);
+    const tail=phoneTailOf(c);
+    if(tail)optoutTails.add(tail);
+    if(isShortPhone(c.phone)&&tail)shortOptoutTails.add(tail);
+  });
+  const changed=[];
+  list.forEach(c=>{
+    if(String(c.consent_status||'').toLowerCase()==='optout')return;
+    const key=personPhoneKey(c.phone), tail=phoneTailOf(c);
+    const hit=(key&&optoutKeys.has(key))||(isShortPhone(c.phone)&&tail&&optoutTails.has(tail))||(tail&&shortOptoutTails.has(tail));
+    if(hit){c.consent_status='optout';changed.push(c);}
+  });
+  return changed;
 }
 function recentReplyEngagement(c,withinDays=30){
   // Quem respondeu há pouco está em conversa/acompanhamento — inclusive
@@ -3837,7 +3908,7 @@ function scheduleGoogleReviewCall(options){
   if(!state.merchant||!contact) return {created:false,reason:'sem-cliente'};
   if(isPreviewing()) return {created:false,reason:'previa'};
   if(!opts.manual&&!googleReviewAutoEnabled()) return {created:false,reason:'desativado'};
-  const consent=String(contact.consent_status||'').toLowerCase();
+  const consent=personOptedOut(contact)?'optout':String(contact.consent_status||'').toLowerCase();
   if(consent!=='autorizado') return {created:false,reason:consent==='optout'?'optout':'pendente'};
   const todayKey=scheduledTodayKey();
   const tomorrow=addDaysToKey(todayKey,1);
@@ -4207,7 +4278,7 @@ function validateScheduledCall(values){
   const contact=resolved.contact;
   if(!contact) errors.client=resolved.error||'Escolha o cliente da lista antes de salvar.';
   else{
-    const consent=String(contact.consent_status||'').toLowerCase();
+    const consent=personOptedOut(contact)?'optout':String(contact.consent_status||'').toLowerCase();
     if(consent==='optout') errors.client='Esse cliente pediu SAIR: não dá para programar chamada para ele. Quem pediu SAIR nunca é chamado.';
     else if(consent!=='autorizado') errors.client='Autorização pendente: confirme que ele autorizou receber mensagens antes de programar a chamada.';
   }
@@ -4334,7 +4405,7 @@ function guardScheduledWhatsApp(id,event){
   const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
   if(!item) return true;
   const contact=state.contacts.find(c=>String(c.id)===String(item.contact_id));
-  const consent=String(contact?.consent_status||'').toLowerCase();
+  const consent=contact&&personOptedOut(contact)?'optout':String(contact?.consent_status||'').toLowerCase();
   if(consent!=='autorizado'){
     if(event) event.preventDefault();
     notify(consent==='optout'
@@ -4346,7 +4417,7 @@ function guardScheduledWhatsApp(id,event){
   // comerciante escolheu o dia. Consentimento, pausa de segurança e limite
   // diário continuam valendo, e o envio conta no limite do dia.
   const {safety,allowance}=antiBanAllowance(null);
-  if(safety.paused){ if(event) event.preventDefault(); notify(safety.message); return false; }
+  if(safety.paused){ if(event) event.preventDefault(); notify(safety.message+' Para liberar depois de revisar: ⚙️ → Proteção do número.'); return false; }
   if(allowance.remainingToday<=0&&item.sent_recorded_date!==scheduledTodayKey()){
     if(event) event.preventDefault();
     notify(allowance.message||'Limite de chamadas de hoje atingido. Continue amanhã para proteger seu número.');
@@ -4668,7 +4739,8 @@ function rowsFromVCard(text){
 }
 function buildImportPreview(rawRows, sourceLabel){
   captureImportSettings();
-  const existingByPhone=new Map(state.contacts.map(c=>[digits(c.phone),c]));
+  const existingByPhone=new Map();
+  state.contacts.forEach(c=>{const k=personPhoneKey(c.phone);if(k&&!existingByPhone.has(k))existingByPhone.set(k,c);});
   const seen=new Map();
   const rows=rawRows.map((r,idx)=>{
     const n=normalizePhoneBR(r.phoneRaw);
@@ -4676,10 +4748,11 @@ function buildImportPreview(rawRows, sourceLabel){
     let issue=n.valid?n.reason:'telefone inválido ou ausente';
     let duplicate='';
     if(n.valid){
-      if(seen.has(n.phone)) duplicate='repetido na lista';
-      else seen.set(n.phone,idx);
-      const existing=existingByPhone.get(n.phone);
-      if(existing?.consent_status==='optout') duplicate='já pediu SAIR — não será reativado';
+      const pkey=personPhoneKey(n.phone);
+      if(seen.has(pkey)) duplicate='repetido na lista';
+      else seen.set(pkey,idx);
+      const existing=existingByPhone.get(pkey)||samePersonContacts(n.phone)[0];
+      if(existing&&personOptedOut(n.phone)) duplicate='já pediu SAIR — não será reativado';
       else if(existing && !duplicate) duplicate='já está cadastrado';
     }
     const blocked=!n.valid || duplicate==='repetido na lista' || duplicate.startsWith('já pediu SAIR');
@@ -4871,18 +4944,19 @@ async function confirmImport(){
   captureImportSettings(); const consent=importSettings.consent||'pendente';
   const source=importSettings.source||'Importação do comerciante';
   const extraTags=(importSettings.tags||'').trim();
-  const existingByPhone=new Map(state.contacts.map(c=>[digits(c.phone),c]));
-  const selected=importPreview.rows.filter(r=>r.selected&&r.valid&&!r.blocked);
+  const existingByPhone=new Map();
+  state.contacts.forEach(c=>{const k=personPhoneKey(c.phone);if(k&&!existingByPhone.has(k))existingByPhone.set(k,c);});
+  const selected=importPreview.rows.filter(r=>r.selected&&r.valid&&!r.blocked&&!personOptedOut(r.phone));
   if(!selected.length) return notify('Nenhum cliente válido selecionado.');
   const rows=selected.map(r=>{
-    const existing=existingByPhone.get(r.phone);
+    const existing=existingByPhone.get(personPhoneKey(r.phone))||samePersonContacts(r.phone)[0];
     // Nunca rebaixa consentimento: autorizado continua autorizado; SAIR já foi bloqueado na prévia.
     const consentStatus = existing?.consent_status==='autorizado' ? 'autorizado' : consent;
     const tags=[existing?.tags||'', r.tags||'', extraTags].flatMap(t=>String(t).split(',').map(x=>x.trim()).filter(Boolean));
     return {
       merchant_id:state.merchant.id,
       name:r.name||existing?.name||`Cliente ${r.phone.slice(-4)}`,
-      phone:r.phone,
+      phone:existing?.phone||r.phone,
       ...(isPetShopMerchant()||r.pet_name?{pet_name:String(r.pet_name||'').trim()||petNameOf(existing)||null}:{}),
       last_visit_date:r.last_visit_date||existing?.last_visit_date||null,
       last_service:r.last_service||existing?.last_service||'',
@@ -5407,7 +5481,7 @@ function contactRowFromForm(f,existing){
   let quality=String(f.get('last_visit_quality')||'desconhecida').toLowerCase();
   if(!lastVisit)quality='desconhecida';
   if(lastVisit&&quality==='desconhecida')quality='estimada';
-  const consentStatus=existing?.consent_status==='optout'?'optout':String(f.get('consent_status')||'pendente');
+  const consentStatus=(existing&&personOptedOut(existing))?'optout':String(f.get('consent_status')||'pendente');
   const row={
     merchant_id:state.merchant.id,
     name:String(f.get('name')||'').trim(),
@@ -5430,10 +5504,11 @@ function contactRowFromForm(f,existing){
 }
 async function addContact(e){
   e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);
-  const existing=state.contacts.find(c=>digits(c.phone)===digits(f.get('phone'))||digits(c.phone)===normalizePhoneBR(f.get('phone')).phone);
+  const existing=samePersonContacts(normalizePhoneBR(f.get('phone')).phone||f.get('phone'))[0];
   const built=contactRowFromForm(f,existing);
   if(built.error)return notify(built.error);
-  if(existing?.consent_status==='optout')return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
+  if(existing&&personOptedOut(existing))return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
+  if(existing)built.row.phone=existing.phone; // mesma pessoa: atualiza, não cria variante com/sem 9
   const {error}=await upsertContactsWithFallback([built.row]);
   if(error)return notify(error.message);
   if('pet_name' in built.row) saveLocalPetName(built.row.phone,built.row.pet_name||'');
@@ -5496,7 +5571,7 @@ async function saveContactEdit(e,id){
   if(existing.consent_status==='optout'&&!f.get('consent_status'))f.set('consent_status','optout');
   const built=contactRowFromForm(f,existing);
   if(built.error)return notify(built.error);
-  const duplicate=state.contacts.find(c=>c.id!==id&&digits(c.phone)===built.row.phone);
+  const duplicate=state.contacts.find(c=>c.id!==id&&samePersonPhone(c.phone,built.row.phone));
   if(duplicate)return notify('Já existe outro cliente com esse WhatsApp: '+duplicate.name+'. Corrija para um número diferente ou exclua o duplicado.');
   let {error}=await sb.from('contacts').update(built.row).eq('id',id).eq('merchant_id',state.merchant.id);
   if(error&&isMissingColumnError(error)){
@@ -5535,10 +5610,11 @@ function exportContactsCsv(){
 async function setConsent(id,status){
   if(previewWriteBlocked()) return;
   const current=state.contacts.find(c=>c.id===id);
-  if(current?.consent_status==='optout'&&status!=='optout')return notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');
+  if(current&&personOptedOut(current)&&status!=='optout')return notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');
   const patch={consent_status:status,optout_at:status==='optout'?new Date().toISOString():null};
   if(status==='autorizado'){patch.consent_at=current?.consent_at||new Date().toISOString();patch.consent_source=current?.consent_source||'Autorização confirmada pelo comerciante';}
-  const {error}=await sb.from('contacts').update(patch).eq('id',id).eq('merchant_id',state.merchant.id);
+  const ids=current?samePersonContacts(current).map(c=>c.id):[id];
+  const {error}=await sb.from('contacts').update(patch).in('id',ids).eq('merchant_id',state.merchant.id);
   if(error)return notify(error.message);
   await loadMerchantData(state.merchant.id);render();
 }
@@ -5556,7 +5632,7 @@ function antiBanSettings(){
   const base=lib?lib.normalizeSettings(raw):{dailyLimit:50,cooldownDays:15,batchLimit:10};
   return base;
 }
-function saveAntiBanSettings(next){
+function persistAntiBanSettings(next){
   const lib=antiBanLib();
   const clean=lib?lib.normalizeSettings(next):next;
   try{ localStorage.setItem(antiBanSettingsKey(),JSON.stringify(clean)); }catch(e){}
@@ -5564,9 +5640,42 @@ function saveAntiBanSettings(next){
 }
 function antiBanAckKey(campaignId){ return 'retenlyAntiBanAck:'+(state.merchant?.id||'')+':'+(campaignId||'geral'); }
 function antiBanAcknowledgedAt(campaignId){
-  try{ return localStorage.getItem(antiBanAckKey(campaignId))||''; }catch(e){ return ''; }
+  try{
+    const geral=localStorage.getItem(antiBanAckKey(null))||'';
+    const campanha=campaignId?localStorage.getItem(antiBanAckKey(campaignId))||'':'';
+    return geral>campanha?geral:campanha;
+  }catch(e){ return ''; }
 }
-function merchantSends(){ return state.sends.filter(x=>!state.merchant?.id||!x.merchant_id||x.merchant_id===state.merchant.id); }
+function antiBanLedgerKey(){ return 'retenlyAntiBanLedger:'+(state.merchant?.id||'sem-negocio'); }
+function antiBanLedger(){
+  try{
+    const rows=JSON.parse(localStorage.getItem(antiBanLedgerKey())||'[]');
+    const cutoff=Date.now()-90*86400000;
+    return Array.isArray(rows)?rows.filter(r=>new Date(r.created_at||0).getTime()>=cutoff):[];
+  }catch(e){ return []; }
+}
+function recordAntiBanOpen(contact,message,kind){
+  if(!contact||isPreviewing())return;
+  const now=Date.now();
+  const rows=antiBanLedger();
+  // Toque duplo / reabrir na mesma conversa não conta duas vezes.
+  const recent=rows.some(r=>String(r.contact_id)===String(contact.id)&&r.kind===kind&&now-new Date(r.created_at||0).getTime()<2*60000);
+  if(recent)return;
+  rows.unshift({id:'ledger-'+now+'-'+Math.random().toString(36).slice(2,7),merchant_id:state.merchant?.id||null,contact_id:contact.id,campaign_id:null,message:String(message||'').slice(0,300),status:'enviado',kind,sent_at:new Date(now).toISOString(),created_at:new Date(now).toISOString()});
+  try{ localStorage.setItem(antiBanLedgerKey(),JSON.stringify(rows.slice(0,1000))); }catch(e){}
+}
+function merchantSends(){
+  const base=state.sends.filter(x=>!state.merchant?.id||!x.merchant_id||x.merchant_id===state.merchant.id);
+  return [...antiBanLedger(),...base];
+}
+function lastContactForPerson(contact,sends){
+  const lib=antiBanLib(); if(!lib||!contact)return null;
+  const map=lib.lastContactById(sends||merchantSends());
+  let last=null;
+  samePersonContacts(contact).forEach(c=>{const t=map.get(c.id);if(t&&(!last||t>last))last=t;});
+  const own=map.get(contact.id); if(own&&(!last||own>last))last=own;
+  return last;
+}
 function antiBanLimits(){
   const lib=antiBanLib(); const sends=merchantSends();
   if(!lib) return {settings:antiBanSettings(),warmup:{label:'protegido',cap:50,stage:4},dailyLimit:50,batchLimit:10,cooldownDays:15};
@@ -5598,37 +5707,96 @@ function antiBanStatusHtml(campaignId){
 }
 function resumeAntiBan(campaignId){
   if(typeof previewWriteBlocked==='function'&&previewWriteBlocked())return;
-  try{ localStorage.setItem(antiBanAckKey(campaignId||null),new Date().toISOString()); }catch(e){}
+  try{
+    const nowIso=new Date().toISOString();
+    localStorage.setItem(antiBanAckKey(null),nowIso);
+    if(campaignId)localStorage.setItem(antiBanAckKey(campaignId),nowIso);
+  }catch(e){}
   notify('Revisão registrada. Volte com lote pequeno e só para quem autorizou — se o SAIR subir de novo, o Retenly pausa outra vez.');
   render();
 }
-function guardDirectWhatsApp(contactId,event){
+function guardDirectWhatsApp(contactId,event,message){
   const contact=state.contacts.find(c=>String(c.id)===String(contactId));
   const lib=antiBanLib();
-  if(!contact||!lib)return true;
+  if(!contact)return true;
+  if(personOptedOut(contact)){
+    if(event)event.preventDefault();
+    notify('Esse cliente pediu SAIR. Não chame — quem pediu SAIR fica fora de tudo.');
+    return false;
+  }
+  if(!lib)return true;
   const sends=merchantSends();
-  const check=lib.contactEligibility(contact,{now:Date.now(),cooldownDays:antiBanLimits().cooldownDays,pendingIds:new Set(),lastContact:lib.lastContactById(sends)});
+  const last=lastContactForPerson(contact,sends);
+  const check=lib.contactEligibility(contact,{now:Date.now(),cooldownDays:antiBanLimits().cooldownDays,pendingIds:new Set(),lastContact:new Map(last?[[contact.id,last]]:[])});
   const {safety,allowance}=antiBanAllowance(null);
   let blocked='';
   if(!check.ok&&check.reason!=='na-fila')blocked=check.message+' Para proteger seu número, essa chamada fica bloqueada aqui.';
-  else if(safety.paused)blocked=safety.message;
+  else if(safety.paused)blocked=safety.message+' Para liberar depois de revisar: ⚙️ → Proteção do número.';
   else if(allowance.remainingToday<=0)blocked=allowance.message;
   if(blocked){ if(event)event.preventDefault(); notify(blocked); return false; }
+  recordAntiBanOpen(contact,message||'Chamada direta pelo Retenly','direto');
+  if(sb&&state.merchant&&!isPreviewing()){
+    try{
+      const result=sb.from('sends').insert({merchant_id:state.merchant.id,contact_id:contact.id,campaign_id:null,message:String(message||'Chamada direta pelo Retenly').slice(0,1000),scheduled_for:today(),status:'enviado',sent_at:new Date().toISOString()});
+      if(result&&typeof result.then==='function')result.then(()=>{},()=>{});
+    }catch(e){/* livro local já contou */}
+  }
   return true;
+}
+function guardReplyWhatsApp(contactId,event){
+  const contact=state.contacts.find(c=>String(c.id)===String(contactId));
+  if(!contact)return true;
+  if(personOptedOut(contact)){
+    if(event)event.preventDefault();
+    notify('Esse cliente pediu SAIR. Não responda chamando — quem pediu SAIR fica fora de tudo.');
+    return false;
+  }
+  // Resposta a quem chamou você não espera intervalo nem pausa de
+  // campanha (senão o cliente quente esfria), mas conta no livro
+  // anti-ban: limite do dia e intervalo das próximas chamadas enxergam.
+  recordAntiBanOpen(contact,'Resposta ao cliente pelo Retenly','resposta');
+  return true;
+}
+function queueOpenedKey(){ return 'retenlyQueueOpened:'+(state.merchant?.id||'')+':'+today(); }
+function queueOpenedIds(){
+  try{ const rows=JSON.parse(localStorage.getItem(queueOpenedKey())||'[]'); return Array.isArray(rows)?rows.map(String):[]; }catch(e){ return []; }
 }
 function guardQueueWhatsApp(sendId,event){
   const send=state.sends.find(x=>String(x.id)===String(sendId));
   if(!send)return true;
   const contact=state.contacts.find(c=>String(c.id)===String(send.contact_id));
-  if(contact&&String(contact.consent_status||'').toLowerCase()!=='autorizado'){
+  if(contact&&(personOptedOut(contact)||String(contact.consent_status||'').toLowerCase()!=='autorizado')){
     if(event)event.preventDefault();
     notify('Esse cliente não está autorizado (pendente ou pediu SAIR), então não pode receber a chamada. Ele sai da fila para proteger seu número.');
     return false;
   }
   const {safety,usage,limits}=antiBanAllowance(send.campaign_id);
-  if(safety.paused){ if(event)event.preventDefault(); notify(safety.message); return false; }
-  if(usage.sentToday>=limits.dailyLimit){
-    if(event)event.preventDefault();
+  if(safety.paused){ if(event)event.preventDefault(); notify(safety.message+' Para liberar depois de revisar: ⚙️ → Proteção do número.'); return false; }
+  if(contact){
+    const last=lastContactForPerson(contact);
+    const cooldownMs=limits.cooldownDays*86400000;
+    // Chamada direta/programada recente para a mesma pessoa: a fila espera.
+    const recentOther=merchantSends().some(x=>String(x.id)!==String(send.id)&&samePersonContacts(contact).some(c=>String(c.id)===String(x.contact_id))&&['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&Date.now()-new Date(x.sent_at||x.created_at||0).getTime()<cooldownMs);
+    if(last&&recentOther){
+      if(event)event.preventDefault();
+      notify('Esse cliente já foi chamado há pouco por outro caminho. A fila espera o intervalo de '+limits.cooldownDays+' dias para proteger seu número.');
+      return false;
+    }
+  }
+  const opened=queueOpenedIds();
+  const alreadyOpened=opened.includes(String(send.id));
+  if(event){
+    // Abrir conta: não dá para abrir a fila inteira acima do teto do dia
+    // e só travar no "marcar enviado".
+    if(!alreadyOpened&&usage.sentToday+opened.length>=limits.dailyLimit){
+      event.preventDefault();
+      notify('Limite de hoje atingido ('+limits.dailyLimit+' chamadas abertas/enviadas). Continue amanhã para proteger seu número de bloqueio.');
+      return false;
+    }
+    if(!alreadyOpened&&!isPreviewing()){
+      try{ localStorage.setItem(queueOpenedKey(),JSON.stringify([...opened,String(send.id)])); }catch(e){}
+    }
+  }else if(usage.sentToday>=limits.dailyLimit){
     notify('Limite de hoje atingido ('+limits.dailyLimit+' chamadas). Continue amanhã para proteger seu número de bloqueio.');
     return false;
   }
@@ -6186,7 +6354,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=waitingReplies().some(w=>String(w.id)===String(r.id))?`<span class="badge waiting${intent==='quer_agendar'&&hotWaitingMinutes(r)>=15?' urgent':''}">${intent==='quer_agendar'?'🔥 ':''}${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}${closedAppointmentForReply(r)?'<span class="badge ok">comanda fechada</span>':`<span class="badge">${esc(replyStatusLabel(r.status))}</span>`}</div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${replyAppointmentReasonHtml(r)}${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}${confirmReplyButtonHtml(r)}${handleReplyButtonHtml(r)}</div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}${closedAppointmentForReply(r)?'<span class="badge ok">comanda fechada</span>':`<span class="badge">${esc(replyStatusLabel(r.status))}</span>`}</div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${replyAppointmentReasonHtml(r)}${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}" onclick="return guardReplyWhatsApp('${c.id}',event)">Responder</a>${catalogPhotoButtonHtml(r,c)}`}${confirmReplyButtonHtml(r)}${handleReplyButtonHtml(r)}</div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||`<div class="list-empty">${emptyText}</div>`}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -6384,13 +6552,13 @@ function repliesView(){
   const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
   const draft=(suggestionDraft&&pending&&suggestionDraft.replyId===String(pending.id))?suggestionDraft:null;
   const pendingValueCents=draft?.valueCents||pendingService?.price_cents||0;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}${appointmentItemsEditorHtml([{name:draft?.service||pendingService?.name||'Retorno Retenly',category:'servico',quantity:1,unit_value_cents:pendingValueCents}],'item')}<label>Valor total da comanda (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}${appointmentItemsEditorHtml([{name:draft?.service||pendingService?.name||'Retorno Retenly',category:'servico',quantity:1,unit_value_cents:pendingValueCents}],'item')}<label>Valor total da comanda (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="this.dataset.manualTotal='1';updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],['tratadas',`Já tratadas (${handledReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout'||intent==='sair'||intent==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'':replyAppointmentReasonHtml(focus)}${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':suggestionHtml(focus)}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`${confirmReplyButtonHtml(focus)}`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'':replyAppointmentReasonHtml(focus)}${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':suggestionHtml(focus)}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}" onclick="return guardReplyWhatsApp('${c.id}',event)">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`${confirmReplyButtonHtml(focus)}`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -6475,7 +6643,8 @@ function appointmentItemRowHtml(item={},prefix='item'){
 }
 function appointmentItemsEditorHtml(items,prefix='item'){
   const rows=(items&&items.length?items:[{}]).map(i=>appointmentItemRowHtml(i,prefix)).join('');
-  return `<fieldset class="appointment-items" data-prefix="${prefix}" style="border:1px solid #d8e2d8;border-radius:12px;margin:10px 0;padding:10px"><legend>Itens da comanda</legend><p class="muted" style="margin:0 0 6px">Adicione corte, barba, combo ou produto. O total entra uma vez só na receita.</p><div class="appointment-item-rows">${rows}</div><button type="button" class="secondary" onclick="addAppointmentItemRow(this)">+ Adicionar item</button> <strong>Total dos itens: <span class="appointment-items-total">R$ 0,00</span></strong></fieldset>`;
+  const initialTotal=(items||[]).reduce((sum,i)=>sum+Math.max(1,Number(i.quantity||1))*Math.max(0,Number(i.unit_value_cents||0)),0);
+  return `<fieldset class="appointment-items" data-prefix="${prefix}" style="border:1px solid #d8e2d8;border-radius:12px;margin:10px 0;padding:10px"><legend>Itens da comanda</legend><p class="muted" style="margin:0 0 6px">Adicione corte, barba, combo ou produto. O total entra uma vez só na receita; desconto pode ser digitado no valor total.</p><div class="appointment-item-rows">${rows}</div><button type="button" class="secondary" onclick="addAppointmentItemRow(this)">+ Adicionar item</button> <strong>Total dos itens: <span class="appointment-items-total">${money(initialTotal)}</span></strong></fieldset>`;
 }
 function addAppointmentItemRow(btn){const box=btn.closest('.appointment-items');box.querySelector('.appointment-item-rows').insertAdjacentHTML('beforeend',appointmentItemRowHtml({},box.dataset.prefix||'item'));syncAppointmentItemsTotal(btn);}
 function removeAppointmentItemRow(btn){const box=btn.closest('.appointment-items');const rows=box.querySelectorAll('.appointment-item-row');if(rows.length<=1){rows[0].querySelectorAll('input').forEach(i=>i.value=i.name.endsWith('_quantity')?'1':'');}else btn.closest('.appointment-item-row').remove();syncAppointmentItemsTotal(btn);}
@@ -6499,7 +6668,7 @@ function syncAppointmentItemsTotal(el){
   const read=readAppointmentItems(form,box.dataset.prefix||'item');
   const total=box.querySelector('.appointment-items-total');if(total)total.textContent=money(read.totalCents);
   const value=form.querySelector('[name="value"]');
-  if(value&&read.items.length){value.value=(read.totalCents/100).toFixed(2).replace('.',',');if(value.id==='appointmentValue')updateAppointmentDepositHint(value.value);}
+  if(value&&read.items.length&&value.dataset.manualTotal!=='1'){value.value=(read.totalCents/100).toFixed(2).replace('.',',');if(value.id==='appointmentValue')updateAppointmentDepositHint(value.value);}
 }
 async function saveAppointmentItems(appointmentId,items){
   if(!appointmentId||!items.length)return {error:null};
@@ -6569,7 +6738,8 @@ async function confirmAppointment(e){
   if(errEl)errEl.textContent='';
   const itemRead=readAppointmentItems(e.target,'item');
   if(itemRead.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=itemRead.error;return;}
-  if(itemRead.items.length)parsed.cents=itemRead.totalCents;
+  // Valor total digitado é a receita: desconto no total vale e item com
+  // preço 0 não zera a comanda. Itens detalham, não sobrescrevem o total.
   const closed=String(f.get('outcome')||'agendado')==='fechado';
   const now=new Date().toISOString();
   // Comanda fechada nasce atendida com carimbo: é isso que faz o valor
@@ -6606,7 +6776,7 @@ function appointmentResultsHtml(){
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const closed=isClosedAppointment(a);const service=isServiceRegistrationAppointment(a);const closing=String(state.closingAppointmentId||'')===String(a.id);
     const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
     const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
-    const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px">${appointmentItemsEditorHtml(appointmentItemsFor(a.id).length?appointmentItemsFor(a.id):[{name:a.service_name||'Serviço',category:'servico',quantity:1,unit_value_cents:a.revenue_cents}],'close_item')}<label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
+    const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px">${appointmentItemsEditorHtml(appointmentItemsFor(a.id).length?appointmentItemsFor(a.id):[{name:a.service_name||'Serviço',category:'servico',quantity:1,unit_value_cents:a.revenue_cents}],'close_item')}<label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}" oninput="this.dataset.manualTotal='1'"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
     return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${appointmentItemsSummaryHtml(a)}${closeForm}${reviewPanelHtml(a,byId[a.contact_id])}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button type="button" class="secondary" aria-expanded="${reviewPanelState&&String(reviewPanelState.appointmentId)===String(a.id)?'true':'false'}" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma comanda neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -6698,7 +6868,8 @@ async function closeAppointment(e,id){
   if(parsed.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=parsed.error;document.getElementById('closeValue-'+id)?.focus();return;}
   const itemRead=readAppointmentItems(e.target,'close_item');
   if(itemRead.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=itemRead.error;return;}
-  if(itemRead.items.length)parsed.cents=itemRead.totalCents;
+  // Valor total digitado é a receita: desconto no total vale e item com
+  // preço 0 não zera a comanda. Itens detalham, não sobrescrevem o total.
   if(errEl)errEl.textContent='';
   const now=new Date().toISOString();
   const destination=isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
@@ -6829,7 +7000,7 @@ function openReviewWhatsApp(id,event){
     return false;
   };
   if(digits(phone).length<10) return block('Cliente sem telefone válido. Confira o telefone do cliente antes de abrir o WhatsApp.');
-  const consent=String(contact?.consent_status||'').toLowerCase();
+  const consent=contact&&personOptedOut(contact)?'optout':String(contact?.consent_status||'').toLowerCase();
   if(consent!=='autorizado'){
     return block(consent==='optout'
       ? 'Esse cliente pediu SAIR. Não chame — quem pediu SAIR fica fora de tudo.'
@@ -6839,7 +7010,7 @@ function openReviewWhatsApp(id,event){
     ? loadScheduledCalls().find(x=>String(x.id)===String(reviewPanelState.scheduledId))
     : null;
   const {safety,allowance}=antiBanAllowance(null);
-  if(safety.paused) return block(safety.message);
+  if(safety.paused) return block(safety.message+' Para liberar depois de revisar: ⚙️ → Proteção do número.');
   if(allowance.remainingToday<=0&&item?.sent_recorded_date!==scheduledTodayKey()){
     return block(allowance.message||'Limite de chamadas de hoje atingido. Continue amanhã para proteger seu número.');
   }
@@ -7793,10 +7964,11 @@ function subscriptionSettingsHtml(){
 }
 
 function antiBanSettingsHtml(){
-  const {limits,usage}=antiBanAllowance(null);
+  const {limits,usage,safety}=antiBanAllowance(null);
   const s=limits.settings;
   return `<form class="card" style="margin:16px 0" onsubmit="saveAntiBanSettings(event)"><h2>🛡️ Proteção do seu número</h2>
   <p class="muted">Limite de hoje: <strong>${limits.dailyLimit}/dia</strong> (${esc(limits.warmup.label)}; ${usage.sentToday} enviada(s), ${usage.pending} na fila). Só autorizado entra, sempre.</p>
+  ${safety.paused?`<p><strong>⏸️ ${esc(safety.message)}</strong></p><button type="button" onclick="resumeAntiBan('')">Revisei mensagem e base — continuar com cuidado</button>`:''}
   <div class="split">
     <label>Limite de chamadas por dia (máx. 100)<input name="daily_limit" type="number" min="5" max="100" step="1" value="${s.dailyLimit}"></label>
     <label>Intervalo mínimo por cliente (dias)<input name="cooldown_days" type="number" min="7" max="60" step="1" value="${s.cooldownDays}"></label>
@@ -7807,7 +7979,7 @@ function antiBanSettingsHtml(){
 function saveAntiBanSettings(e){
   e.preventDefault(); if(previewWriteBlocked())return;
   const f=new FormData(e.target);
-  const clean=saveAntiBanSettings({dailyLimit:f.get('daily_limit'),cooldownDays:f.get('cooldown_days'),batchLimit:f.get('batch_limit')});
+  const clean=persistAntiBanSettings({dailyLimit:f.get('daily_limit'),cooldownDays:f.get('cooldown_days'),batchLimit:f.get('batch_limit')});
   campaignBatchLimit=clean.batchLimit;
   notify('Proteção salva: até '+clean.dailyLimit+' chamadas/dia (respeitando o aquecimento), lote de '+clean.batchLimit+' e '+clean.cooldownDays+' dias entre chamadas para o mesmo cliente.');
   render();

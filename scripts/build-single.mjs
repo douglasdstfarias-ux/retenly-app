@@ -39,7 +39,24 @@ function build(fnName) {
   const npmImports = [];
   const shared = [];
   const body = [];
-  for (const line of lines.slice(i)) {
+  for (let li = i; li < lines.length; li++) {
+    const line = lines[li];
+    // Import de _shared pode vir em várias linhas (import {\n a,\n} from ...)
+    if (/^import \{$/.test(line.trim())) {
+      let block = line;
+      while (li + 1 < lines.length && !/from "\.\.\/_shared\/[\w-]+\.ts";$/.test(lines[li])) {
+        li++;
+        block += "\n" + lines[li];
+      }
+      const m = block.match(/from "\.\.\/_shared\/([\w-]+)\.ts";$/);
+      if (m) {
+        const rel = `supabase/functions/_shared/${m[1]}.ts`;
+        if (!shared.some((s) => s.rel === rel)) shared.push({ rel, name: m[1] });
+        continue;
+      }
+      body.push(block);
+      continue;
+    }
     const sharedImport = line.match(/^import .* from "\.\.\/_shared\/([\w-]+)\.ts";$/);
     if (sharedImport) {
       const rel = `supabase/functions/_shared/${sharedImport[1]}.ts`;

@@ -11,6 +11,11 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { normalizePhoneBR } from "../_shared/classify.ts";
+import {
+  checkAutomationContact,
+  consumeAutomationMessage,
+  refundAutomationMessage,
+} from "../_shared/automation-guard.ts";
 
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -39,22 +44,24 @@ Deno.serve(async (req) => {
     return json({ error: "merchant_id, contact_id e template_name são obrigatórios" }, 400);
   }
 
-  const { data: contact } = await supabase
-    .from("contacts")
-    .select("id, phone, consent_status")
-    .eq("id", body.contact_id)
-    .eq("merchant_id", body.merchant_id)
-    .maybeSingle();
-  if (!contact) return json({ error: "contato não encontrado" }, 404);
-  if (contact.consent_status === "optout") {
-    return json({ error: "contato pediu SAIR (opt-out); envio bloqueado" }, 409);
-  }
+  // Só autorizado, SAIR da pessoa (duplicados fora) — no servidor.
+  const checked = await checkAutomationContact(
+    supabase,
+    body.merchant_id,
+    body.contact_id,
+  );
+  if (!checked.ok) return json({ error: checked.error }, checked.status);
+  const contact = checked.contact;
 
   const phoneNumberId = body.phone_number_id || Deno.env.get("WHATSAPP_PHONE_NUMBER_ID");
   const accessToken = Deno.env.get("WHATSAPP_ACCESS_TOKEN");
   if (!phoneNumberId || !accessToken) {
     return json({ error: "WHATSAPP_PHONE_NUMBER_ID/WHATSAPP_ACCESS_TOKEN não configurados" }, 500);
   }
+
+  // Franquia: debita 1 mensagem antes de enviar; sem saldo não envia.
+  const consumed = await consumeAutomationMessage(supabase, body.merchant_id);
+  if (!consumed.ok) return json({ error: consumed.error }, consumed.status);
 
   const parameters: string[] = Array.isArray(body.parameters) ? body.parameters : [];
   const payload = {
@@ -87,7 +94,10 @@ Deno.serve(async (req) => {
     },
   );
   const result = await res.json().catch(() => ({}));
-  if (!res.ok) return json({ error: "Meta recusou o envio", detail: result }, 502);
+  if (!res.ok) {
+    await refundAutomationMessage(supabase, body.merchant_id);
+    return json({ error: "Meta recusou o envio", detail: result }, 502);
+  }
 
   const whatsappMessageId = result.messages?.[0]?.id || null;
   const today = new Date().toISOString().slice(0, 10);
@@ -112,5 +122,5 @@ Deno.serve(async (req) => {
     // A mensagem saiu, mas o registro falhou: devolve o ID para reconciliar.
     return json({ sent: true, whatsapp_message_id: whatsappMessageId, warning: error.message });
   }
-  return json({ sent: true, send_id: send.id, whatsapp_message_id: whatsappMessageId });
+  return json({ sent: true, send_id: send.id, whatsapp_message_id: whatsappMessageId, automation_remaining: consumed.remaining });
 });

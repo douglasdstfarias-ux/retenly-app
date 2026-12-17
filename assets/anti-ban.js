@@ -132,6 +132,11 @@
   function safetyPause(replies, sends, options) {
     const opts = options || {};
     const ack = timeOf(opts.acknowledgedAt) || 0;
+    // Janela de 30 dias: negativa antiga não pausa para sempre. Sem data
+    // conhecida, a resposta não entra na conta (não dá para provar que é
+    // recente) — o ack da revisão continua zerando o que veio antes.
+    const now = opts.now || Date.now();
+    const windowStart = now - 30 * DAY;
     const sendCampaign = new Map((sends || []).map((s) => [s.id, s.campaign_id]));
     const relevant = (replies || [])
       .filter((r) => {
@@ -140,7 +145,7 @@
           if (cid && cid !== opts.campaignId) return false;
         }
         const t = timeOf(r.created_at);
-        return t === null || t > ack;
+        return t !== null && t > ack && t >= windowStart;
       })
       .slice()
       .sort((a, b) => (timeOf(a.created_at) || 0) - (timeOf(b.created_at) || 0));
@@ -150,8 +155,12 @@
       streak = negativeIntent(r.intent) ? streak + 1 : 0;
       if (streak > maxStreak) maxStreak = streak;
     });
-    const sentCount = (sends || []).filter((s) => isSentStatus(s.status) &&
-      (!opts.campaignId || s.campaign_id === opts.campaignId)).length;
+    const sentCount = (sends || []).filter((s) => {
+      if (!isSentStatus(s.status)) return false;
+      if (opts.campaignId && s.campaign_id !== opts.campaignId) return false;
+      const t = sendTime(s);
+      return t !== null && t > ack && t >= windowStart;
+    }).length;
     const base = Math.max(relevant.length, Math.min(sentCount, relevant.length * 4));
     const sairRate = base ? sair / base : 0;
     const reasons = [];

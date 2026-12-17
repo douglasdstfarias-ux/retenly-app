@@ -251,9 +251,30 @@ assert.match(migration022, /can_access_merchant\(merchant_id\)/, "policy pelo ne
 assert.match(index, /Itens da comanda/, "editor de itens visível");
 assert.match(index, /\+ Adicionar item/, "adicionar item tocável");
 assert.match(index, /Total dos itens:/, "total visível");
-assert.match(index, /if\(itemRead\.items\.length\)parsed\.cents=itemRead\.totalCents;/, "total dos itens vira revenue uma vez");
+assert.doesNotMatch(index, /parsed\.cents=itemRead\.totalCents/, "item zerado/desconto no total não sobrescreve a receita digitada");
 assert.match(index, /saveAppointmentItems\(data\.id,itemRead\.items\)/, "itens gravam ligados à comanda nova");
 assert.match(index, /saveAppointmentItems\(id,itemRead\.items\)/, "itens gravam ao fechar");
 assert.match(index, /conta uma vez/, "resumo explica receita única");
 assert.match(index, /from\('appointment_items'\)\.select/, "itens carregam com fallback");
 console.log("comanda-multi-itens-022: ok");
+
+// Críticos .29: proteção salva, SAIR da pessoa, franquia servidor, anti-ban.
+assert.match(index, /function persistAntiBanSettings\(next\)/, "persistência da proteção sem colisão de nome");
+assert.match(index, /const clean=persistAntiBanSettings\(/, "form da proteção chama a persistência");
+assert.doesNotMatch(index, /const clean=saveAntiBanSettings\(/, "handler não chama a si mesmo");
+assert.match(index, /function applyPersonOptout\(contacts\)/, "SAIR propaga para duplicados");
+assert.match(index, /function personOptedOut\(contactOrPhone/, "SAIR é da pessoa");
+assert.match(index, /personOptedOut\(r\.phone\)/, "importação não recria quem pediu SAIR");
+assert.match(index, /function recordAntiBanOpen\(contact,message,kind\)/, "abertura de WhatsApp conta no anti-ban");
+assert.match(index, /guardReplyWhatsApp\('/, "responder na lista conta e bloqueia SAIR");
+assert.match(index, /queueOpenedIds\(\)/, "abrir fila acima do teto bloqueia");
+assert.match(index, /resumeAntiBan\(''\)/, "pausa tem saída na tela de proteção");
+const migration024 = readFileSync(new URL("../supabase/migrations/024_franquia_automacao_debito.sql", import.meta.url), "utf8");
+assert.match(migration024, /consume_automation_message/, "débito atômico da franquia");
+assert.match(migration024, /sem_saldo/, "sem saldo bloqueia");
+assert.match(migration024, /revoke all on function public\.consume_automation_message\(uuid\) from public, anon, authenticated/, "só servidor debita");
+const kapsoSend = readFileSync(new URL("../supabase/functions/kapso-send/index.ts", import.meta.url), "utf8");
+assert.match(kapsoSend, /checkAutomationContact/, "kapso-send só autorizado/SAIR pessoa");
+assert.match(kapsoSend, /consumeAutomationMessage/, "kapso-send debita antes de enviar");
+assert.match(kapsoSend, /refundAutomationMessage/, "kapso-send estorna se provedor recusar");
+console.log("criticos-029: ok");

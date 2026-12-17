@@ -1112,6 +1112,144 @@ async function generateSuggestedReply(
   }
 }
 
+// ===== _shared/automation-guard.ts (embutido) =====
+// Retenly — guarda de envio da automação (servidor).
+// Regras que NÃO dependem da tela: só autorizado recebe (pendente e
+// SAIR bloqueiam), SAIR vale para a pessoa (duplicado com/sem 9 fora) e
+// franquia debita antes de enviar — sem saldo, sem envio. Se a RPC da
+// migration 024 não existir, falha fechado: nunca automação ilimitada.
+
+function personPhoneKey(phone: unknown): string {
+  let d = String(phone || "").replace(/\D/g, "");
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  if (d.length === 11 && d[2] === "9") d = d.slice(0, 2) + d.slice(3);
+  return d.length >= 10 ? d : "";
+}
+
+function phoneTail(phone: unknown): string {
+  let d = String(phone || "").replace(/\D/g, "");
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  return d.length >= 8 ? d.slice(-8) : "";
+}
+
+function isShortPhone(phone: unknown): boolean {
+  let d = String(phone || "").replace(/\D/g, "");
+  if (d.length > 11 && d.startsWith("55")) d = d.slice(2);
+  return d.length >= 8 && d.length <= 9;
+}
+
+function samePersonPhone(a: unknown, b: unknown): boolean {
+  const ka = personPhoneKey(a);
+  const kb = personPhoneKey(b);
+  if (ka && kb) return ka === kb;
+  if (isShortPhone(a) || isShortPhone(b)) {
+    const ta = phoneTail(a);
+    return !!ta && ta === phoneTail(b);
+  }
+  return false;
+}
+
+interface AutomationContact {
+  id: string;
+  phone: string;
+  consent_status: string | null;
+}
+
+// deno-lint-ignore no-explicit-any
+type SupabaseLike = any;
+
+async function checkAutomationContact(
+  supabase: SupabaseLike,
+  merchantId: string,
+  contactId: string,
+): Promise<
+  | { ok: true; contact: AutomationContact }
+  | { ok: false; status: number; error: string }
+> {
+  const { data: contact } = await supabase
+    .from("contacts")
+    .select("id, phone, consent_status")
+    .eq("id", contactId)
+    .eq("merchant_id", merchantId)
+    .maybeSingle();
+  if (!contact) return { ok: false, status: 404, error: "contato não encontrado" };
+
+  // SAIR da pessoa: qualquer duplicado (com/sem 9, sem DDD) em opt-out
+  // bloqueia o envio para todos os cadastros dela.
+  const { data: siblings } = await supabase
+    .from("contacts")
+    .select("id, phone, consent_status")
+    .eq("merchant_id", merchantId)
+    .eq("consent_status", "optout");
+  const optedOut = (siblings || []).some((c: AutomationContact) =>
+    samePersonPhone(c.phone, contact.phone)
+  );
+  if (optedOut || contact.consent_status === "optout") {
+    return {
+      ok: false,
+      status: 409,
+      error: "contato pediu SAIR (opt-out); envio bloqueado",
+    };
+  }
+  if (contact.consent_status !== "autorizado") {
+    return {
+      ok: false,
+      status: 409,
+      error: "autorização pendente; só autorizado recebe automação",
+    };
+  }
+  return { ok: true, contact };
+}
+
+async function consumeAutomationMessage(
+  supabase: SupabaseLike,
+  merchantId: string,
+): Promise<
+  | { ok: true; remaining: number }
+  | { ok: false; status: number; error: string }
+> {
+  const { data, error } = await supabase.rpc("consume_automation_message", {
+    p_merchant_id: merchantId,
+  });
+  if (error) {
+    // Migration 024 ainda não executada ou RPC indisponível: falha
+    // fechado. Enviar sem debitar seria automação ilimitada.
+    return {
+      ok: false,
+      status: 503,
+      error:
+        "franquia de automação não ativada no servidor (migration 024); envio bloqueado",
+    };
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row?.allowed) {
+    const reason = row?.reason || "sem_saldo";
+    return {
+      ok: false,
+      status: 402,
+      error: reason === "plano_sem_automacao"
+        ? "plano sem automação; envio bloqueado"
+        : reason === "sem_assinatura"
+        ? "sem assinatura de automação; envio bloqueado"
+        : "saldo de mensagens de automação esgotado; envio bloqueado",
+    };
+  }
+  return { ok: true, remaining: Number(row.remaining || 0) };
+}
+
+async function refundAutomationMessage(
+  supabase: SupabaseLike,
+  merchantId: string,
+): Promise<void> {
+  try {
+    await supabase.rpc("refund_automation_message", {
+      p_merchant_id: merchantId,
+    });
+  } catch (_e) {
+    // Estorno é best-effort; o débito registrado no livro permite ajuste.
+  }
+}
+
 // ===== kapso-send/index.ts =====
 const supabase = createClient(
   Deno.env.get("SUPABASE_URL")!,
@@ -1144,22 +1282,24 @@ Deno.serve(async (req) => {
     );
   }
 
-  const { data: contact } = await supabase
-    .from("contacts")
-    .select("id, phone, consent_status")
-    .eq("id", body.contact_id)
-    .eq("merchant_id", body.merchant_id)
-    .maybeSingle();
-  if (!contact) return json({ error: "contato não encontrado" }, 404);
-  if (contact.consent_status === "optout") {
-    return json({ error: "contato pediu SAIR (opt-out); envio bloqueado" }, 409);
-  }
+  // Só autorizado, SAIR da pessoa (duplicados fora) — no servidor.
+  const checked = await checkAutomationContact(
+    supabase,
+    body.merchant_id,
+    body.contact_id,
+  );
+  if (!checked.ok) return json({ error: checked.error }, checked.status);
+  const contact = checked.contact;
 
   const phoneNumberId = body.phone_number_id || Deno.env.get("KAPSO_PHONE_NUMBER_ID");
   const apiKey = Deno.env.get("KAPSO_API_KEY");
   if (!phoneNumberId || !apiKey) {
     return json({ error: "KAPSO_PHONE_NUMBER_ID/KAPSO_API_KEY não configurados" }, 500);
   }
+
+  // Franquia: debita 1 mensagem antes de enviar; sem saldo não envia.
+  const consumed = await consumeAutomationMessage(supabase, body.merchant_id);
+  if (!consumed.ok) return json({ error: consumed.error }, consumed.status);
 
   const parameters: string[] = Array.isArray(body.parameters) ? body.parameters : [];
   const payload = body.text
@@ -1196,7 +1336,10 @@ Deno.serve(async (req) => {
     },
   );
   const result = await res.json().catch(() => ({}));
-  if (!res.ok) return json({ error: "Kapso recusou o envio", detail: result }, 502);
+  if (!res.ok) {
+    await refundAutomationMessage(supabase, body.merchant_id);
+    return json({ error: "Kapso recusou o envio", detail: result }, 502);
+  }
 
   const whatsappMessageId = result.messages?.[0]?.id || null;
   const today = new Date().toISOString().slice(0, 10);
@@ -1221,5 +1364,5 @@ Deno.serve(async (req) => {
   if (error) {
     return json({ sent: true, whatsapp_message_id: whatsappMessageId, warning: error.message });
   }
-  return json({ sent: true, send_id: send.id, whatsapp_message_id: whatsappMessageId });
+  return json({ sent: true, send_id: send.id, whatsapp_message_id: whatsappMessageId, automation_remaining: consumed.remaining });
 });

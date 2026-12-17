@@ -63,4 +63,10 @@ assert.equal(AB.safetyPause(repliesOk, [], {}).paused, false);
 // revisão confirmada zera a conta antiga
 assert.equal(AB.safetyPause(repliesSair, [], { acknowledgedAt: iso(now + 1000) }).paused, false);
 
+// negativas antigas (100 dias) não pausam para sempre
+const repliesOld = ['nao_agora', 'motivo', 'sair'].map((intent, i) => ({ intent, created_at: iso(now - (100 + i) * day) }));
+assert.equal(AB.safetyPause(repliesOld, [], { now }).paused, false);
+const repliesOldSair = [0, 1, 2].map((i) => ({ intent: 'sair', created_at: iso(now - (40 + i) * day) }));
+assert.equal(AB.safetyPause(repliesOldSair, [], { now }).paused, false);
+
 console.log('anti-ban: todos os testes passaram');

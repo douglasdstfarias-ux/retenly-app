@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.15">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.16">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.15"></script>
-<script src="assets/service-cycles.js?v=20261217.15"></script>
-<script src="assets/version-check.js?v=20261217.15"></script>
-<script src="assets/anti-ban.js?v=20261217.15"></script>
+<script src="assets/supabase.js?v=20261217.16"></script>
+<script src="assets/service-cycles.js?v=20261217.16"></script>
+<script src="assets/version-check.js?v=20261217.16"></script>
+<script src="assets/anti-ban.js?v=20261217.16"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.15";
+window.RETENLY_VERSION = "20261217.16";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1727,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.15');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.16');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';

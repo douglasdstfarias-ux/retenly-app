@@ -633,4 +633,49 @@ assert.deepEqual(
   assert.equal(none.returnStatus,"sem_historico");
 }
 
+
+// ---- P2 recorrência individual: ritmo pessoal antes do ciclo ----------
+{
+  const contact={id:"p1",name:"João",phone:"5581999998888",consent_status:"autorizado",last_service:"Corte",last_visit_date:"2026-11-26"};
+  const dup={...contact,id:"p1-dup",phone:"81999998888"};
+  const appts=[
+    {id:"p-a1",contact_id:"p1",status:"realizado",service_name:"Corte",revenue_cents:3000,completed_at:"2026-10-15T12:00:00Z"},
+    {id:"p-a2",contact_id:"p1",status:"realizado",service_name:"Corte",revenue_cents:3000,completed_at:"2026-11-05T12:00:00Z"},
+    {id:"p-a3",contact_id:"p1",status:"realizado",service_name:"Corte",revenue_cents:3000,completed_at:"2026-11-26T12:00:00Z"},
+  ];
+  // Ritmo 21d, margem 4: em 17/12 faz 21d = vencendo (na época), mesmo
+  // que o ciclo do segmento do corte seja maior.
+  const rows=buildServiceReturns([contact,dup],{today:"2026-12-17",segment:"barbearia",appointments:appts,history:[]});
+  assert.equal(rows.length,1); // duplicado não repete na lista
+  assert.equal(rows[0].ret.source,"ritmo_pessoal");
+  assert.equal(rows[0].ret.cycleDays,21);
+  assert.equal(rows[0].ret.marginDays,4);
+  assert.equal(rows[0].ret.status,"vencendo");
+  // Depois da janela (26/12 = 30d > 21+4): vencido pelo ritmo.
+  const late=buildServiceReturns([contact],{today:"2026-12-26",segment:"barbearia",appointments:appts,history:[]});
+  assert.equal(late[0].ret.status,"vencido");
+  assert.equal(late[0].ret.overdueDays,5);
+  // Antes da janela (10/12 = 14d < 21-4): em dia.
+  const early=buildServiceReturns([contact],{today:"2026-12-10",segment:"barbearia",appointments:appts,history:[]});
+  assert.equal(early[0].ret.status,"em_dia");
+  // Mensagem cita o ritmo dele, na linguagem do segmento.
+  const msg=serviceReturnMessage(contact,rows[0].ret,{segment:"barbearia",business_name:"Barbearia Douglas Santos"});
+  assert.match(msg,/costuma voltar a cada 21 dias/);
+  assert.match(msg,/SAIR/);
+  // Sem histórico: cai no ciclo do segmento.
+  const semHist=buildServiceReturns([{...contact,id:"p2",phone:"5581988887777"}],{today:"2026-12-17",segment:"barbearia",appointments:[],history:[]});
+  assert.equal(semHist[0].ret.source,"ciclo_segmento");
+  // Margem mínima de 3 dias em ritmo curto (10d -> margem 3, não 2).
+  const curto={id:"p3",name:"Ana",phone:"5581977776666",consent_status:"autorizado",last_service:"Unhas",last_visit_date:"2026-12-07"};
+  const apptsCurto=[
+    {id:"c-a1",contact_id:"p3",status:"realizado",service_name:"Unhas",revenue_cents:4000,completed_at:"2026-11-17T12:00:00Z"},
+    {id:"c-a2",contact_id:"p3",status:"realizado",service_name:"Unhas",revenue_cents:4000,completed_at:"2026-11-27T12:00:00Z"},
+    {id:"c-a3",contact_id:"p3",status:"realizado",service_name:"Unhas",revenue_cents:4000,completed_at:"2026-12-07T12:00:00Z"},
+  ];
+  const rowsCurto=buildServiceReturns([curto],{today:"2026-12-17",segment:"salao",appointments:apptsCurto,history:[]});
+  assert.equal(rowsCurto[0].ret.cycleDays,10);
+  assert.equal(rowsCurto[0].ret.marginDays,3);
+  assert.equal(rowsCurto[0].ret.status,"vencendo");
+}
+
 console.log("service-cycles: todos os testes passaram");

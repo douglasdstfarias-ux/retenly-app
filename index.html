@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.18">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.19">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.18"></script>
-<script src="assets/service-cycles.js?v=20261217.18"></script>
-<script src="assets/version-check.js?v=20261217.18"></script>
-<script src="assets/anti-ban.js?v=20261217.18"></script>
+<script src="assets/supabase.js?v=20261217.19"></script>
+<script src="assets/service-cycles.js?v=20261217.19"></script>
+<script src="assets/version-check.js?v=20261217.19"></script>
+<script src="assets/anti-ban.js?v=20261217.19"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.18";
+window.RETENLY_VERSION = "20261217.19";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1728,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.18');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.19');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2961,7 +2961,7 @@ function homeReturnRows(){
       .filter(x=>(x.ret.status==='vencido'||x.ret.status==='vencendo')&&!recentReplyEngagement(x.contact))
       .forEach(({contact:c,ret})=>{
         if(seen.has(String(c.id))) return; seen.add(String(c.id));
-        rows.push({contact:c,reason:`${ret.serviceName} · ${ret.status==='vencido'?'vencido há '+ret.overdueDays+' dia(s)':'vence em '+ret.dueInDays+' dia(s)'}`,
+        rows.push({contact:c,reason:`${ret.serviceName} · ${ret.source==='ritmo_pessoal'?'ritmo dele a cada '+ret.cycleDays+' dias · ':''}${ret.status==='vencido'?'passou do ritmo há '+ret.overdueDays+' dia(s)':'chegando no ritmo'}`,
           message:lib.serviceReturnMessage(c,ret,state.merchant)});
       });
   }
@@ -3019,8 +3019,8 @@ function serviceReturnsData(){
   return lib.buildServiceReturns(state.contacts,{history:state.serviceHistory,appointments:state.appointments,segment:state.merchant?.segment});
 }
 function serviceReturnStatusBadge(ret){
-  if(ret.status==='vencido') return `<span class="badge hot">vencido há ${ret.overdueDays} dia(s)</span>`;
-  if(ret.status==='vencendo') return `<span class="badge warn-badge">vence em ${ret.dueInDays} dia(s)</span>`;
+  if(ret.status==='vencido') return `<span class="badge hot">${ret.source==='ritmo_pessoal'?'passou do ritmo':'vencido'} há ${ret.overdueDays} dia(s)</span>`;
+  if(ret.status==='vencendo') return `<span class="badge warn-badge">${ret.source==='ritmo_pessoal'?'na época do ritmo dele':'vence em '+ret.dueInDays+' dia(s)'}</span>`;
   return `<span class="badge ok">em dia · volta em ${ret.dueInDays} dia(s)</span>`;
 }
 function serviceFormFieldError(field){
@@ -3270,7 +3270,7 @@ function serviceReturnsHtml(){
         ${serviceReturnStatusBadge(ret)}
         <span>${esc(ret.serviceName)}${ret.professional?' com '+esc(ret.professional):''}</span>
         <span>último em ${esc(String(ret.lastDate).split('-').reverse().join('/'))} · há ${ret.daysSince} dia(s)</span>
-        <span>ciclo de ${ret.cycleDays} dias · chamada: ${esc(ret.cycle.returnLabel)}</span>
+        <span>${ret.source==='ritmo_pessoal'?'ritmo dele: volta a cada '+ret.cycleDays+' dias (±'+ret.marginDays+')':'ciclo do segmento: '+ret.cycleDays+' dias'} · chamada: ${esc(ret.cycle.returnLabel)}</span>
       </div>
     </div>
     <div class="return-actions">
@@ -3279,7 +3279,7 @@ function serviceReturnsHtml(){
   </div>`).join('');
   const profile=lib.resolveSegmentProfile(state.merchant?.segment);
   return `<div class="card" style="margin-top:16px"><h2>Retornos por serviço</h2>
-  <p class="muted">${esc(profile.label)} · ${vencidos} vencido(s) · ${vencendo} vencendo em até 7 dias. Só autorizados.</p>
+  <p class="muted">${esc(profile.label)} · ${vencidos} vencido(s) · ${vencendo} vencendo. Ritmo pessoal manda antes do ciclo do segmento. Só autorizados.</p>
   ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço abaixo.</p>'}
   ${registerServiceFormHtml()}
   </div>`;

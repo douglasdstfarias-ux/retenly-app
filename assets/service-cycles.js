@@ -406,9 +406,39 @@
           enriched = Object.assign({}, enriched, { professional_name: appt.professional });
         }
         var ret = serviceReturnStatus(enriched, today, options.segment);
-        return ret ? { contact: enriched, ret: ret } : null;
+        if (!ret) return null;
+        // P2: ritmo pessoal manda antes do ciclo do segmento. Com
+        // histórico real (2+ visitas), a janela é mediana ±20% (mín. 3d):
+        // vencendo dentro da janela, vencido depois dela.
+        var prof = clientProfile(c, options.appointments || [], options.history || [], contacts || [], { today: today });
+        if (prof && prof.intervalDays && prof.lastVisitDate) {
+          var margin = Math.max(3, Math.round(prof.intervalDays * 0.2));
+          var daysSince = daysBetween(prof.lastVisitDate, today);
+          if (daysSince !== null && daysSince >= 0) {
+            ret = Object.assign({}, ret, {
+              source: 'ritmo_pessoal',
+              cycleDays: prof.intervalDays,
+              segmentCycleDays: ret.cycleDays,
+              marginDays: margin,
+              intervalConfidence: prof.intervalConfidence,
+              lastDate: prof.lastVisitDate,
+              daysSince: daysSince,
+              dueInDays: prof.intervalDays - daysSince,
+              overdueDays: Math.max(0, daysSince - (prof.intervalDays + margin)),
+              status: daysSince > prof.intervalDays + margin ? 'vencido'
+                : daysSince >= prof.intervalDays - margin ? 'vencendo' : 'em_dia'
+            });
+          }
+        } else {
+          ret = Object.assign({}, ret, { source: 'ciclo_segmento', marginDays: 7 });
+        }
+        return { contact: enriched, ret: ret };
       })
       .filter(Boolean)
+      .filter(function (row, idx, arr) {
+        var key = phonePersonKey(row.contact.phone) || ('id:' + row.contact.id);
+        return arr.findIndex(function (r) { return (phonePersonKey(r.contact.phone) || ('id:' + r.contact.id)) === key; }) === idx;
+      })
       .sort(function (a, b) {
         return STATUS_RANK[a.ret.status] - STATUS_RANK[b.ret.status]
           || b.ret.overdueDays - a.ret.overdueDays
@@ -471,8 +501,11 @@
     } else {
       callToAction = 'que tal agendar ' + returnLabel + ' essa semana?';
     }
+    var rhythm = ret.source === 'ritmo_pessoal'
+      ? ' Você costuma voltar a cada ' + ret.cycleDays + ' dias, então já está na sua época.'
+      : '';
     return 'Oi, ' + first + '!' + business
-      + ' Já faz ' + timePhrase(ret.daysSince) + ' ' + possessive + ' ' + serviceLabel + professional
+      + ' Já faz ' + timePhrase(ret.daysSince) + ' ' + possessive + ' ' + serviceLabel + professional + '.' + rhythm
       + ' — ' + callToAction
       + ' Responde ' + (merchant.booking_keyword || 'QUERO') + ' que eu te passo os horários.' + booking
       + ' Se preferir não receber, é só responder ' + (merchant.optout_keyword || 'SAIR') + '.';

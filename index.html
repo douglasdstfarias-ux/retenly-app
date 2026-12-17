@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.27">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.28">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.27"></script>
-<script src="assets/service-cycles.js?v=20261217.27"></script>
-<script src="assets/version-check.js?v=20261217.27"></script>
-<script src="assets/anti-ban.js?v=20261217.27"></script>
+<script src="assets/supabase.js?v=20261217.28"></script>
+<script src="assets/service-cycles.js?v=20261217.28"></script>
+<script src="assets/version-check.js?v=20261217.28"></script>
+<script src="assets/anti-ban.js?v=20261217.28"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.27";
+window.RETENLY_VERSION = "20261217.28";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1794,7 +1794,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.27');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.28');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -6597,6 +6597,7 @@ async function confirmAppointment(e){
     :'Horário/pedido confirmado. O valor é previsto — a receita entra ao fechar a comanda em Resultados.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''))+recoveredMarkWarning(mark));
 }
 let appointmentListState={query:'',status:'todos',limit:10};
+let reviewPanelState=null;
 function appointmentResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const q=appointmentListState.query;
@@ -6606,7 +6607,7 @@ function appointmentResultsHtml(){
     const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
     const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
     const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px">${appointmentItemsEditorHtml(appointmentItemsFor(a.id).length?appointmentItemsFor(a.id):[{name:a.service_name||'Serviço',category:'servico',quantity:1,unit_value_cents:a.revenue_cents}],'close_item')}<label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
-    return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${appointmentItemsSummaryHtml(a)}${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
+    return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${appointmentItemsSummaryHtml(a)}${closeForm}${reviewPanelHtml(a,byId[a.contact_id])}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button type="button" class="secondary" aria-expanded="${reviewPanelState&&String(reviewPanelState.appointmentId)===String(a.id)?'true':'false'}" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma comanda neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -6730,17 +6731,190 @@ async function updateAppointment(id,status){
   await loadMerchantData(state.merchant.id);render();
   notify(status==='confirmado'?'Horário confirmado. O valor continua previsto — a receita entra ao fechar a comanda.':'Agendamento atualizado.');
 }
+function reviewPanelHtml(a,c){
+  const panel=reviewPanelState;
+  if(!panel||String(panel.appointmentId)!==String(a.id)) return '';
+  const id=esc(a.id);
+  if(panel.blocked){
+    return `<div id="reviewPanel-${id}" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+      <p style="margin:0 0 6px"><strong>⭐ Avaliação no Google</strong></p>
+      <p role="alert" style="color:#b3261e;margin:0 0 8px">${esc(panel.error||'Não foi possível abrir a mensagem de avaliação.')}</p>
+      <div class="compact-actions" style="justify-content:flex-start"><button type="button" class="secondary" onclick="closeReviewPanel()">Fechar</button></div>
+    </div>`;
+  }
+  const phone=c?.phone||panel.phone||'';
+  const hasPhone=digits(phone).length>=10;
+  const message=panel.message||'';
+  return `<div id="reviewPanel-${id}" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+    <p style="margin:0 0 6px"><strong>⭐ Avaliação no Google — mensagem pronta</strong></p>
+    <p class="muted" id="reviewPanelNotice-${id}" style="margin:0 0 8px">${esc(panel.notice||'')}</p>
+    <label>Mensagem pronta (pode editar)<textarea id="reviewMessage-${id}" rows="5" aria-describedby="reviewMessageError-${id}" oninput="updateReviewPanelMessage('${id}')">${esc(message)}</textarea></label>
+    <p class="muted" id="reviewMessageError-${id}" role="alert" style="color:#b3261e;margin:4px 0 8px">${esc(panel.error||'')}</p>
+    <div class="compact-actions" style="justify-content:flex-start">
+      ${hasPhone?`<a class="btn" id="reviewWhats-${id}" ${waAttrs()} href="${waLink(phone,softenOptoutFooter(message))}" onclick="return openReviewWhatsApp('${id}',event)">Abrir WhatsApp</a>`:`<button type="button" disabled title="Cliente sem telefone válido">Abrir WhatsApp</button>`}
+      ${panel.scheduledPending?`<button type="button" class="secondary" onclick="saveReviewPanelMessage('${id}')">Salvar mensagem</button>`:''}
+      <button type="button" class="secondary" onclick="closeReviewPanel()">Fechar</button>
+    </div>
+  </div>`;
+}
+function showReviewPanel(){
+  refreshAppointmentResults();
+  setTimeout(()=>{
+    const panel=reviewPanelState&&document.getElementById('reviewPanel-'+reviewPanelState.appointmentId);
+    panel?.scrollIntoView({behavior:'smooth',block:'center'});
+    const textarea=reviewPanelState&&document.getElementById('reviewMessage-'+reviewPanelState.appointmentId);
+    textarea?.focus({preventScroll:true});
+  },0);
+}
+function closeReviewPanel(){
+  reviewPanelState=null;
+  refreshAppointmentResults();
+}
+function reviewPanelContact(){
+  const a=state.appointments.find(x=>String(x.id)===String(reviewPanelState?.appointmentId||''));
+  return a?state.contacts.find(c=>String(c.id)===String(a.contact_id)):null;
+}
+function updateReviewPanelMessage(id){
+  if(!reviewPanelState||String(reviewPanelState.appointmentId)!==String(id)) return;
+  const textarea=document.getElementById('reviewMessage-'+id);
+  const message=String(textarea?.value||'');
+  reviewPanelState.message=message;
+  const errorEl=document.getElementById('reviewMessageError-'+id);
+  if(message.trim()){
+    reviewPanelState.error='';
+    if(errorEl) errorEl.textContent='';
+  }
+  const link=document.getElementById('reviewWhats-'+id);
+  const contact=reviewPanelContact();
+  const phone=contact?.phone||reviewPanelState.phone||'';
+  if(link&&digits(phone).length>=10) link.href=waLink(phone,softenOptoutFooter(message));
+}
+function validateReviewPanelMessage(id){
+  updateReviewPanelMessage(id);
+  const message=String(reviewPanelState?.message||'').trim();
+  const errorEl=document.getElementById('reviewMessageError-'+id);
+  if(message) return message;
+  const error='A mensagem não pode ficar vazia. Escreva o pedido de avaliação antes de salvar ou abrir o WhatsApp.';
+  if(reviewPanelState) reviewPanelState.error=error;
+  if(errorEl) errorEl.textContent=error;
+  document.getElementById('reviewMessage-'+id)?.focus();
+  return '';
+}
+function saveReviewPanelMessage(id){
+  if(previewWriteBlocked()) return;
+  if(!reviewPanelState||String(reviewPanelState.appointmentId)!==String(id)) return;
+  const message=validateReviewPanelMessage(id);
+  if(!message) return;
+  if(reviewPanelState.scheduledPending&&reviewPanelState.scheduledId){
+    updateScheduledCall(reviewPanelState.scheduledId,{message});
+  }
+  reviewPanelState.message=message;
+  const noticeEl=document.getElementById('reviewPanelNotice-'+id);
+  if(noticeEl) noticeEl.textContent='Mensagem salva. A programação continua como estava — não dupliquei.';
+  notify('Mensagem de avaliação salva.');
+}
+function openReviewWhatsApp(id,event){
+  if(previewWriteBlocked()){ if(event) event.preventDefault(); return false; }
+  if(!reviewPanelState||String(reviewPanelState.appointmentId)!==String(id)) return true;
+  const message=validateReviewPanelMessage(id);
+  if(!message){ if(event) event.preventDefault(); return false; }
+  const contact=reviewPanelContact();
+  const phone=contact?.phone||reviewPanelState.phone||'';
+  const errorEl=document.getElementById('reviewMessageError-'+id);
+  const block=(error)=>{
+    reviewPanelState.error=error;
+    if(errorEl) errorEl.textContent=error;
+    if(event) event.preventDefault();
+    notify(error);
+    return false;
+  };
+  if(digits(phone).length<10) return block('Cliente sem telefone válido. Confira o telefone do cliente antes de abrir o WhatsApp.');
+  const consent=String(contact?.consent_status||'').toLowerCase();
+  if(consent!=='autorizado'){
+    return block(consent==='optout'
+      ? 'Esse cliente pediu SAIR. Não chame — quem pediu SAIR fica fora de tudo.'
+      : 'Autorização pendente: confirme que ele autorizou receber mensagens antes de chamar.');
+  }
+  const item=reviewPanelState.scheduledId
+    ? loadScheduledCalls().find(x=>String(x.id)===String(reviewPanelState.scheduledId))
+    : null;
+  const {safety,allowance}=antiBanAllowance(null);
+  if(safety.paused) return block(safety.message);
+  if(allowance.remainingToday<=0&&item?.sent_recorded_date!==scheduledTodayKey()){
+    return block(allowance.message||'Limite de chamadas de hoje atingido. Continue amanhã para proteger seu número.');
+  }
+  // Edição feita aqui vale também para a chamada programada de amanhã.
+  if(item&&String(item.status||'pendente')==='pendente'){
+    updateScheduledCall(item.id,{message});
+    item.message=message;
+  }
+  reviewPanelState.message=message;
+  const link=document.getElementById('reviewWhats-'+id);
+  if(link) link.href=waLink(phone,softenOptoutFooter(message));
+  if(item) recordScheduledSend(item);
+  notify(reviewPanelState.scheduledPending
+    ? 'Mensagem aberta no WhatsApp. A programação de amanhã foi mantida sem duplicar; se enviar agora, marque Feita em Clientes → Chamadas programadas para não repetir.'
+    : 'Mensagem aberta no WhatsApp.');
+  return true;
+}
 function requestReview(id){
   if(previewWriteBlocked()) return;
-  const a=state.appointments.find(x=>x.id===id);
+  const a=state.appointments.find(x=>String(x.id)===String(id));
   const c=state.contacts.find(x=>String(x.id)===String(a?.contact_id));
   const confirmed=isClosedAppointment(a)&&Number(a?.revenue_cents||0)>0;
-  if(!a||!c||!confirmed) return notify('A avaliação é programada depois que o serviço/venda for confirmado com valor.');
+  if(!a) return notify('Comanda não encontrada. Atualize a página e tente de novo.');
+  if(!c||!confirmed){
+    const error=!c
+      ? 'Cliente desta comanda não encontrado. Confira o cadastro antes de pedir avaliação.'
+      : 'A avaliação abre depois que o serviço/venda for confirmado com valor.';
+    reviewPanelState={appointmentId:a.id,blocked:true,error};
+    showReviewPanel();
+    return notify(error);
+  }
   // Botão manual agenda para amanhã mesmo com o automático desligado:
   // foi o comerciante quem pediu, mas continua uma vez por atendimento.
+  // Se já existe programação, ela é mantida e reaproveitada — sem duplicar —
+  // e a mensagem editável abre na hora nesta mesma comanda.
   const review=scheduleGoogleReviewCall({contact:c,serviceName:a.service_name,sourceKey:'appointment:'+a.id,manual:true});
-  render();
-  notify(googleReviewScheduleNotice(review).trim()||'Avaliação no Google não programada.');
+  if(review.reason==='optout'||review.reason==='pendente'){
+    const error=review.reason==='optout'
+      ? 'Esse cliente pediu SAIR. Não chame — quem pediu SAIR fica fora de tudo.'
+      : 'Autorização pendente: confirme que ele autorizou receber mensagens antes de pedir avaliação.';
+    reviewPanelState={appointmentId:a.id,blocked:true,error};
+    showReviewPanel();
+    return notify(error);
+  }
+  if(!review.item){
+    const error='Não consegui abrir a mensagem de avaliação agora. Atualize a página e tente de novo.';
+    reviewPanelState={appointmentId:a.id,blocked:true,error};
+    showReviewPanel();
+    return notify(error);
+  }
+  const item=review.item;
+  const pending=String(item.status||'pendente')==='pendente';
+  const when=String(review.date||item.date)===addDaysToKey(scheduledTodayKey(),1)
+    ? 'amanhã'
+    : 'para '+scheduledDateFull(review.date||item.date);
+  let notice;
+  if(review.created){
+    notice='Programada para '+when+'. Você já pode editar e abrir no WhatsApp agora; se enviar agora, marque Feita em Clientes → Chamadas programadas para não repetir.';
+  }else if(pending){
+    notice='Já estava programada para '+when+' — mantive e não dupliquei. Você já pode editar e abrir no WhatsApp agora; se enviar agora, marque Feita em Clientes → Chamadas programadas para não repetir.';
+  }else{
+    notice='Essa avaliação já estava '+(String(item.status)==='feita'?'marcada como feita':'cancelada')+' — não dupliquei. Você pode editar e abrir a mensagem no WhatsApp agora.';
+  }
+  if(!review.hasLink) notice+=' Cadastre o link de avaliação em ⚙️ → Meu negócio para a mensagem levar direto à página do Google.';
+  reviewPanelState={
+    appointmentId:a.id,
+    scheduledId:item.id,
+    scheduledPending:pending,
+    phone:c.phone||item.phone||'',
+    message:item.message||googleReviewMessage(c,a.service_name),
+    notice,
+    error:digits(c.phone||item.phone||'').length>=10?'':'Cliente sem telefone válido. Confira o telefone do cliente antes de abrir o WhatsApp.'
+  };
+  showReviewPanel();
+  notify('Mensagem de avaliação aberta nesta comanda. Edite se quiser e toque em Abrir WhatsApp.');
 }
 function tutorialHtml(){
   const topic=(title,body)=>`<details class="fold tutorial-topic"><summary>${title}</summary><div style="margin-top:10px">${body}</div></details>`;
@@ -6769,7 +6943,7 @@ function tutorialHtml(){
   ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto — se o cliente pediu <strong>orçamento</strong>, informe também o <strong>valor</strong> e a <strong>validade</strong> (3, 7 ou 15 dias) que a mensagem cita os dois e o Retenly avisa quando o orçamento estiver vencendo — diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
   <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
-  ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, fechar a comanda ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
+  ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, fechar a comanda ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas. Em <strong>Resultados</strong>, o botão <strong>⭐ Avaliação amanhã</strong> da comanda fechada abre essa mensagem editável na hora para você abrir no WhatsApp; se a programação de amanhã já existir, ela é mantida sem duplicar.</p>
   <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
   ${topic('🛍️ Catálogo com foto e horário de funcionamento',`<p>Em <strong>⚙️ → Meu negócio</strong> você cadastra seu <strong>horário de cada dia e suas folgas</strong> e seu <strong>catálogo</strong>: serviço/produto com <strong>foto, preço e descrição</strong>.</p><ul>
     <li>Cliente perguntou <strong>“abre amanhã?”</strong>: a resposta sugerida usa o dia certo — se amanhã é sua folga, ela diz isso, sem inventar.</li>

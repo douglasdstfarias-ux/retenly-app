@@ -635,6 +635,18 @@
   // do atendimento de campanha ('Retorno Retenly', com reply_id), cuja
   // receita é a recuperada. Sem essa distinção, o valor do serviço ou
   // sumia (fallback zerado) ou inflava a receita recuperada.
+  // Pessoa, não cadastro: duplicado de mesmo telefone (com/sem 55, com/sem
+  // nono dígito) é a mesma pessoa para dedupe de legado/espelho.
+  function phonePersonKey(phone) {
+    var d = String(phone || '').replace(/\D/g, '');
+    if (d.length > 11 && d.indexOf('55') === 0) d = d.slice(2);
+    if (d.length === 11 && d.charAt(2) === '9') d = d.slice(0, 2) + d.slice(3);
+    return d.length >= 10 ? 'tel:' + d : '';
+  }
+  function personKeyOf(contactId, contacts) {
+    var c = (contacts || []).find(function (x) { return x && String(x.id) === String(contactId); });
+    return (c && phonePersonKey(c.phone)) || ('id:' + String(contactId || ''));
+  }
   function serviceRevenueKey(contactId, serviceName, valueCents) {
     var service = String(serviceName || '').split(' — com ')[0]
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -751,20 +763,20 @@
   // atendido) é a fonte principal; service_history sem appointment
   // correspondente (ex.: fallback antigo atendido/0) também conta, sem
   // duplicar o espelho do mesmo registro.
-  function serviceRevenueMetrics(appointments, serviceHistory) {
+  function serviceRevenueMetrics(appointments, serviceHistory, contacts) {
     var primary = (appointments || []).filter(function (a) {
       return isServiceRegistrationAppointment(a) && Number(a.revenue_cents || 0) > 0;
     });
     var keys = new Map();
     primary.forEach(function (a) {
-      var k = serviceRevenueKey(a.contact_id, a.service_name, a.revenue_cents);
+      var k = serviceRevenueKey(personKeyOf(a.contact_id, contacts), a.service_name, a.revenue_cents);
       keys.set(k, (keys.get(k) || 0) + 1);
     });
     var historyOnly = 0, historyCount = 0;
     (serviceHistory || []).forEach(function (h) {
       var value = Number(h.value_cents || 0);
       if (value <= 0) return;
-      var k = serviceRevenueKey(h.contact_id, h.service_name, value);
+      var k = serviceRevenueKey(personKeyOf(h.contact_id, contacts), h.service_name, value);
       if (keys.get(k) > 0) { keys.set(k, keys.get(k) - 1); return; }
       historyOnly += value; historyCount++;
     });
@@ -780,16 +792,23 @@
   // ou serviços (registro de serviço). Agendado/confirmado sem fechamento
   // é valor previsto e não conta. Envio legado returned_at+valor conta
   // como recuperada só se o cliente ainda não tem comanda fechada.
-  function revenueMetrics(appointments, sends, serviceHistory) {
+  function revenueMetrics(appointments, sends, serviceHistory, contacts) {
     var appts = appointments || [];
-    var service = serviceRevenueMetrics(appts, serviceHistory || []);
+    var service = serviceRevenueMetrics(appts, serviceHistory || [], contacts);
     var closed = appts.filter(function (a) {
       return isClosedAppointment(a) && !isServiceRegistrationAppointment(a);
     });
     var sales = closed.filter(function (a) { return Number(a.revenue_cents || 0) > 0; });
-    var closedContacts = new Set(sales.map(function (a) { return a.contact_id; }));
+    var closedPeople = new Set(sales.map(function (a) { return personKeyOf(a.contact_id, contacts); }));
+    var legacySeen = new Set();
     var legacy = (sends || []).filter(function (x) {
-      return x && x.returned_at && Number(x.revenue_cents || 0) > 0 && !closedContacts.has(x.contact_id);
+      if (!x || !x.returned_at || Number(x.revenue_cents || 0) <= 0) return false;
+      var person = personKeyOf(x.contact_id, contacts);
+      if (closedPeople.has(person)) return false;
+      var k = [person, Number(x.revenue_cents || 0), String(x.returned_at).slice(0, 10)].join('|');
+      if (legacySeen.has(k)) return false;
+      legacySeen.add(k);
+      return true;
     });
     var recovered = sales.concat(legacy);
     return {
@@ -802,13 +821,16 @@
   }
 
 
-  // Conta única Painel x Resultados das três métricas do print do Bio
-  // (17/12): registros reais, não clientes únicos. Fechar a comanda não
-  // pode tirar ela de Agendamentos/pedidos (antes: só abertos, fechou ->
-  // 0), Atendidos conta comandas fechadas (antes: cliente único, fechar
-  // várias do mesmo cliente não mexia), e a taxa de resposta é respostas
-  // reais / envios reais (antes: clientes únicos dos dois lados, dezenas
-  // de respostas do mesmo número viravam 5%).
+  // Cards separados, sem duplicidade visual (Bio 17/12: comanda criada já
+  // fechada subia Agendamentos e Atendidos de uma só vez, 11 e 11).
+  // Agendamentos/pedidos (card) = só abertos/confirmados ainda por
+  // acontecer; Atendidos = comandas fechadas. O funil mantém a etapa
+  // total (appointmentsTotal, inclui fechadas) com rótulo próprio.
+  function isOpenAppointment(a) {
+    if (!a || isClosedAppointment(a)) return false;
+    var status = String(a.status || '').toLowerCase();
+    return status === 'agendado' || status === 'confirmado';
+  }
   function activityMetrics(appointments, sends, replies) {
     var appts = appointments || [];
     var uniqClients = function (rows) {
@@ -818,7 +840,8 @@
       return ['enviado', 'respondido'].indexOf(String((x && x.status) || '').toLowerCase()) >= 0;
     });
     var replyRows = replies || [];
-    var appointmentRows = appts.filter(function (a) {
+    var openRows = appts.filter(isOpenAppointment);
+    var totalRows = appts.filter(function (a) {
       return String((a && a.status) || '').toLowerCase() !== 'cancelado';
     });
     var attendedRows = appts.filter(function (a) { return isClosedAppointment(a); });
@@ -829,8 +852,10 @@
       replies: replyRows.length,
       repliesClients: uniqClients(replyRows),
       responseRate: Math.min(100, rate),
-      appointments: appointmentRows.length,
-      appointmentsClients: uniqClients(appointmentRows),
+      appointments: openRows.length,
+      appointmentsClients: uniqClients(openRows),
+      appointmentsTotal: totalRows.length,
+      appointmentsTotalClients: uniqClients(totalRows),
       attended: attendedRows.length,
       attendedClients: uniqClients(attendedRows)
     };
@@ -893,6 +918,8 @@
     serviceRevenueMetrics: serviceRevenueMetrics,
     revenueMetrics: revenueMetrics,
     activityMetrics: activityMetrics,
+    isOpenAppointment: isOpenAppointment,
+    phonePersonKey: phonePersonKey,
     isWaitingReply: isWaitingReply,
     waitingReplyMetrics: waitingReplyMetrics
   };

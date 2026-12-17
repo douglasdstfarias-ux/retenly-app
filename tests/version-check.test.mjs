@@ -126,3 +126,10 @@ assert.match(index, /gear-version[^<]*Retenly · versão/, "versão visível no 
 assert.match(index, /function samePhoneContactIds/, "duplicidade por telefone na classificação");
 assert.match(index, /phoneKeyOf\(c\)\|\|String\(c\.id\)/, "contagem por pessoa única (telefone)");
 console.log("versao-engrenagem-duplicidade: ok");
+
+// Cards separados + trava toque duplo (Bio 17/12: 11 e 11 de uma só vez)
+assert.match(index, /Agendamentos em aberto/, "card só abertos");
+assert.match(index, /Agendamentos\/pedidos \(total do funil\)/, "funil rotulado como total");
+assert.match(index, /function lockFormSaving/, "trava de salvamento existe");
+assert.ok((index.match(/lockFormSaving\(e\.target\)/g) || []).length >= 2, "confirmar e fechar travam toque duplo");
+console.log("cards-separados-tra-va: ok");

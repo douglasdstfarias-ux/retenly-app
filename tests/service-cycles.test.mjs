@@ -409,7 +409,8 @@ assert.deepEqual(
     { contact_id: "c3", service_name: "Retorno Retenly", status: "cancelado", revenue_cents: 3000 },
   ];
   const act = activityMetrics(appts, sends, replies);
-  assert.equal(act.appointments, 4); // fechadas + confirmada, sem a cancelada
+  assert.equal(act.appointments, 1); // card: só aberta/confirmada por acontecer
+  assert.equal(act.appointmentsTotal, 4); // funil: total sem a cancelada
   assert.equal(act.attended, 3); // comandas fechadas, mesmo sendo 1 cliente
   assert.equal(act.attendedClients, 1);
   assert.equal(act.sent, 20);
@@ -419,6 +420,30 @@ assert.deepEqual(
   assert.equal(activityMetrics([], Array.from({length:10},(_,i)=>({contact_id:"c"+i,status:"respondido"})), [{contact_id:"c1"},{contact_id:"c1"},{contact_id:"c2"}]).responseRate, 30);
   // Sem envio, taxa zero (sem dividir por zero).
   assert.equal(activityMetrics([], [], [{ contact_id: "c1" }]).responseRate, 0);
+}
+
+// Dedupe por telefone: cadastro duplicado (com/sem 55 e nono dígito) é a
+// mesma pessoa — legado e espelho não contam duas vezes.
+{
+  const contacts = [
+    { id: "orig", phone: "81979050902" },
+    { id: "dup", phone: "+55 81 97905-0902" },
+    { id: "dup2", phone: "8179050902" },
+  ];
+  // Fechada no duplicado + legado no original: recuperada uma vez só.
+  assert.equal(revenueMetrics(
+    [{ contact_id: "dup", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 3000, reply_id: "r1" }],
+    [{ contact_id: "orig", returned_at: "2026-12-17T10:00:00Z", revenue_cents: 3000 }],
+    [], contacts).recoveredRevenue, 3000);
+  // Espelho do histórico no duplicado sem nono dígito: serviços uma vez só.
+  assert.equal(revenueMetrics(
+    [{ contact_id: "orig", service_name: "Corte", status: "realizado", revenue_cents: 3000 }],
+    [], [{ contact_id: "dup2", service_name: "Corte", value_cents: 3000 }], contacts).serviceRevenue, 3000);
+  // Comanda criada já fechada: card aberto 0, atendidos 1, total funil 1.
+  const act2 = activityMetrics([{ contact_id: "orig", status: "atendido", revenue_cents: 3000 }], [], []);
+  assert.equal(act2.appointments, 0);
+  assert.equal(act2.attended, 1);
+  assert.equal(act2.appointmentsTotal, 1);
 }
 
 // ---- Esperando resposta (Bio 17/12): não só cliente quente -------------

@@ -155,12 +155,12 @@ async function handleMessage(ev: KapsoInbound) {
     .order("created_at", { ascending: false })
     .limit(1);
 
-  const { data: insertedReply, error: replyError } = await supabase.from("replies").insert({
+  const replyRow = {
     merchant_id: merchantId,
     contact_id: contact.id,
     send_id: lastSend?.[0]?.id || null,
     raw_text: ev.rawText,
-    intent: ["agradecimento", "motivo", "outra"].includes(intent) ? "outro" : intent,
+    intent,
     status: "novo",
     whatsapp_message_id: ev.messageId,
     message_type: ev.type,
@@ -168,7 +168,15 @@ async function handleMessage(ev: KapsoInbound) {
     transcription_status: ev.transcriptionStatus,
     suggested_reply: null,
     source: "whatsapp",
-  }).select("id").maybeSingle();
+  };
+  let { data: insertedReply, error: replyError } = await supabase
+    .from("replies").insert(replyRow).select("id").maybeSingle();
+  // Banco sem a migração 011 recusa intent novo (23514): regrava como
+  // "outro" para nunca perder a resposta; o painel reclassifica na tela.
+  if (replyError?.code === "23514") {
+    ({ data: insertedReply, error: replyError } = await supabase
+      .from("replies").insert({ ...replyRow, intent: "outro" }).select("id").maybeSingle());
+  }
   if (replyError) console.error("kapso-webhook insert replies", replyError.message);
 
   // Cliente quente apita mesmo com o app fechado (push). Falha de push

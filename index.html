@@ -269,7 +269,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.45";
+window.RETENLY_VERSION = "20261216.46";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -409,6 +409,7 @@ const REPLY_INTENTS=[
   ['quer_agendar','Quer agendar'],
   ['preco','Preço'],
   ['duvida','Dúvida'],
+  ['saudacao','Saudação'],
   ['nao_agora','Não agora'],
   ['agradecimento','Agradecimento/recusa'],
   ['motivo','Motivo/objeção'],
@@ -419,8 +420,8 @@ const REPLY_INTENTS=[
 const REPLY_INTENT_LABEL=Object.fromEntries(REPLY_INTENTS);
 function replyIntentLabel(intent){return REPLY_INTENT_LABEL[intent]||intent||'Outra/não classificada';}
 function hasReplyMotivo(text){
-  const t=String(text||'').toLowerCase();
-  return /(pouco cabelo|ficando sem cabelo|sem cabelo|calv|careca|minha filha|meu filho|esposa|marido|outro barbeiro|outro lugar|já cortei|ja cortei|cortei ontem|cortei essa semana|mudei de|me mudei|viajando|de viagem|sem dinheiro|sem grana|desempregad|doente|hospital|trabalhando muito|sem tempo|muito longe|fica longe|não moro|nao moro|não uso mais|nao uso mais|parei de|não preciso mais|nao preciso mais)/.test(t);
+  const t=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  return /\b(mudei|me mudei|mudanca de cidade|viajando|viajo|viagem|de viagem|doente|doenca|hospital|internad|operacao|cirurgia|tratamento|acidente|machuquei|quebrei|sem dinheiro|sem grana|sem condicoes|aperto|contas|desempregad|perdi o emprego|demitid|fiz em outro|fui em outro|outro lugar|outro barbeiro|outro salao|ja fiz|ja cortei|ja resolvi|cortei ontem|cortei essa semana|nao moro mais|muito longe|fica longe|longe|gravida|gestante|bebe nasceu|filho nasceu|filha nasceu|luto|faleceu|trabalhando muito|sem tempo|na correria|muito corrido|esqueci|sem cabelo|pouco cabelo|ficando sem cabelo|calv|careca|deixei crescer|parei de|nao uso mais|nao preciso mais|carro quebrou|moto quebrou|sem carro)\b/.test(t);
 }
 // Respostas só com emoji: positivo forte é "sim" (cliente quente) no contexto
 // da chamada; negativo nunca vira SAIR; ambíguo fica registrado como outra.
@@ -448,37 +449,53 @@ function emojiOnlyIntent(signal){
   if(signal.ambiguous>0)return 'outra';
   return null;
 }
+// Mesma lógica de supabase/functions/_shared/classify.ts — manter paridade.
+// Saudação no começo não é a intenção: "boa noite, quanto é?" é preço.
+const GREETING_PREFIX=/^(oi+|ola|opa|eae|e ai|fala|salve|hey|bom dia|boa tarde|boa noite|boa|tudo bem|tudo bom|como vai|como voce esta|como vc esta)\b[\s,!.?]*/;
+function stripGreeting(t){
+  let rest=t;
+  for(let i=0;i<3;i++){const next=rest.replace(GREETING_PREFIX,'').trim(); if(next===rest)break; rest=next;}
+  return rest.replace(/^(pessoal|amigo|amiga|irmao|chefe|patrao|gente)\b[\s,!.?]*/,'').trim();
+}
+const PRECO_FORTE=/(^quanto\b(?!\s+(tempo|demora))|\bquanto\s+(custa|fica|ta|esta|sai|seria|cobra|cobram|vai sair|e o|e a)\b|\b(custa|fica|sai|cobra|cobram)\s+quanto\b|\bqual\s+(o\s+)?(valor|preco|custo)\b|\bvalor\s+(do|da|de|pra|para|total)\b|\bpreco\s+(do|da|de|pra|para)\b|\bo\s+(valor|preco)\b|\b(me\s+)?(passa|manda|diz|fala)\s+(o\s+|os\s+)?(valor|preco|valores|precos)\b|\bquais\s+(os\s+)?(valores|precos)\b|\btabela\s+de\s+(precos|valores)\b|\b(tem|algum|faz|fazer)\s+(desconto|promocao|orcamento)\b|\borcamento\s*\?|^(valor|preco|valores|precos|quanto)\s*\??$|\bquanto\s*\?)/;
+const DUVIDA_FORTE=/(\bonde\s+(fica|e|fica localizado)\b|\bfica\s+onde\b|\bendereco\b|\blocalizacao\b|\bcomo\s+(chego|funciona|faco)\b|\bhorario\s+de\s+funcionamento\b|\bque\s+horas\s+(abre|fecha|comeca|termina)\b|\b(abre|fecha|funciona|atende|atendem|trabalha|trabalham)\s+(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado|de domingo|no domingo)\b|\b(ta|esta|vai estar)\s+aberto\b|\baberto\s+(hoje|amanha|domingo)\b|\baceita(m)?\s+(pix|cartao|dinheiro|debito|credito)\b|\bforma(s)?\s+de\s+pagamento\b|\bparcela(m)?\b|\bquanto\s+tempo\s+(demora|dura|leva)\b|\bdemora\s+quanto\b|\b(voces|voce|vc)\s+(faz|fazem|atende|atendem|trabalha|trabalham)\s+(com\s+)?\w|\bqueria\s+saber\b|\bgostaria\s+de\s+saber\b|\bquero\s+saber\b|\bsabe\s+me\s+dizer\b|\bpode\s+me\s+(dizer|informar|explicar)\b|\bme\s+explica\b|\bduvida\b|\binformacao\b|\bestacionamento\b|\bprecisa\s+(agendar|marcar|reservar)\s*\?)/;
+const NAO_AGORA_FORTE=/(^(nao|depois|mais tarde|outro dia|ainda nao|por enquanto nao|agora nao|hoje nao)$|\b(nao quero|depois eu vejo|depois eu falo|depois eu chamo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao da|nao vai dar|nao tenho horario|hoje nao|amanha nao|semana que vem|mes que vem|deixa pra depois|deixa para depois|fica pra depois|fica para depois|vou pensar|preciso pensar|deixa eu pensar|to pensando|vou ver|te chamo depois|te aviso|qualquer coisa (eu )?(te )?(chamo|falo|aviso)|no momento nao|por enquanto nao|ainda nao|nao e o momento|to ocupado|to ocupada|estou ocupado|estou ocupada|mais tarde|dessa vez nao)\b)/;
+const AGRADECIMENTO_FORTE=/\b(obrigado|obrigada|obrigadao|brigado|brigada|obg|agradeco|gratidao|valeu|vlw|muito obrigado|muito obrigada|thanks)\b/;
 function classify(text){
   const emoji=analyzeEmoji(text);
-  // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
-  const t = String(text||'').toLowerCase().replace(/\p{Extended_Pictographic}/gu,' ').replace(/\s+/g,' ').trim();
-  const clean = t.replace(/[.!?]+$/,'').trim();
+  const t0=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\p{Extended_Pictographic}/gu,' ').replace(/\s+/g,' ').trim();
   if(!emoji.hasText) return emojiOnlyIntent(emoji)||'outra';
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
-  if(/\b(sair|para de mandar|parar de mandar|não quero receber|nao quero receber|não me manda mais|nao me manda mais|cancela meu cadastro|remover meu número|remover meu numero|descadastrar|pare de enviar)\b/.test(t)) return 'sair';
-  const naoAgora = /^(não|nao)$/.test(clean)
-    || /\b(não quero|nao quero|depois eu vejo|agora não|agora nao|outro dia|não posso|nao posso|não pode|nao pode|não consigo|nao consigo|não tenho horário|nao tenho horario|hoje não|hoje nao|amanhã não|amanha nao|semana que vem eu vejo|mês que vem|mes que vem)\b/.test(t);
-  const alternativa = /(?:^|[\s,])(mas|porém|porem|só|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t)
-    || /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo|amanhã|amanha)\b/.test(t);
+  if(/\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/.test(t0)) return 'sair';
+  const t=stripGreeting(t0);
+  if(!t) return 'saudacao';
+  const clean=t.replace(/[.!?]+$/,'').trim();
+  const naoAgora=NAO_AGORA_FORTE.test(t)||NAO_AGORA_FORTE.test(clean);
+  const alternativa=/(?:^|[\s,])(mas|porem|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/.test(t)
+    || /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/.test(t)
+    || /\b(amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b[^.]*\b(sim|pode|quero|consigo|melhor|eu vou|vou ai)\b/.test(t);
   if(naoAgora && alternativa) return 'quer_agendar';
-  // Resposta curta afirmativa no contexto da campanha é interesse quente.
-  if(/^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora)$/.test(clean)) return 'quer_agendar';
-  if(/\b(sim quero|quero sim|pode marcar|com certeza|quero agendar|quero marcar|pode reservar|reserva pra mim|reserva para mim)\b/.test(t)) return 'quer_agendar';
-  if(/\b(marcar|agendar|reservar|quero um horário|quero um horario)\b/.test(t) && !naoAgora) return 'quer_agendar';
+  if(/^(sim|sim quero|quero sim|eu quero|quero|pode|pode sim|sim pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|fechou|combinado|topo|aceito|isso|claro|com certeza|bora|ta bom|certo|perfeito|otimo|pode ser)$/.test(clean)) return 'quer_agendar';
+  if(/\b(sim quero|quero sim|eu quero|pode marcar|com certeza|quero agendar|quero marcar|quero ir|pode reservar|reserva pra mim|reserva para mim|marca pra mim|marca para mim|me agenda|agenda pra mim|agenda para mim|manda a chave|passa o pix|manda o pix)\b/.test(t)) return 'quer_agendar';
+  if(/\bpode ser\s+(hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|semana que vem)\b/.test(t)
+    || /\bquero\s+(pra|para)?\s*(semana que vem|amanha|hoje)\b/.test(t)) return 'quer_agendar';
+  const querSaber=/\b(quero|queria|gostaria de)\s+saber\b/.test(t) || /\bprecisa\s+(agendar|marcar|reservar)\s*\?/.test(t);
+  if(!querSaber && /\b(marcar|agendar|reservar|quero um horario|preciso de um horario)\b/.test(t) && !naoAgora) return 'quer_agendar';
   // "Tem vaga?", "vaga pra hoje?", "tem horário sábado?" = cliente quente,
   // nunca dúvida/outra. Negativa explícita ("não tem vaga") não entra.
-  const perguntaVaga=/(\b(tem|têm|teria|sobrou|consegue|ainda tem|você tem|voce tem|vc tem|vocês têm|voces tem)\b[^.]*\b(vaga|horário|horario|encaixe)\b|\b(vaga|horário|horario|encaixe)\b[^.]*\b(hoje|amanhã|amanha|sábado|sabado|domingo|segunda|terça|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vaga|horário|horario)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vaga|horário|horario|encaixe)\b)/.test(t);
-  if(perguntaVaga && !naoAgora && !/\b(não|nao)\s+(tem|têm|teria)\b/.test(t)) return 'quer_agendar';
-  // Agradecimento/recusa educada e motivo não viram cliente quente nem SAIR.
-  const agradecimento=/\b(obrigado|obrigada|agradeço|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
+  const perguntaVaga=/(\b(tem|teria|sobrou|consegue|ainda tem|voce tem|vc tem|voces tem)\b[^.]*\b(vag\w*|horari\w*|encaixe)\b|\b(vag\w*|horari\w*|encaixe)\b[^.]*\b(hoje|amanha|sabado|domingo|segunda|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vag\w*|horari\w*)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vag\w*|horari\w*|encaixe)\b)/.test(t);
+  if(perguntaVaga && !naoAgora && !/\bnao\s+(tem|teria)\b/.test(t)) return 'quer_agendar';
+  // Preço antes de agradecimento/motivo: "obrigado, quanto custa?" é valor.
+  if(PRECO_FORTE.test(t)) return 'preco';
+  const agradecimento=AGRADECIMENTO_FORTE.test(t);
   const motivo=hasReplyMotivo(t);
-  if(agradecimento && (motivo || /\b(mas|porém|porem|mesmo assim|não vou|nao vou|não quero|nao quero|não preciso|nao preciso)\b/.test(t))) return 'agradecimento';
+  if(agradecimento && (motivo || /\b(mas|porem|mesmo assim|nao vou|nao quero|nao preciso)\b/.test(t))) return 'agradecimento';
   if(motivo) return 'motivo';
   if(agradecimento) return 'agradecimento';
   if(naoAgora) return 'nao_agora';
-  if(/(quanto custa|qual o valor|qual valor|preço|preco|valor|quanto fica|quanto é|quanto e|quanto\s*\?|quanto$)/.test(t)) return 'preco';
-  if(/(quero|horário|horario|amanhã|amanha|sábado|sabado|tem vaga|pode ser|tem horário|tem horario)/.test(t) && !/\b(não|nao)\s+(tem|têm|teria)\b/.test(t)) return 'quer_agendar';
-  if(/(\?|onde fica|endereço|endereco|que horas|abre|fecha|funciona|aceita|pix|cartão|cartao|como faço|como faco|dúvida|duvida|informação|informacao)/.test(t)) return 'duvida';
+  if(DUVIDA_FORTE.test(t)) return 'duvida';
+  if(/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\bnao\s+(tem|teria)\b/.test(t) && !/\bsem\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return 'quer_agendar';
+  if(t.includes('?')) return 'duvida';
   return 'outra';
 }
 function replyKindBadge(reply){
@@ -633,6 +650,7 @@ function suggestedReply(intent, contact){
   return {
     quer_agendar:`Boa, ${name}! ${copy.hot}${link}${pix}`,
     preco:`${name}, te passo os valores certinhos e ${copy.price}${link}`,
+    saudacao:`Oi, ${name}! Tudo bem? ${copy.cta}${link}`,
     duvida:`${name}, te ajudo sim. Me diz o que você precisa que eu já te passo a melhor opção.${link}`,
     nao_agora:`Sem problema, ${name}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
     agradecimento:`Eu que agradeço o retorno, ${name}. Sem problema nenhum. Precisando de qualquer coisa, estou por aqui.`,
@@ -5107,7 +5125,7 @@ async function addReply(e){
   const row={merchant_id:state.merchant.id,contact_id:contact.id,send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
   let {error}=await sb.from('replies').insert(row);
   // Bancos antigos ainda limitam intent; salva como outro sem perder texto/intenção exibida.
-  if(error && ['agradecimento','motivo','outra'].includes(intent)){
+  if(error && ['agradecimento','motivo','outra','saudacao'].includes(intent)){
     const retry=await sb.from('replies').insert({...row,intent:'outro'});
     error=retry.error;
   }

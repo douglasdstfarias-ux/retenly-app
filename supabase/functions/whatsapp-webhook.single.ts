@@ -30,6 +30,7 @@ type ReplyIntent =
   | "quer_agendar"
   | "preco"
   | "duvida"
+  | "saudacao"
   | "nao_agora"
   | "agradecimento"
   | "motivo"
@@ -119,7 +120,7 @@ function emojiOnlyIntent(signal: EmojiSignal): ReplyIntent | null {
 }
 
 const MOTIVO =
-  /\b(mudei|me mudei|viajando|viagem|doente|doenca|sem dinheiro|sem grana|aperto|desempregad|fiz em outro|fui em outro|ja fiz|ja cortei|ja resolvi|nao moro mais|longe|gravida|gestante|operacao|cirurgia|internad)/;
+  /\b(mudei|me mudei|mudanca de cidade|viajando|viajo|viagem|de viagem|doente|doenca|hospital|internad|operacao|cirurgia|tratamento|acidente|machuquei|quebrei|sem dinheiro|sem grana|sem condicoes|aperto|contas|desempregad|perdi o emprego|demitid|fiz em outro|fui em outro|outro lugar|outro barbeiro|outro salao|ja fiz|ja cortei|ja resolvi|cortei ontem|cortei essa semana|nao moro mais|muito longe|fica longe|longe|gravida|gestante|bebe nasceu|filho nasceu|filha nasceu|luto|faleceu|trabalhando muito|sem tempo|na correria|muito corrido|esqueci|sem cabelo|pouco cabelo|ficando sem cabelo|calv|careca|deixei crescer|parei de|nao uso mais|nao preciso mais|carro quebrou|moto quebrou|sem carro)/;
 
 
 // Cliente quente determinístico: pergunta de vaga/horário/encaixe NUNCA
@@ -146,46 +147,86 @@ function isDeterministicHotReply(raw: string): boolean {
   );
 }
 
-function classifyReply(raw: string): ReplyIntent {
+// Saudação no começo não é a intenção: "boa noite, quanto é o corte?" é
+// preço, "oi, tem vaga?" é cliente quente. Tira a saudação e classifica o
+// resto; se não sobra nada ("boa noite", "oi, tudo bem?"), é saudação.
+const GREETING_PREFIX =
+  /^(oi+|ola|opa|eae|e ai|fala|salve|hey|bom dia|boa tarde|boa noite|boa|tudo bem|tudo bom|como vai|como voce esta|como vc esta)\b[\s,!.?]*/;
+
+function stripGreeting(t: string): string {
+  let rest = t;
+  for (let i = 0; i < 3; i++) {
+    const next = rest.replace(GREETING_PREFIX, "").trim();
+    if (next === rest) break;
+    rest = next;
+  }
+  // Vocativo depois da saudação: "boa noite pessoal", "oi amigo".
+  rest = rest.replace(/^(pessoal|amigo|amiga|irmao|chefe|patrao|gente)\b[\s,!.?]*/, "").trim();
+  return rest;
+}
+
+const PRECO_FORTE =
+  /(^quanto\b(?!\s+(tempo|demora))|\bquanto\s+(custa|fica|ta|esta|sai|seria|cobra|cobram|vai sair|e o|e a)\b|\b(custa|fica|sai|cobra|cobram)\s+quanto\b|\bqual\s+(o\s+)?(valor|preco|custo)\b|\bvalor\s+(do|da|de|pra|para|total)\b|\bpreco\s+(do|da|de|pra|para)\b|\bo\s+(valor|preco)\b|\b(me\s+)?(passa|manda|diz|fala)\s+(o\s+|os\s+)?(valor|preco|valores|precos)\b|\bquais\s+(os\s+)?(valores|precos)\b|\btabela\s+de\s+(precos|valores)\b|\b(tem|algum|faz|fazer)\s+(desconto|promocao|orcamento)\b|\borcamento\s*\?|^(valor|preco|valores|precos|quanto)\s*\??$|\bquanto\s*\?)/;
+
+const DUVIDA_FORTE =
+  /(\bonde\s+(fica|e|fica localizado)\b|\bfica\s+onde\b|\bendereco\b|\blocalizacao\b|\bcomo\s+(chego|funciona|faco)\b|\bhorario\s+de\s+funcionamento\b|\bque\s+horas\s+(abre|fecha|comeca|termina)\b|\b(abre|fecha|funciona|atende|atendem|trabalha|trabalham)\s+(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado|de domingo|no domingo)\b|\b(ta|esta|vai estar)\s+aberto\b|\baberto\s+(hoje|amanha|domingo)\b|\baceita(m)?\s+(pix|cartao|dinheiro|debito|credito)\b|\bforma(s)?\s+de\s+pagamento\b|\bparcela(m)?\b|\bquanto\s+tempo\s+(demora|dura|leva)\b|\bdemora\s+quanto\b|\b(voces|voce|vc)\s+(faz|fazem|atende|atendem|trabalha|trabalham)\s+(com\s+)?\w|\bqueria\s+saber\b|\bgostaria\s+de\s+saber\b|\bquero\s+saber\b|\bsabe\s+me\s+dizer\b|\bpode\s+me\s+(dizer|informar|explicar)\b|\bme\s+explica\b|\bduvida\b|\binformacao\b|\bestacionamento\b|\bprecisa\s+(agendar|marcar|reservar)\s*\?)/;
+
+const NAO_AGORA_FORTE =
+  /(^(nao|depois|mais tarde|outro dia|ainda nao|por enquanto nao|agora nao|hoje nao)$|\b(nao quero|depois eu vejo|depois eu falo|depois eu chamo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao da|nao vai dar|nao tenho horario|hoje nao|amanha nao|semana que vem|mes que vem|deixa pra depois|deixa para depois|fica pra depois|fica para depois|vou pensar|preciso pensar|deixa eu pensar|to pensando|vou ver|te chamo depois|te aviso|qualquer coisa (eu )?(te )?(chamo|falo|aviso)|no momento nao|por enquanto nao|ainda nao|nao e o momento|to ocupado|to ocupada|estou ocupado|estou ocupada|mais tarde|dessa vez nao)\b)/;
+
+const AGRADECIMENTO_FORTE =
+  /\b(obrigado|obrigada|obrigadao|brigado|brigada|obg|agradeco|gratidao|valeu|vlw|muito obrigado|muito obrigada|thanks)\b/;
+
+// Intenção inequívoca por regra: decide ANTES da IA (que já leu "boa noite"
+// e pergunta de valor como "outra"). null = ambíguo, aí sim a IA lê.
+function strongReplyIntent(raw: string): ReplyIntent | null {
   const emoji = analyzeEmoji(raw);
-  // Texto sem os emojis: "sim 👍" e "quero😍" classificam como o texto manda.
-  const t = normalizeText(raw)
+  const t0 = normalizeText(raw)
     .replace(/\p{Extended_Pictographic}/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const clean = t.replace(/[.!?]+$/, "").trim();
-  if (!emoji.hasText) return emojiOnlyIntent(emoji) || "outra";
+  if (!emoji.hasText) return emojiOnlyIntent(emoji);
 
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
   if (
     /\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/
-      .test(t)
+      .test(t0)
   ) return "sair";
 
   if (isDeterministicHotReply(raw)) return "quer_agendar";
 
-  const naoAgora = /^(nao)$/.test(clean) ||
-    /\b(nao quero|depois eu vejo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao tenho horario|hoje nao|amanha nao|semana que vem eu vejo|mes que vem)\b/
-      .test(t);
+  const t = stripGreeting(t0);
+  if (!t) return "saudacao";
+  const clean = t.replace(/[.!?]+$/, "").trim();
+
+  const naoAgora = NAO_AGORA_FORTE.test(t) || NAO_AGORA_FORTE.test(clean);
   const alternativa =
     /(?:^|[\s,])(mas|porem|so)(?:[\s,]|$)[^.]*\b(quero|pode|consigo|segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/
       .test(t) ||
     /\b(quero|marca|marcar|agendar)\b[^.]*\b(segunda|terca|quarta|quinta|sexta|sabado|domingo|amanha)\b/
+      .test(t) ||
+    /\b(amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo)\b[^.]*\b(sim|pode|quero|consigo|melhor|eu vou|vou ai)\b/
       .test(t);
   if (naoAgora && alternativa) return "quer_agendar";
 
+  // Aceite curto no contexto da chamada é cliente quente.
   if (
-    /^(sim|sim quero|quero sim|pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|isso|claro|com certeza|bora|quero)$/
+    /^(sim|sim quero|quero sim|eu quero|quero|pode|pode sim|sim pode|pode marcar|beleza|ok|vamos|marca|agenda|fechado|fechou|combinado|topo|aceito|isso|claro|com certeza|bora|ta bom|certo|perfeito|otimo|pode ser)$/
       .test(clean)
   ) return "quer_agendar";
   if (
-    /\b(sim quero|quero sim|pode marcar|com certeza|quero agendar|quero marcar|pode reservar|reserva pra mim|reserva para mim)\b/
+    /\b(sim quero|quero sim|eu quero|pode marcar|com certeza|quero agendar|quero marcar|quero ir|pode reservar|reserva pra mim|reserva para mim|marca pra mim|marca para mim|me agenda|agenda pra mim|agenda para mim|manda a chave|passa o pix|manda o pix)\b/
       .test(t)
   ) return "quer_agendar";
-  if (/\b(marcar|agendar|reservar|quero um horario)\b/.test(t) && !naoAgora) {
+  if (
+    /\bpode ser\s+(hoje|amanha|segunda|terca|quarta|quinta|sexta|sabado|domingo|semana que vem)\b/.test(t) ||
+    /\bquero\s+(pra|para)?\s*(semana que vem|amanha|hoje)\b/.test(t)
+  ) return "quer_agendar";
+  // "quero saber como marcar" é pergunta, não aceite: preço/dúvida decidem.
+  const querSaber = /\b(quero|queria|gostaria de)\s+saber\b/.test(t) || /\bprecisa\s+(agendar|marcar|reservar)\s*\?/.test(t);
+  if (!querSaber && /\b(marcar|agendar|reservar|quero um horario|preciso de um horario)\b/.test(t) && !naoAgora) {
     return "quer_agendar";
   }
-  // "Tem vaga?", "vaga pra hoje?", "tem horario sabado?" = cliente quente.
   const perguntaVaga =
     /(\b(tem|teria|sobrou|consegue|ainda tem|voce tem|vc tem|voces tem)\b[^.]*\b(vaga|horario|encaixe)\b|\b(vaga|horario|encaixe)\b[^.]*\b(hoje|amanha|sabado|domingo|segunda|terca|quarta|quinta|sexta|essa semana|pra mim|para mim)\b|^(vaga|horario)\b|\b(quero|preciso de|preciso|me arruma|arruma)\b[^.]*\b(vaga|horario|encaixe)\b)/
       .test(t);
@@ -193,8 +234,11 @@ function classifyReply(raw: string): ReplyIntent {
     return "quer_agendar";
   }
 
-  const agradecimento =
-    /\b(obrigado|obrigada|agradeco|valeu|muito obrigado|muito obrigada)\b/.test(t);
+  // Preço antes de agradecimento/motivo: "obrigado, quanto custa?" e
+  // "to sem dinheiro, quanto fica?" são pergunta de valor.
+  if (PRECO_FORTE.test(t)) return "preco";
+
+  const agradecimento = AGRADECIMENTO_FORTE.test(t);
   const motivo = MOTIVO.test(t);
   if (
     agradecimento &&
@@ -203,16 +247,26 @@ function classifyReply(raw: string): ReplyIntent {
   if (motivo) return "motivo";
   if (agradecimento) return "agradecimento";
   if (naoAgora) return "nao_agora";
-  if (/(quanto custa|qual o valor|qual valor|preco|valor|quanto fica|quanto e|quanto\s*\?|quanto$)/.test(t)) {
-    return "preco";
-  }
-  if (/(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) && !/\b(nao\s+(tem|teria)|sem\s+(vag\w*|horari\w*|encaixe))\b/.test(t)) {
-    return "quer_agendar";
-  }
+  if (DUVIDA_FORTE.test(t)) return "duvida";
+  return null;
+}
+
+function classifyReply(raw: string): ReplyIntent {
+  const strong = strongReplyIntent(raw);
+  if (strong) return strong;
+  const t = stripGreeting(
+    normalizeText(raw)
+      .replace(/\p{Extended_Pictographic}/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+  );
+  // Sinais fracos, só sem IA: dia da semana solto sugere interesse e
+  // qualquer outra pergunta é dúvida — nunca "outra" por preguiça.
   if (
-    /(\?|onde fica|endereco|que horas|abre|fecha|funciona|aceita|pix|cartao|como faco|duvida|informacao)/
-      .test(t)
-  ) return "duvida";
+    /(quero|horario|amanha|sabado|tem vaga|pode ser|tem horario)/.test(t) &&
+    !/\b(nao\s+(tem|teria)|sem\s+(vag\w*|horari\w*|encaixe))\b/.test(t)
+  ) return "quer_agendar";
+  if (t.includes("?")) return "duvida";
   return "outra";
 }
 
@@ -242,6 +296,7 @@ const AI_INTENTS: ReplyIntent[] = [
   "quer_agendar",
   "preco",
   "duvida",
+  "saudacao",
   "nao_agora",
   "agradecimento",
   "motivo",
@@ -270,12 +325,12 @@ async function classifyWithAI(
   const raw = String(texto || "");
   const byRules = classifyReply(raw);
 
-  // SAIR explícito sempre vence, sem IA. Sem texto (emoji/figurinha/vazio)
-  // a regra de emoji já decide; IA não tem o que ler.
-  if (byRules === "sair") return rulesResult("sair");
-  if (!analyzeEmoji(raw).hasText) return rulesResult(byRules);
-  // Vaga/horário/encaixe: determinístico, IA nem é chamada.
-  if (isDeterministicHotReply(raw)) return rulesResult("quer_agendar");
+  // Regra forte decide ANTES da IA: SAIR, vaga/horário, saudação pura,
+  // preço, dúvida clara, agradecimento, motivo e "não agora" inequívocos
+  // nem chamam a IA (ela já leu "boa noite" e pergunta de valor como
+  // "outra"). A IA só lê o ambíguo que a regra não resolveu.
+  const strong = strongReplyIntent(raw);
+  if (strong) return rulesResult(strong);
 
   const apiKey = options.apiKey !== undefined
     ? options.apiKey
@@ -293,12 +348,14 @@ async function classifyWithAI(
       ", depois de uma mensagem chamando o cliente de volta.",
     "Entenda gíria, erro de digitação e jeito informal de falar. Responda só JSON: {\"intent\":\"...\",\"confidence\":0.0}",
     "intent é um destes:",
-    "quer_agendar = quer marcar, pergunta vaga/horário/disponibilidade, pede encaixe, aceita voltar (ex.: 'tá livre sábado?', 'me encaixa aí', 'preciso de você essa semana');",
-    "preco = pergunta preço/valor; duvida = outra pergunta (endereço, horário de funcionamento, pagamento);",
-    "nao_agora = recusa ou adia sem pedir para parar de receber (ex.: 'agora não', 'depois eu vejo');",
-    "agradecimento = só agradece; motivo = explica por que sumiu (mudou, viajando, sem dinheiro, já fez em outro);",
-    "sair = pede explicitamente para parar de receber mensagens; outra = nada disso ou incompreensível.",
-    "Na dúvida entre quer_agendar e outra, se houver qualquer sinal de querer o serviço, escolha quer_agendar.",
+    "quer_agendar = quer marcar, pergunta vaga/horário/disponibilidade, pede encaixe, aceita voltar (ex.: 'tá livre sábado?', 'me encaixa aí', 'preciso de você essa semana', 'consegue me atender hoje?');",
+    "preco = pergunta preço/valor/custo, desconto ou orçamento (ex.: 'quanto tá o corte?', 'qual o valor?', 'sai por quanto?', 'tem desconto?');",
+    "duvida = outra pergunta sobre o comércio (endereço, horário de funcionamento, pagamento, se faz determinado serviço, quanto tempo demora);",
+    "saudacao = só cumprimenta, sem pedir nada (ex.: 'oi', 'boa noite', 'bom dia, tudo bem?');",
+    "nao_agora = recusa ou adia sem pedir para parar de receber (ex.: 'agora não', 'depois eu vejo', 'vou pensar', 'semana que vem');",
+    "agradecimento = só agradece (ex.: 'obrigado', 'valeu'); motivo = explica por que sumiu ou não pode (mudou, viajando, sem dinheiro, já fez em outro, doente, sem tempo);",
+    "sair = pede explicitamente para parar de receber mensagens; outra = só se nada acima servir ou for incompreensível.",
+    "Prioridade: saudação junto com pergunta vale a pergunta ('boa noite, quanto é?' = preco; 'oi, tem vaga?' = quer_agendar). Pergunta de valor nunca é duvida nem outra. Na dúvida entre quer_agendar e outra, se houver qualquer sinal de querer o serviço, escolha quer_agendar.",
   ].join("\n");
 
   const controller = new AbortController();
@@ -671,19 +728,28 @@ async function handleMessage(
     .order("created_at", { ascending: false })
     .limit(1);
 
-  const { data: insertedReply } = await supabase.from("replies").insert({
+  const replyRow = {
     merchant_id: merchantId,
     contact_id: contact.id,
     send_id: lastSend?.[0]?.id || null,
     raw_text: rawText,
-    intent: ["agradecimento", "motivo", "outra"].includes(intent) ? "outro" : intent,
+    intent,
     status: "novo",
     whatsapp_message_id: messageId,
     message_type: type,
     transcription,
     transcription_status: type === "audio" ? (transcription ? "concluida" : "pendente") : null,
     source: "whatsapp",
-  }).select("id").maybeSingle();
+  };
+  let { data: insertedReply, error: replyError } = await supabase
+    .from("replies").insert(replyRow).select("id").maybeSingle();
+  // Banco sem a migração 011 recusa intent novo (23514): regrava como
+  // "outro" para nunca perder a resposta; o painel reclassifica na tela.
+  if (replyError?.code === "23514") {
+    ({ data: insertedReply, error: replyError } = await supabase
+      .from("replies").insert({ ...replyRow, intent: "outro" }).select("id").maybeSingle());
+  }
+  if (replyError) console.error("whatsapp-webhook insert replies", replyError.message);
 
   // Cliente quente apita mesmo com o app fechado (push). Falha de push
   // nunca derruba o webhook: a resposta já está gravada.

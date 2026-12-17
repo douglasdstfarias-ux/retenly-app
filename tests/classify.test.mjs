@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyReply, classifyWithAI, normalizePhoneBR, phoneVariants } from "../supabase/functions/_shared/classify.ts";
+import { classifyReply, classifyWithAI, strongReplyIntent, normalizePhoneBR, phoneVariants } from "../supabase/functions/_shared/classify.ts";
 
 assert.equal(classifyReply("sim"), "quer_agendar");
 assert.equal(classifyReply("Quero marcar pra sábado"), "quer_agendar");
@@ -63,8 +63,7 @@ const aiAnswers = {
   "tá livre sábado?": "quer_agendar",
   "me encaixa aí": "quer_agendar",
   "meu cabelo tá horrível preciso de você": "quer_agendar",
-  "quanto tá o corte?": "preco",
-  "agora não": "nao_agora",
+  "consegue me atender hoje?": "quer_agendar",
 };
 let aiCalls = 0;
 const mockFetch = async (url, init) => {
@@ -74,6 +73,8 @@ const mockFetch = async (url, init) => {
   const body = JSON.parse(init.body);
   assert.equal(body.model, "gpt-4o-mini");
   assert.match(body.messages[0].content, /barbearia/); // segmento no prompt
+  assert.match(body.messages[0].content, /saudacao/);
+  assert.match(body.messages[0].content, /boa noite, quanto é/);
   const texto = body.messages[1].content;
   return {
     ok: true,
@@ -130,5 +131,52 @@ for (const frase of ["tem vaga", "tem vag", "vaga pra hoje", "tem horario", "tem
   assert.equal(r.source, "rules", frase);
 }
 assert.equal(vagaCalls, 0);
+
+// --- Mensagens comuns que caíam em "outra" (reclamação do dono) ---
+// Saudação pura é saudação; saudação + pergunta vale a pergunta.
+for (const frase of ["oi", "Olá!", "bom dia", "boa tarde", "boa noite", "boa", "oi, tudo bem?", "bom dia, tudo bem?", "boa noite pessoal", "tudo bem?", "opa", "eae"]) {
+  assert.equal(classifyReply(frase), "saudacao", frase);
+}
+assert.equal(classifyReply("boa noite, quanto é o corte?"), "preco");
+assert.equal(classifyReply("oi, tem vaga amanhã?"), "quer_agendar");
+assert.equal(classifyReply("bom dia, quero marcar sábado"), "quer_agendar");
+assert.equal(classifyReply("boa noite, obrigado"), "agradecimento");
+
+// Pergunta de valor em qualquer jeito de falar.
+for (const frase of ["quanto tá o corte?", "quanto ta?", "qual o valor?", "qual valor do corte", "valor?", "preço?", "me passa os valores", "sai por quanto?", "fica quanto pra fazer a barba?", "você cobra quanto?", "tem desconto?", "faz orçamento?", "quanto pra cortar o cabelo?", "obrigado, quanto custa?"]) {
+  assert.equal(classifyReply(frase), "preco", frase);
+}
+assert.equal(classifyReply("quanto tempo demora?"), "duvida"); // duração não é preço
+
+// Dúvida clara.
+for (const frase of ["onde fica?", "qual o endereço?", "que horas abre?", "funciona domingo?", "tá aberto hoje?", "aceita pix?", "aceita cartão?", "vocês fazem progressiva?", "queria saber se atende criança", "como funciona?", "precisa agendar?"]) {
+  assert.equal(classifyReply(frase), "duvida", frase);
+}
+assert.equal(classifyReply("quero saber o valor"), "preco"); // saber + valor = preço
+
+// Agradecimento, motivo e não-agora.
+for (const frase of ["obrigado", "muito obrigada!", "valeu", "brigado", "obg"]) {
+  assert.equal(classifyReply(frase), "agradecimento", frase);
+}
+for (const frase of ["me mudei de cidade", "tô viajando", "estou sem dinheiro", "já cortei em outro lugar", "tô na correria", "meu carro quebrou", "fiquei doente"]) {
+  assert.equal(classifyReply(frase), "motivo", frase);
+}
+for (const frase of ["agora não", "depois eu vejo", "vou pensar", "semana que vem", "hoje não posso", "tô ocupado", "qualquer coisa te chamo", "ainda não"]) {
+  assert.equal(classifyReply(frase), "nao_agora", frase);
+}
+assert.equal(classifyReply("hoje não, amanhã pode"), "quer_agendar"); // alternativa vence
+assert.equal(classifyReply("quero semana que vem"), "quer_agendar");
+
+// Regra forte decide antes da IA: comum nem chama (custo/latência zero).
+let forteCalls = 0;
+const aiNunca = async () => { forteCalls++; throw new Error("não era pra chamar"); };
+for (const [frase, esperado] of [["boa noite", "saudacao"], ["quanto tá o corte?", "preco"], ["onde fica?", "duvida"], ["valeu", "agradecimento"], ["me mudei", "motivo"], ["agora não", "nao_agora"], ["tem vaga?", "quer_agendar"]]) {
+  const r = await classifyWithAI(frase, "barbearia", { apiKey: "x", fetchFn: aiNunca });
+  assert.equal(r.intent, esperado, frase);
+  assert.equal(r.source, "rules", frase);
+  assert.equal(strongReplyIntent(frase), esperado, frase);
+}
+assert.equal(forteCalls, 0);
+assert.equal(strongReplyIntent("tá livre sábado?"), null); // ambíguo: IA lê
 
 console.log("classify: todos os testes passaram");

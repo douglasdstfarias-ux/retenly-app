@@ -190,3 +190,30 @@ assert.match(index, /function openReplyAppointment/, "botão leva à comanda em 
 assert.match(index, /id="appointment-\$\{esc\(a\.id\)\}"/, "linha da comanda tem âncora em Resultados");
 assert.ok((index.match(/replyAppointmentReasonHtml\(/g) || []).length >= 3, "motivo na lista e na janela Responder agora");
 console.log("comanda-fechada-fora-ja-tratadas: ok");
+
+// register_service transacional idempotente (020): uma RPC grava tudo
+// ou nada; retry com a mesma chave não duplica comanda/receita.
+const migration020 = readFileSync(new URL("../supabase/migrations/020_register_service_transacional.sql", import.meta.url), "utf8");
+assert.match(migration020, /create or replace function public\.register_service\(/, "RPC register_service existe");
+assert.match(migration020, /security definer\s*\nset search_path = public/, "DEFINER com search_path fixo");
+assert.match(migration020, /auth\.uid\(\) is null/, "sem login não registra");
+assert.match(migration020, /can_access_merchant\(p_merchant_id\)/, "só quem acessa o negócio");
+assert.match(migration020, /where id = p_contact_id and merchant_id = p_merchant_id/, "cliente de outro negócio recusado");
+assert.match(migration020, /pg_advisory_xact_lock/, "retry simultâneo serializado");
+assert.match(migration020, /already_registered', true/, "retry devolve o já registrado");
+assert.match(migration020, /create unique index if not exists appointments_merchant_idempotency_uidx/, "uma chave = uma comanda");
+assert.match(migration020, /insert into public\.appointments/, "grava a comanda");
+assert.match(migration020, /insert into public\.service_history/, "grava o espelho ligado");
+assert.match(migration020, /appointment_id/, "espelho aponta para a comanda");
+assert.match(migration020, /update public\.contacts/, "snapshot na mesma transação");
+assert.match(migration020, /'registro_servico', 'nao_atribuida'/, "serviço nunca é receita recuperada");
+assert.match(migration020, /revoke execute on function public\.register_service\(uuid, uuid, text, text, date, integer, text\)\s*\n\s*from public, anon/, "anon/PUBLIC sem execute");
+assert.match(migration020, /grant execute on function public\.register_service\(uuid, uuid, text, text, date, integer, text\)\s*\n\s*to authenticated, service_role/, "só authenticated/service_role executam");
+assert.match(index, /sb\.rpc\('register_service',\{/, "app usa a RPC");
+assert.match(index, /p_idempotency_key:idempotencyKey/, "app manda a chave do envio");
+assert.match(index, /function serviceFormIdempotencyKey\(sig\)/, "chave estável por campos iguais");
+assert.match(index, /clearServiceFormIdempotency\(\);/, "chave limpa no sucesso");
+assert.match(index, /already_registered/, "retry já registrado não soma linha local");
+assert.match(index, /if\(!isMissingRegisterServiceRpc\(rpc\.error\)\) throw rpc\.error;/, "fallback só sem a RPC; outro erro mostra");
+assert.match(index, /delete retry\.idempotency_key;/, "banco sem coluna cai no caminho antigo");
+console.log("register-service-rpc: ok");

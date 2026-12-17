@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.23">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.24">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.23"></script>
-<script src="assets/service-cycles.js?v=20261217.23"></script>
-<script src="assets/version-check.js?v=20261217.23"></script>
-<script src="assets/anti-ban.js?v=20261217.23"></script>
+<script src="assets/supabase.js?v=20261217.24"></script>
+<script src="assets/service-cycles.js?v=20261217.24"></script>
+<script src="assets/version-check.js?v=20261217.24"></script>
+<script src="assets/anti-ban.js?v=20261217.24"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.23";
+window.RETENLY_VERSION = "20261217.24";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -366,7 +366,7 @@ const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1728,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.23');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.24');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -3372,6 +3372,31 @@ function opportunitiesHtml(){
   ${rows.length>visible.length?`<p class="muted">Mostrando as ${visible.length} mais urgentes de ${rows.length}.</p>`:''}
   </div>`;
 }
+// Chave de idempotência do envio: mesma enquanto os campos forem os
+// mesmos (toque duplo/retry não duplica no banco); muda se o comerciante
+// corrigir algum campo; limpa no sucesso para o próximo serviço igual
+// ser um registro novo de verdade.
+function serviceFormIdempotencyKey(sig){
+  if(state.serviceFormIdempotencyKey&&state.serviceFormIdempotencySig===sig)
+    return state.serviceFormIdempotencyKey;
+  const key=(window.crypto&&crypto.randomUUID)?crypto.randomUUID()
+    :'svc-'+Date.now()+'-'+Math.random().toString(36).slice(2,12);
+  state.serviceFormIdempotencyKey=key;
+  state.serviceFormIdempotencySig=sig;
+  return key;
+}
+function clearServiceFormIdempotency(){
+  state.serviceFormIdempotencyKey='';
+  state.serviceFormIdempotencySig='';
+}
+// Fallback antigo só quando a RPC ainda não existe no banco (migração
+// 020 não rodada). Outro erro da RPC = transação desfeita: mostra o
+// erro e o retry com a mesma chave é seguro, sem duplicar.
+function isMissingRegisterServiceRpc(error){
+  const raw=String(error?.message||error||'');
+  return /register_service/i.test(raw)&&/does not exist|not found|schema cache|PGRST202/i.test(raw)
+    || String(error?.code||'')==='PGRST202';
+}
 async function registerService(e){
   e.preventDefault();
   if(previewWriteBlocked()) return;
@@ -3443,6 +3468,36 @@ async function registerService(e){
       notify(successMessage());
       return;
     }
+    // Caminho novo (migração 020): uma RPC transacional e idempotente
+    // grava comanda + histórico + snapshot + selo dos duplicados, ou
+    // nada. Retry/toque duplo com a mesma chave não duplica receita.
+    const idempotencyKey=serviceFormIdempotencyKey(
+      [contact.id,service,professional,performedAt,valueCents].join('|'));
+    const rpc=await sb.rpc('register_service',{
+      p_merchant_id:state.merchant.id,p_contact_id:contact.id,
+      p_service_name:service,p_professional_name:professional||null,
+      p_performed_at:performedAt,p_value_cents:valueCents,
+      p_idempotency_key:idempotencyKey});
+    if(!rpc.error){
+      const already=!!rpc.data?.already_registered;
+      state.serviceHistoryAvailable=true;
+      // Já registrado (retry): não somar linha local de novo; a recarga
+      // abaixo traz o registro real. Novo: mostra na hora, como antes.
+      if(!already) applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
+      maybeScheduleReview();
+      clearServiceFormIdempotency();
+      state.serviceFormFeedback={type:'success',message:successMessage()};
+      state.serviceFormValues=null;
+      render();
+      document.getElementById('serviceFormFeedback')?.scrollIntoView({behavior:'smooth',block:'center'});
+      notify(successMessage());
+      try{ await loadMerchantData(state.merchant.id); render(); }catch(err){/* lista local já está atualizada */}
+      return;
+    }
+    if(!isMissingRegisterServiceRpc(rpc.error)) throw rpc.error;
+    // Banco sem a 020: caminho antigo abaixo, com a chave na comanda
+    // quando a coluna existir (retry sem RPC também não duplica se a
+    // coluna/índice já estiverem lá).
     // Histórico completo (migração 006). Se a tabela ainda não existir,
     // ignora e segue com appointments + contacts, sem quebrar o registro.
     let historySaved=false;
@@ -3462,12 +3517,12 @@ async function registerService(e){
     // registro nascia fechado sem carimbo e o selo "perdido" antigo não
     // saía. Retroativo carimba a data antiga e não ressuscita ninguém.
     const stamp=new Date(String(performedAt).slice(0,10)+'T12:00:00').toISOString();
-    const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null,...attributionFields('registro_servico',contact.id,null,stamp)};
+    const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null,...attributionFields('registro_servico',contact.id,null,stamp),idempotency_key:idempotencyKey};
     if(state.appointments.some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name'))) apptRow.professional_name=professional||null;
     let appt=await sb.from('appointments').insert(apptRow);
     if(appt.error){
       const retry={...apptRow,status:'atendido',revenue_cents:valueCents};
-      delete retry.professional_name;delete retry.completed_at;delete retry.sale_confirmed_at;Object.keys(retry).forEach(k=>{if(k.startsWith('attribution_')||k==='origin')delete retry[k];});
+      delete retry.professional_name;delete retry.completed_at;delete retry.sale_confirmed_at;delete retry.idempotency_key;Object.keys(retry).forEach(k=>{if(k.startsWith('attribution_')||k==='origin')delete retry[k];});
       appt=await sb.from('appointments').insert(retry);
     }
     if(appt.error&&!historySaved) throw appt.error;
@@ -3495,6 +3550,7 @@ async function registerService(e){
       const dupIds=samePhoneContactIds(contact).filter(id=>String(id)!==String(contact.id));
       if(dupIds.length) await sb.from('contacts').update({recovery_status:patch.recovery_status}).in('id',dupIds).eq('merchant_id',state.merchant.id);
     }
+    clearServiceFormIdempotency();
     // Mostra na lista imediatamente, mesmo se a recarga do banco demorar.
     applyServiceRegistrationLocally(contact,service,professional,performedAt,valueCents);
     maybeScheduleReview();

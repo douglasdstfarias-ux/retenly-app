@@ -1368,6 +1368,25 @@
   }
 
 
+  var APPOINTMENT_ITEM_CATEGORIES = ['corte','barba','combo','servico','produto','outros'];
+  function normalizeAppointmentItems(items) {
+    return (Array.isArray(items) ? items : []).map(function (item) {
+      var name = String(item && item.name || '').trim().slice(0, 120);
+      var category = APPOINTMENT_ITEM_CATEGORIES.indexOf(item && item.category) >= 0 ? item.category : 'servico';
+      var quantity = Math.min(999, Math.max(1, Math.round(Number(item && item.quantity) || 1)));
+      var unit = Math.max(0, Math.round(Number(item && (item.unit_value_cents != null ? item.unit_value_cents : item.unitValueCents)) || 0));
+      return { category: category, name: name, quantity: quantity, unit_value_cents: unit, total_value_cents: quantity * unit };
+    }).filter(function (item) { return item.name; });
+  }
+  function appointmentItemsTotalCents(items) {
+    return normalizeAppointmentItems(items).reduce(function (sum, item) { return sum + item.total_value_cents; }, 0);
+  }
+  // Receita mora uma vez só em appointments.revenue_cents. Itens detalham
+  // a comanda; somar itens + revenue_cents duplicaria o dinheiro.
+  function appointmentRevenueCents(appointment) {
+    return Math.max(0, Math.round(Number(appointment && appointment.revenue_cents) || 0));
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1411,7 +1430,11 @@
     clientProfile: clientProfile,
     extractConversationSuggestion: extractConversationSuggestion,
     buildOpportunities: buildOpportunities,
-    commercialReport: commercialReport
+    commercialReport: commercialReport,
+    APPOINTMENT_ITEM_CATEGORIES: APPOINTMENT_ITEM_CATEGORIES,
+    normalizeAppointmentItems: normalizeAppointmentItems,
+    appointmentItemsTotalCents: appointmentItemsTotalCents,
+    appointmentRevenueCents: appointmentRevenueCents
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

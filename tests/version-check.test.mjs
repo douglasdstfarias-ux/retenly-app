@@ -238,3 +238,22 @@ assert.match(index, /merchantSettings\(merchant\)\.logo_data_url/, "logo lê do 
 assert.match(index, /settings\.catalog/, "catálogo lê do banco");
 assert.match(index, /if\(Object\.keys\(snap\)\.length\) syncMerchantSettings\(snap\);/, "aparelho com dados sobe uma vez");
 console.log("dados-locais-banco-021: ok");
+
+// Comanda multi-itens (022): detalhe sem duplicar receita.
+const migration022 = readFileSync(new URL("../supabase/migrations/022_appointment_items.sql", import.meta.url), "utf8");
+assert.match(migration022, /create table if not exists public\.appointment_items/, "tabela de itens");
+assert.match(migration022, /appointment_id uuid not null references public\.appointments\(id\) on delete cascade/, "item ligado à comanda");
+assert.match(migration022, /category in \('corte','barba','combo','servico','produto','outros'\)/, "categorias fechadas");
+assert.match(migration022, /total_value_cents integer generated always as \(quantity \* unit_value_cents\) stored/, "total do item calculado");
+assert.match(migration022, /enable row level security/, "RLS nos itens");
+assert.match(migration022, /revoke all on table public\.appointment_items from public, anon/, "anon fora dos itens");
+assert.match(migration022, /can_access_merchant\(merchant_id\)/, "policy pelo negócio");
+assert.match(index, /Itens da comanda/, "editor de itens visível");
+assert.match(index, /\+ Adicionar item/, "adicionar item tocável");
+assert.match(index, /Total dos itens:/, "total visível");
+assert.match(index, /if\(itemRead\.items\.length\)parsed\.cents=itemRead\.totalCents;/, "total dos itens vira revenue uma vez");
+assert.match(index, /saveAppointmentItems\(data\.id,itemRead\.items\)/, "itens gravam ligados à comanda nova");
+assert.match(index, /saveAppointmentItems\(id,itemRead\.items\)/, "itens gravam ao fechar");
+assert.match(index, /conta uma vez/, "resumo explica receita única");
+assert.match(index, /from\('appointment_items'\)\.select/, "itens carregam com fallback");
+console.log("comanda-multi-itens-022: ok");

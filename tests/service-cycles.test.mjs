@@ -31,6 +31,9 @@ const {
   attributionDecision,
   appointmentOrigin,
   clientProfile,
+  normalizeAppointmentItems,
+  appointmentItemsTotalCents,
+  appointmentRevenueCents,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -801,6 +804,23 @@ assert.deepEqual(
   const empty=commercialReport({contacts:[],days:7,now:"2026-12-17T12:00:00"});
   assert.equal(empty.totalRevenue,0);
   assert.equal(empty.averageTicketCents,0);
+}
+
+
+// Comanda multi-itens: total detalhado, receita uma vez só.
+{
+  const items=normalizeAppointmentItems([
+    {name:'Corte',category:'corte',quantity:1,unit_value_cents:3500},
+    {name:'Barba',category:'barba',quantity:1,unit_value_cents:2500},
+    {name:'Pomada',category:'produto',quantity:2,unit_value_cents:1500},
+    {name:'',category:'outros',quantity:1,unit_value_cents:9999},
+    {name:'Extra',category:'invalida',quantity:0,unit_value_cents:-5},
+  ]);
+  assert.equal(items.length,4);
+  assert.equal(items[3].category,'servico');
+  assert.equal(appointmentItemsTotalCents(items),9000);
+  const appointment={revenue_cents:9000,items};
+  assert.equal(appointmentRevenueCents(appointment),9000); // nunca 18000
 }
 
 console.log("service-cycles: todos os testes passaram");

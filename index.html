@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.25">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.26">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.25"></script>
-<script src="assets/service-cycles.js?v=20261217.25"></script>
-<script src="assets/version-check.js?v=20261217.25"></script>
-<script src="assets/anti-ban.js?v=20261217.25"></script>
+<script src="assets/supabase.js?v=20261217.26"></script>
+<script src="assets/service-cycles.js?v=20261217.26"></script>
+<script src="assets/version-check.js?v=20261217.26"></script>
+<script src="assets/anti-ban.js?v=20261217.26"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.25";
+window.RETENLY_VERSION = "20261217.26";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -366,7 +366,7 @@ const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], appointmentItems:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1794,7 +1794,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.25');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.26');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2161,6 +2161,10 @@ async function loadMerchantData(mid,opts){
     state.serviceHistory=history.error?[]:(history.data||[]);
     state.serviceHistoryAvailable=!history.error;
   }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
+  try{
+    const items=await sb.from('appointment_items').select('*').eq('merchant_id',mid).order('created_at',{ascending:true}).limit(2000);
+    state.appointmentItems=items.error?[]:(items.data||[]);
+  }catch(e){ state.appointmentItems=[]; }
   if(typeof knownReplySignatures!=='undefined')state.replies.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
   return trackReplyAlerts(mid,Boolean(opts&&opts.alertNewReplies));
 }
@@ -2462,7 +2466,7 @@ async function login(e){e.preventDefault();const f=new FormData(e.target);const 
 function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
 async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
+async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
@@ -6380,7 +6384,7 @@ function repliesView(){
   const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
   const draft=(suggestionDraft&&pending&&suggestionDraft.replyId===String(pending.id))?suggestionDraft:null;
   const pendingValueCents=draft?.valueCents||pendingService?.price_cents||0;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}<label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}${appointmentItemsEditorHtml([{name:draft?.service||pendingService?.name||'Retorno Retenly',category:'servico',quantity:1,unit_value_cents:pendingValueCents}],'item')}<label>Valor total da comanda (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],['tratadas',`Já tratadas (${handledReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -6458,6 +6462,57 @@ async function handleReply(id,btn){
   await loadMerchantData(state.merchant.id);render();
   notify('Saiu da fila: resposta em Já tratadas e cliente em acompanhamento.');
 }
+
+const APPOINTMENT_ITEM_CATEGORIES=[['corte','Corte'],['barba','Barba'],['combo','Combo'],['servico','Serviço'],['produto','Produto'],['outros','Outros']];
+function appointmentItemRowHtml(item={},prefix='item'){
+  const value=item.unit_value_cents!=null?(Number(item.unit_value_cents)/100).toFixed(2).replace('.',','):'';
+  return `<div class="appointment-item-row" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">
+    <input name="${prefix}_name" value="${esc(item.name||'')}" placeholder="Item (ex.: Corte)" aria-label="Nome do item" style="flex:2 1 130px" oninput="syncAppointmentItemsTotal(this)">
+    <select name="${prefix}_category" aria-label="Categoria do item" style="flex:1 1 105px">${APPOINTMENT_ITEM_CATEGORIES.map(([v,l])=>`<option value="${v}" ${item.category===v?'selected':''}>${l}</option>`).join('')}</select>
+    <input name="${prefix}_quantity" type="number" min="1" max="999" value="${esc(item.quantity||1)}" aria-label="Quantidade" style="flex:0 1 70px" oninput="syncAppointmentItemsTotal(this)">
+    <input name="${prefix}_value" inputmode="decimal" value="${esc(value)}" placeholder="R$ un." aria-label="Valor unitário" style="flex:1 1 90px" oninput="syncAppointmentItemsTotal(this)">
+    <button type="button" class="secondary" onclick="removeAppointmentItemRow(this)">Remover</button></div>`;
+}
+function appointmentItemsEditorHtml(items,prefix='item'){
+  const rows=(items&&items.length?items:[{}]).map(i=>appointmentItemRowHtml(i,prefix)).join('');
+  return `<fieldset class="appointment-items" data-prefix="${prefix}" style="border:1px solid #d8e2d8;border-radius:12px;margin:10px 0;padding:10px"><legend>Itens da comanda</legend><p class="muted" style="margin:0 0 6px">Adicione corte, barba, combo ou produto. O total entra uma vez só na receita.</p><div class="appointment-item-rows">${rows}</div><button type="button" class="secondary" onclick="addAppointmentItemRow(this)">+ Adicionar item</button> <strong>Total dos itens: <span class="appointment-items-total">R$ 0,00</span></strong></fieldset>`;
+}
+function addAppointmentItemRow(btn){const box=btn.closest('.appointment-items');box.querySelector('.appointment-item-rows').insertAdjacentHTML('beforeend',appointmentItemRowHtml({},box.dataset.prefix||'item'));syncAppointmentItemsTotal(btn);}
+function removeAppointmentItemRow(btn){const box=btn.closest('.appointment-items');const rows=box.querySelectorAll('.appointment-item-row');if(rows.length<=1){rows[0].querySelectorAll('input').forEach(i=>i.value=i.name.endsWith('_quantity')?'1':'');}else btn.closest('.appointment-item-row').remove();syncAppointmentItemsTotal(btn);}
+function readAppointmentItems(form,prefix='item'){
+  const names=[...form.querySelectorAll(`[name="${prefix}_name"]`)];
+  const items=[];let error='';
+  names.forEach((input,i)=>{
+    const name=input.value.trim(); if(!name)return;
+    const category=form.querySelectorAll(`[name="${prefix}_category"]`)[i]?.value||'servico';
+    const quantity=Math.max(1,Math.min(999,Math.round(Number(form.querySelectorAll(`[name="${prefix}_quantity"]`)[i]?.value)||1)));
+    const parsed=parseMoneyCentsInput(form.querySelectorAll(`[name="${prefix}_value"]`)[i]?.value||'0');
+    if(parsed.error)error='Valor inválido em um item. Use só números, ex.: 35,50.';
+    items.push({name,category,quantity,unit_value_cents:parsed.cents,total_value_cents:quantity*parsed.cents});
+  });
+  const lib=window.RetenlyServiceCycles;
+  const normalized=lib&&lib.normalizeAppointmentItems?lib.normalizeAppointmentItems(items):items;
+  return {items:normalized,totalCents:lib&&lib.appointmentItemsTotalCents?lib.appointmentItemsTotalCents(normalized):normalized.reduce((sum,i)=>sum+i.total_value_cents,0),error};
+}
+function syncAppointmentItemsTotal(el){
+  const form=el.closest('form');const box=el.closest('.appointment-items');if(!form||!box)return;
+  const read=readAppointmentItems(form,box.dataset.prefix||'item');
+  const total=box.querySelector('.appointment-items-total');if(total)total.textContent=money(read.totalCents);
+  const value=form.querySelector('[name="value"]');
+  if(value&&read.items.length){value.value=(read.totalCents/100).toFixed(2).replace('.',',');if(value.id==='appointmentValue')updateAppointmentDepositHint(value.value);}
+}
+async function saveAppointmentItems(appointmentId,items){
+  if(!appointmentId||!items.length)return {error:null};
+  await sb.from('appointment_items').delete().eq('merchant_id',state.merchant.id).eq('appointment_id',appointmentId);
+  const rows=items.map(i=>({merchant_id:state.merchant.id,appointment_id:appointmentId,category:i.category,name:i.name,quantity:i.quantity,unit_value_cents:i.unit_value_cents}));
+  const {error}=await sb.from('appointment_items').insert(rows);
+  return {error};
+}
+function appointmentItemsFor(id){return (state.appointmentItems||[]).filter(i=>String(i.appointment_id)===String(id));}
+function appointmentItemsSummaryHtml(a){
+  const items=appointmentItemsFor(a.id);if(!items.length)return '';
+  return `<div class="compact-meta">${items.map(i=>`<span>${esc(i.quantity)}× ${esc(i.name)} · ${money(i.total_value_cents!=null?i.total_value_cents:Number(i.quantity||1)*Number(i.unit_value_cents||0))}</span>`).join('')}<span>total da comanda ${money(a.revenue_cents)} (conta uma vez)</span></div>`;
+}
 function createAppointment(replyId){
   const existing=appointmentForReply(replyId);
   if(existing){state.pendingAppointment=null;return openReplyAppointment(replyId);}
@@ -6512,11 +6567,14 @@ async function confirmAppointment(e){
   const errEl=document.getElementById('appointmentValueError');
   if(parsed.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=parsed.error;document.getElementById('appointmentValue')?.focus();return;}
   if(errEl)errEl.textContent='';
+  const itemRead=readAppointmentItems(e.target,'item');
+  if(itemRead.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=itemRead.error;return;}
+  if(itemRead.items.length)parsed.cents=itemRead.totalCents;
   const closed=String(f.get('outcome')||'agendado')==='fechado';
   const now=new Date().toISOString();
   // Comanda fechada nasce atendida com carimbo: é isso que faz o valor
   // entrar na Receita recuperada do Painel e de Resultados na hora.
-  const svcName=String(f.get('service_name')||'').trim()||'Retorno Retenly';
+  const svcName=itemRead.items.length>1?itemRead.items.map(i=>i.quantity>1?i.quantity+'× '+i.name:i.name).join(' + '):(String(f.get('service_name')||'').trim()||itemRead.items[0]?.name||'Retorno Retenly');
   const profName=String(f.get('professional_name')||'').trim();
   const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:profName?svcName+' — com '+profName:svcName,status:closed?'atendido':'agendado',revenue_cents:parsed.cents,...attributionFields('resposta',reply.contact_id,reply,now)};
   if(profName&&(state.appointments||[]).some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name')))row.professional_name=profName;
@@ -6529,6 +6587,7 @@ async function confirmAppointment(e){
     ({data,error}=await sb.from('appointments').insert(clean).select().single());
   }
   if(error){unlockFormSaving(e.target);return notify(error.message);}
+  if(data?.id&&itemRead.items.length)await saveAppointmentItems(data.id,itemRead.items);
   await sb.from('replies').update({status:closed?'respondido':'agendado',handled_at:now}).eq('id',reply.id);
   const mark=closed?await markContactRecovered(reply.contact_id,now):null;
   state.pendingAppointment=null;suggestionDraft=null;
@@ -6546,8 +6605,8 @@ function appointmentResultsHtml(){
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const closed=isClosedAppointment(a);const service=isServiceRegistrationAppointment(a);const closing=String(state.closingAppointmentId||'')===String(a.id);
     const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
     const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
-    const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px"><label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
-    return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
+    const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px">${appointmentItemsEditorHtml(appointmentItemsFor(a.id).length?appointmentItemsFor(a.id):[{name:a.service_name||'Serviço',category:'servico',quantity:1,unit_value_cents:a.revenue_cents}],'close_item')}<label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
+    return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${appointmentItemsSummaryHtml(a)}${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma comanda neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -6636,6 +6695,9 @@ async function closeAppointment(e,id){
   const parsed=parseMoneyCentsInput(f.get('value')||'0');
   const errEl=document.getElementById('closeValueError-'+id);
   if(parsed.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=parsed.error;document.getElementById('closeValue-'+id)?.focus();return;}
+  const itemRead=readAppointmentItems(e.target,'close_item');
+  if(itemRead.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=itemRead.error;return;}
+  if(itemRead.items.length)parsed.cents=itemRead.totalCents;
   if(errEl)errEl.textContent='';
   const now=new Date().toISOString();
   const destination=isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
@@ -6646,6 +6708,7 @@ async function closeAppointment(e,id){
   }
   if(error){unlockFormSaving(e.target);return notify(error.message);}
   if(!data||!data.length){unlockFormSaving(e.target);return notify('Não consegui fechar esta comanda no servidor. Atualize a página e tente de novo — nada foi contabilizado ainda.');}
+  if(itemRead.items.length)await saveAppointmentItems(id,itemRead.items);
   const mark=await markContactRecovered(appointment.contact_id,now);
   let reviewNotice='';
   if(parsed.cents>0){

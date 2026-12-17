@@ -120,3 +120,9 @@ const vc = readFileSync(new URL("../assets/version-check.js", import.meta.url), 
 assert.doesNotMatch(vc, /Agora não/, "sem botão de adiar para sempre");
 assert.match(vc, /data-retenly-dirty/, "digitação adia a recarga");
 console.log("auto-update-segura: ok");
+
+// Versão visível na engrenagem + duplicidade por telefone (Bio 17/12)
+assert.match(index, /gear-version[^<]*Retenly · versão/, "versão visível no menu da engrenagem");
+assert.match(index, /function samePhoneContactIds/, "duplicidade por telefone na classificação");
+assert.match(index, /phoneKeyOf\(c\)\|\|String\(c\.id\)/, "contagem por pessoa única (telefone)");
+console.log("versao-engrenagem-duplicidade: ok");

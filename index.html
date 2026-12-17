@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.6">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.7">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.6"></script>
-<script src="assets/service-cycles.js?v=20261217.6"></script>
-<script src="assets/version-check.js?v=20261217.6"></script>
-<script src="assets/anti-ban.js?v=20261217.6"></script>
+<script src="assets/supabase.js?v=20261217.7"></script>
+<script src="assets/service-cycles.js?v=20261217.7"></script>
+<script src="assets/version-check.js?v=20261217.7"></script>
+<script src="assets/anti-ban.js?v=20261217.7"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.6";
+window.RETENLY_VERSION = "20261217.7";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1696,7 +1696,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.6');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.7');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2368,6 +2368,7 @@ function settingsMenuHtml(){
     ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
     ${item('tutorial','📘','Tutorial','Como usar o Retenly')}
     ${isAdminView()?`<button type="button" role="menuitem" class="settings-item" onclick="closeSettingsMenu();enterMerchantPreview()"><span class="si-icon">👁</span><span class="si-main">Ver como comerciante<small>Prévia do painel dele</small></span><span class="si-arrow">›</span></button>`:''}`:''}
+    <div class="gear-version" style="padding:8px 14px;font-size:.78rem;color:#5a6b5f;border-top:1px solid #e3ece3">Retenly · versão ${esc(window.RETENLY_VERSION||'')}</div>
     <button type="button" role="menuitem" class="settings-item gear-logout" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>Encerrar sessão neste aparelho</small></span><span class="si-arrow">›</span></button>
   </div>`;
 }
@@ -2663,14 +2664,25 @@ function registrationSource(c){
   if(/import|appbarber|trinks|excel|csv|planilha|agenda|google contatos|celular/.test(text))return 'importacao';
   return 'manual';
 }
+// Cadastro duplicado (ex.: contato criado pelo webhook + cadastro
+// original, mesmo telefone): fato novo em um vale para o outro, senão a
+// receita sobe num cadastro e o selo "perdido" continua no outro.
+function phoneKeyOf(c){let d=digits(c?.phone);if(d.length>11&&d.startsWith('55'))d=d.slice(2);return d.length>=10?d:'';}
+function samePhoneContactIds(c){
+  const key=phoneKeyOf(c);
+  if(!key)return [c?.id];
+  const ids=(state.contacts||[]).filter(x=>phoneKeyOf(x)===key).map(x=>x.id);
+  return ids.length?ids:[c?.id];
+}
 function recentReplyEngagement(c,withinDays=30){
   // Quem respondeu há pouco está em conversa/acompanhamento — inclusive
   // depois de "Já tratei". Sem isto, o cliente quente tratado caía de
   // volta em inatividade ("perdido") só pela data da última visita.
   // SAIR não conta como engajamento: opt-out segue fora de tudo.
   const cutoff=Date.now()-withinDays*86400000;
+  const ids=samePhoneContactIds(c).map(String);
   return (state.replies||[]).some(r=>{
-    if(String(r.contact_id)!==String(c?.id))return false;
+    if(!ids.includes(String(r.contact_id)))return false;
     if(effectiveReplyIntent(r)==='sair')return false;
     const t=Math.max(new Date(r.handled_at||0).getTime()||0,new Date(r.created_at||0).getTime()||0);
     return t>=cutoff;
@@ -2678,7 +2690,8 @@ function recentReplyEngagement(c,withinDays=30){
 }
 function contactRecoveryClass(c){
   const explicit=String(c?.recovery_status||'').toLowerCase();
-  const attended=state.appointments.some(a=>a.contact_id===c.id&&isClosedAppointment(a));
+  const ids=samePhoneContactIds(c); const idSet=new Set(ids.map(String));
+  const attended=state.appointments.some(a=>idSet.has(String(a.contact_id))&&isClosedAppointment(a));
   const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
   const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
   const days=daysWithoutReturn(c);
@@ -2688,7 +2701,7 @@ function contactRecoveryClass(c){
   // porque o created_at dele é a data do registro, não do serviço.
   const lib=window.RetenlyServiceCycles;
   const recentClosed=(lib&&lib.hasRecentClosedAppointment
-    ? lib.hasRecentClosedAppointment(state.appointments||[],c.id)
+    ? lib.hasRecentClosedAppointment(state.appointments||[],ids)
     : false)||(attended&&days!==null&&days<30);
   if(recentClosed)return 'recuperado';
   // Horário marcado ou resposta recente também vencem a marcação antiga:
@@ -2696,10 +2709,10 @@ function contactRecoveryClass(c){
   // não perdido (Bio 17/12: confirmou horário e contou em perdidos).
   // Sem receita nem "recuperado" antes de fechar a comanda.
   const recentActive=(lib&&lib.hasRecentActiveAppointment
-    ? lib.hasRecentActiveAppointment(state.appointments||[],c.id)
-    : state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a)));
+    ? lib.hasRecentActiveAppointment(state.appointments||[],ids)
+    : state.appointments.some(a=>idSet.has(String(a.contact_id))&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a)));
   const recentReply=(lib&&lib.hasRecentReplyEngagement
-    ? lib.hasRecentReplyEngagement(state.replies||[],c.id,null,30,r=>effectiveReplyIntent(r))
+    ? lib.hasRecentReplyEngagement(state.replies||[],ids,null,30,r=>effectiveReplyIntent(r))
     : recentReplyEngagement(c));
   if(recentActive||recentReply)return 'em_acompanhamento';
   // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
@@ -2709,8 +2722,8 @@ function contactRecoveryClass(c){
   // visita já passou de 30 dias, o cliente voltou a ficar inativo.
   if((attended&&(days===null||days<30))||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
   const cutoff=Date.now()-30*86400000;
-  const activeSend=state.sends.some(x=>x.contact_id===c.id&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
-  const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a));
+  const activeSend=state.sends.some(x=>idSet.has(String(x.contact_id))&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
+  const activeAppointment=state.appointments.some(a=>idSet.has(String(a.contact_id))&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a));
   if(activeSend||activeAppointment||recentReplyEngagement(c)||(days!==null&&days<30))return 'em_acompanhamento';
   if(days!==null&&days>=30)return 'inatividade_confirmada';
   return 'historico_desconhecido';
@@ -2823,7 +2836,7 @@ function returnListResultsHtml(){
 function returnListHtml(){
   const filters=[[0,'Todos'],[30,'30+ dias'],[45,'45+ dias'],[60,'60+ dias'],[90,'90+ dias']];
   const classes=[['todas','Todas as situações'],...Object.entries(RECOVERY_CLASS)];
-  const classCount=cls=>state.contacts.filter(c=>c.consent_status!=='optout'&&(cls==='todas'||contactRecoveryClass(c)===cls)).length;
+  const classCount=cls=>{const seen=new Set();let n=0;for(const c of state.contacts){if(c.consent_status==='optout')continue;if(cls!=='todas'&&contactRecoveryClass(c)!==cls)continue;const key=phoneKeyOf(c)||String(c.id);if(seen.has(key))continue;seen.add(key);n++;}return n;};
   return `<div class="return-tools">
     <label>Buscar cliente<input id="returnSearch" value="${esc(returnListState.query)}" placeholder="Nome, telefone, serviço, origem ou situação" oninput="setReturnQuery(this.value)"></label>
     <div class="return-filters" aria-label="Filtrar por situação">${classes.map(([cls,label])=>`<button type="button" class="${returnListState.classification===cls?'active':''}" onclick="setReturnClassification('${cls}')">${label} (${classCount(cls)})</button>`).join('')}</div>

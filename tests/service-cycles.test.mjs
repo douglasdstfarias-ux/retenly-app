@@ -499,4 +499,23 @@ assert.deepEqual(
   assert.equal(hasRecentReplyEngagement(null, "c1", now), false);
 }
 
+// ---- Selo perdido sem carimbo + duplicidade (Bio 17/12, .7) ------------
+// Receita subia mas selo não saía: serviço fechado sem carimbo (coluna
+// ausente derrubava o patch). updated_at >> created_at = fechamento.
+{
+  const now = "2026-12-17T09:30:00Z";
+  const fechadaSemCarimbo = { contact_id: "c1", service_name: "Corte", status: "atendido", revenue_cents: 3000, created_at: "2026-12-10T09:00:00Z", updated_at: "2026-12-17T09:00:00Z" };
+  assert.equal(hasRecentClosedAppointment([fechadaSemCarimbo], "c1", now), true);
+  // Nascida fechada (registro, possivelmente retroativo): não ressuscita.
+  assert.equal(hasRecentClosedAppointment([{ ...fechadaSemCarimbo, created_at: now, updated_at: now }], "c1", now), false);
+  assert.equal(hasRecentClosedAppointment([{ ...fechadaSemCarimbo, created_at: "2026-12-17T09:00:00Z", updated_at: "2026-12-17T09:00:30Z" }], "c1", now), false);
+  // Fechamento antigo sem carimbo também não ressuscita.
+  assert.equal(hasRecentClosedAppointment([{ ...fechadaSemCarimbo, created_at: "2026-09-01T09:00:00Z", updated_at: "2026-10-01T09:00:00Z" }], "c1", now), false);
+  // Duplicidade: fato novo no cadastro duplicado vale para o original.
+  assert.equal(hasRecentClosedAppointment([fechadaSemCarimbo], ["c-original", "c1"], now), true);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "agendado", created_at: now }], ["c-original", "c1"], now), true);
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "preco", created_at: now }], ["c-original", "c1"], now), true);
+  assert.equal(hasRecentClosedAppointment([fechadaSemCarimbo], ["c-original", "c2"], now), false);
+}
+
 console.log("service-cycles: todos os testes passaram");

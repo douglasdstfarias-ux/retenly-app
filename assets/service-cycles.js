@@ -664,7 +664,18 @@
   function closedAppointmentAt(a) {
     if (!a || !isClosedAppointment(a)) return 0;
     var stamps = [a.completed_at, a.sale_confirmed_at];
-    if (!isServiceRegistrationAppointment(a)) stamps.push(a.updated_at, a.created_at);
+    if (!isServiceRegistrationAppointment(a)) {
+      stamps.push(a.updated_at, a.created_at);
+    } else if (!stamps[0] && !stamps[1]) {
+      // Serviço sem carimbo (coluna ausente no banco derrubava o patch
+      // inteiro do fechamento): updated_at bem depois de created_at é o
+      // momento em que a comanda foi FECHADA, não registrada — conta.
+      // Nascida fechada (updated ~= created) é registro, possivelmente
+      // retroativo: não ressuscita ninguém (quem decide é a última visita).
+      var created = a.created_at ? new Date(a.created_at).getTime() : 0;
+      var updated = a.updated_at ? new Date(a.updated_at).getTime() : 0;
+      if (created && updated && updated - created > 60000) stamps.push(a.updated_at);
+    }
     var best = 0;
     stamps.forEach(function (v) {
       var t = v ? new Date(v).getTime() : 0;
@@ -676,8 +687,9 @@
     var nowMs = now ? new Date(now).getTime() : Date.now();
     if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
     var cutoff = nowMs - (withinDays || 30) * 86400000;
+    var ids = (Array.isArray(contactId) ? contactId : [contactId]).map(String);
     return (appointments || []).some(function (a) {
-      return a && String(a.contact_id) === String(contactId) && closedAppointmentAt(a) >= cutoff;
+      return a && ids.indexOf(String(a.contact_id)) >= 0 && closedAppointmentAt(a) >= cutoff;
     });
   }
 
@@ -691,8 +703,9 @@
     var nowMs = now ? new Date(now).getTime() : Date.now();
     if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
     var cutoff = nowMs - (withinDays || 30) * 86400000;
+    var ids = (Array.isArray(contactId) ? contactId : [contactId]).map(String);
     return (appointments || []).some(function (a) {
-      if (!a || String(a.contact_id) !== String(contactId)) return false;
+      if (!a || ids.indexOf(String(a.contact_id)) < 0) return false;
       var status = String(a.status || '').toLowerCase();
       if (status !== 'agendado' && status !== 'confirmado') return false;
       if (isClosedAppointment(a)) return false;
@@ -711,8 +724,9 @@
     var nowMs = now ? new Date(now).getTime() : Date.now();
     if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
     var cutoff = nowMs - (withinDays || 30) * 86400000;
+    var ids = (Array.isArray(contactId) ? contactId : [contactId]).map(String);
     return (replies || []).some(function (r) {
-      if (!r || String(r.contact_id) !== String(contactId)) return false;
+      if (!r || ids.indexOf(String(r.contact_id)) < 0) return false;
       var intent = '';
       try { intent = String((intentOf ? intentOf(r) : r.intent) || '').toLowerCase().trim(); } catch (e) { intent = ''; }
       if (intent === 'sair' || intent === 'optout') return false;

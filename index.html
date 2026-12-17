@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.9">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.10">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -288,15 +288,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.9"></script>
-<script src="assets/service-cycles.js?v=20261217.9"></script>
-<script src="assets/version-check.js?v=20261217.9"></script>
-<script src="assets/anti-ban.js?v=20261217.9"></script>
+<script src="assets/supabase.js?v=20261217.10"></script>
+<script src="assets/service-cycles.js?v=20261217.10"></script>
+<script src="assets/version-check.js?v=20261217.10"></script>
+<script src="assets/anti-ban.js?v=20261217.10"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.9";
+window.RETENLY_VERSION = "20261217.10";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1733,7 +1733,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.9');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.10');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -5819,20 +5819,23 @@ async function markSent(id,btn){if(previewWriteBlocked())return;if(!guardQueueWh
 async function cancelSend(id,btn){if(previewWriteBlocked())return;return updateSendStatus(id,'cancelado',btn);}
 function quickReply(contactId,sendId){replyContactId=contactId;state.tab='respostas';render();setTimeout(()=>{const s=document.querySelector('[name=send_id]');if(s)s.value=sendId||'';},0);}
 let replyListState={query:'',filter:'todas',limit:10};
+function isHandledReply(r){return String(r?.status||'').toLowerCase()==='respondido'||Boolean(r?.handled_at);}
+function handledReplies(){return (state.replies||[]).filter(isHandledReply);}
+function handleReplyButtonHtml(r){return isHandledReply(r)?'<button type="button" class="secondary" disabled aria-disabled="true">✓ Já tratado</button>':`<button type="button" class="secondary" onclick="handleReply('${r.id}',this)">Já tratei</button>`;}
 let replyContactId='';
 function replyResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const q=replyListState.query;
   const filtered=state.replies.filter(r=>{
     const c=byId[r.contact_id]||{}; const f=replyListState.filter; const intent=effectiveReplyIntent(r);
-    const matchesFilter=f==='todas'||(f==='novo'?waitingReplies().some(w=>String(w.id)===String(r.id)):r.status===f)||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
+    const matchesFilter=f==='todas'||(f==='novo'?waitingReplies().some(w=>String(w.id)===String(r.id)):f==='tratadas'?isHandledReply(r):r.status===f)||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
     return matchesFilter&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),r.raw_text,intent,replyIntentLabel(intent),replyKindBadge(r),r.status].join(' '));
   });
   const visible=filtered.slice(0,replyListState.limit);
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=waitingReplies().some(w=>String(w.id)===String(r.id))?`<span class="badge waiting${intent==='quer_agendar'&&hotWaitingMinutes(r)>=15?' urgent':''}">${intent==='quer_agendar'?'🔥 ':''}${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}<button class="secondary" onclick="createAppointment('${r.id}')">Confirmado</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}<button class="secondary" onclick="createAppointment('${r.id}')">Confirmado</button>${handleReplyButtonHtml(r)}</div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -5959,11 +5962,11 @@ function repliesView(){
   const pendingValueCents=pendingService?.price_cents||0;
   const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" checked style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
-  const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
+  const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],['tratadas',`Já tratadas (${handledReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout'||intent==='sair'||intent==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Confirmado</button>`}<button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Confirmado</button>`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -6010,19 +6013,30 @@ async function addReply(e){
 function replyStatusLabel(status){
   return {novo:'novo',respondido:'já tratado',agendado:'agendado'}[String(status||'novo').toLowerCase()]||status;
 }
-async function handleReply(id){
+async function handleReply(id,btn){
   if(previewWriteBlocked()) return;
+  const item=(state.replies||[]).find(r=>String(r.id)===String(id));
+  if(item&&isHandledReply(item))return notify('Essa resposta já está em Já tratadas. Cliente segue em acompanhamento.');
+  if(btn){btn.disabled=true;btn.textContent='Marcando...';}
   // "Já tratei" só encerra o alerta e marca a resposta como tratada.
   // Não muda consentimento, não marca perdido e o cliente segue em
   // acompanhamento (recentReplyEngagement) — perdido só explícito/SAIR.
+  // Confirma a linha gravada antes de dizer que tratou: update sem
+  // retorno já escondeu recusa silenciosa do banco (Bio 17/12).
   const handledAt=new Date().toISOString();
-  const {error}=await sb.from('replies').update({status:'respondido',handled_at:handledAt}).eq('id',id);if(error)return notify(error.message);
-  const item=(state.replies||[]).find(r=>String(r.id)===String(id));
-  if(item){item.status='respondido';item.handled_at=handledAt;}
+  const {data,error}=await sb.from('replies').update({status:'respondido',handled_at:handledAt}).eq('id',id).eq('merchant_id',state.merchant.id).select('id,status,handled_at');
+  if(error||!data?.length){
+    if(btn){btn.disabled=false;btn.textContent='Já tratei';}
+    return notify(error?error.message:'Não consegui marcar como já tratado: nada gravou. Tente de novo.');
+  }
+  if(item){item.status=data[0].status||'respondido';item.handled_at=data[0].handled_at||handledAt;}
   if(typeof focusReplyId!=='undefined'&&String(focusReplyId)===String(id))focusReplyId='';
+  // Sai da vista atual: volta para Novas (a fila), onde o cartão não
+  // aparece mais; o destino fica no filtro Já tratadas.
+  if(typeof replyListState!=='undefined'){replyListState.filter='novo';replyListState.limit=10;}
   refreshHotAlert();
   await loadMerchantData(state.merchant.id);render();
-  notify('Marcado como já tratado. Cliente segue em acompanhamento.');
+  notify('Saiu da fila: resposta em Já tratadas e cliente em acompanhamento.');
 }
 function createAppointment(replyId){ state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0); }
 function cancelAppointment(){ state.pendingAppointment=null; render(); }

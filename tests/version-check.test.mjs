@@ -142,3 +142,15 @@ assert.match(index, /kind==='optout'\?'Ver aviso':'Responder agora'/, "SAIR sem 
 assert.match(index, /Aviso informativo: cliente fora das chamadas\. Não responder nem chamar/, "SAIR informativo");
 assert.match(index, /document\.title=`\(\$\{allBanner\.length\}\)/, "título com contagem total do banner");
 console.log("banner-sem-excecao: ok");
+
+// Já tratei sai da fila de verdade (Bio 17/12: "nada acontece")
+assert.match(index, /function isHandledReply/, "tratada reconhecida por status/carimbo");
+assert.match(index, /\['tratadas',`Já tratadas/, "filtro Já tratadas com contagem");
+assert.match(index, /f==='tratadas'\?isHandledReply\(r\)/, "filtro mostra só tratadas");
+assert.match(index, /✓ Já tratado<\/button>/, "botão vira Já tratado desabilitado");
+assert.match(index, /\.select\('id,status,handled_at'\)/, "gravação conferida na linha");
+assert.match(index, /nada gravou\. Tente de novo/, "falha silenciosa vira aviso");
+assert.match(index, /replyListState\.filter='novo'/, "cartão sai da vista para a fila Novas");
+assert.match(index, /Saiu da fila: resposta em Já tratadas e cliente em acompanhamento/, "retorno diz o destino");
+assert.ok((index.match(/handleReplyButtonHtml\(/g) || []).length >= 3, "lista e janela usam o mesmo botão");
+console.log("ja-tratei-sai-da-fila: ok");

@@ -199,21 +199,20 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .logo-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .logo-actions .btn,.logo-actions button{margin:0;min-height:48px}
 .logo-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
-.hours-grid{display:grid;gap:8px;margin:10px 0;width:100%;max-width:100%}
-.hours-row{display:grid;grid-template-columns:minmax(0,64px) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;max-width:100%}
-.hours-row .hours-day{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Horário compacto (pedido do Bio): uma linha por dia, cabeçalho único.
+   360px: conteúdo útil ~258px = dia 32 + abre/fecha ~88 cada + folga 38
+   + 3 gaps de 4px, sem vazar nem rolagem lateral. */
+.hours-grid{display:grid;gap:4px;margin:6px 0 4px;width:100%;max-width:100%}
+.hours-head,.hours-row{display:grid;grid-template-columns:minmax(0,34px) minmax(0,1fr) minmax(0,1fr) minmax(0,42px);gap:4px;align-items:center;width:100%;max-width:100%}
+.hours-head{font-size:.74rem;color:var(--muted);font-weight:800;text-transform:uppercase;letter-spacing:.03em;padding:0 2px}
+.hours-head span:last-child{text-align:center}
+.hours-row .hours-day{font-weight:800;font-size:.92rem;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hours-row .hours-time{margin:0;min-width:0}.hours-row .hours-time span{display:none}
-.hours-row input[type=time]{margin:0;min-height:48px;width:100%;min-width:0;max-width:100%;padding:8px 6px}
-.hours-row .hours-closed{display:flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;margin:0}
+.hours-row input[type=time]{margin:0;min-height:42px;height:42px;width:100%;min-width:0;max-width:100%;padding:4px 2px;font-size:.92rem}
+.hours-row .hours-closed{display:flex;align-items:center;justify-content:center;min-height:42px;margin:0;cursor:pointer}
+.hours-row .hours-closed span{display:none}
 .hours-row .hours-closed input{width:22px;height:22px;min-height:22px;margin:0;flex:none}
-@media(max-width:520px){
-.hours-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"day closed" "open close";gap:6px 8px;padding:8px 0;border-bottom:1px dashed var(--line)}
-.hours-row:last-child{border-bottom:0}
-.hours-row .hours-day{grid-area:day}.hours-row .hours-closed{grid-area:closed;justify-self:end}
-.hours-row .hours-open{grid-area:open}.hours-row .hours-close{grid-area:close}
-.hours-row .hours-time span{display:block;font-size:.78rem;color:var(--muted);font-weight:700;margin-bottom:2px}
-.hours-row input[type=time]{padding:8px 4px;font-size:.95rem}
-}
+.hours-summary{margin:4px 0 0;font-size:.88rem}
 .catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:12px 0}
 .catalog-item{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface)}
 .catalog-item img{width:100%;height:120px;object-fit:cover;display:block;background:var(--surface2)}
@@ -292,7 +291,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.49";
+window.RETENLY_VERSION = "20261216.50";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -979,11 +978,11 @@ function openingHoursSettingsHtml(){
     return `<div class="hours-row"><span class="hours-day" title="${label}">${short}</span>
     <label class="hours-time hours-open"><span>abre</span><input type="time" name="hours_open_${day}" value="${esc(entry.open||'09:00')}" ${entry.closed?'disabled':''} aria-label="Abre ${label}"></label>
     <label class="hours-time hours-close"><span>fecha</span><input type="time" name="hours_close_${day}" value="${esc(entry.close||'19:00')}" ${entry.closed?'disabled':''} aria-label="Fecha ${label}"></label>
-    <label class="hours-closed"><input type="checkbox" name="hours_closed_${day}" ${entry.closed?'checked':''} onchange="toggleHoursDay(${day},this.checked)"> folga</label></div>`;
+    <label class="hours-closed"><input type="checkbox" name="hours_closed_${day}" ${entry.closed?'checked':''} onchange="toggleHoursDay(${day},this.checked)" aria-label="Folga ${label}"><span>folga</span></label></div>`;
   }).join('');
   const summary=formatOpeningHours(saved);
-  return `<div class="hours-grid">${rows}</div>
-  ${summary?`<p class="muted">Como a IA enxerga: <strong>${esc(summary)}</strong></p>`:'<p class="muted">Marque os dias de folga e os horários. A IA responde “abre amanhã?” com o dia certo, sem inventar.</p>'}`;
+  return `<div class="hours-grid"><div class="hours-head" aria-hidden="true"><span>Dia</span><span>Abre</span><span>Fecha</span><span>Folga</span></div>${rows}</div>
+  ${summary?`<p class="muted hours-summary">Como a IA enxerga: <strong>${esc(summary)}</strong></p>`:'<p class="muted hours-summary">Marque os dias de folga e os horários. A IA responde “abre amanhã?” com o dia certo, sem inventar.</p>'}`;
 }
 function toggleHoursDay(day,closed){
   document.querySelectorAll('[name="hours_open_'+day+'"],[name="hours_close_'+day+'"]').forEach(el=>{ el.disabled=closed; });
@@ -6644,7 +6643,7 @@ function businessSettingsHtml(){
   <p class="muted">Ao confirmar serviço/venda com valor, o Retenly programa a chamada ⭐ para amanhã, com mensagem pronta editável em Clientes → Chamadas programadas. Sem o link, a mensagem pede a avaliação sem levar direto à página do Google.</p></div></details>
   <details class="fold" open><summary>🕐 Horário de funcionamento e folgas</summary><div style="margin-top:10px">
   ${openingHoursSettingsHtml()}
-  <p class="muted">Quando o cliente perguntar “abre amanhã?”, a resposta usa o dia certo daqui — inclusive sua folga. Sem cadastro, o Retenly pede sua confirmação em vez de inventar. Toque em <strong>Salvar</strong> abaixo para guardar o horário.</p></div></details>
+  <p class="muted hours-summary">A IA responde “abre amanhã?” pelo dia certo, inclusive folga. Toque em <strong>Salvar</strong> abaixo.</p></div></details>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>

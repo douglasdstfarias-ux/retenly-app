@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.8">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.9">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -158,6 +158,12 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .hot-banner strong{font-size:1.02rem}
 .hot-banner .hot-wait{font-weight:800;background:rgba(255,255,255,.16);border-radius:999px;padding:2px 9px;white-space:nowrap}
 .hot-banner.urgent{background:#5f0f08;border-color:#ff7a59}
+.hot-banner.waiting{background:#0b4f6c;border-color:#7dd3fc;box-shadow:0 12px 32px rgba(11,79,108,.35);animation:none}
+.hot-banner.waiting button{color:#0b4f6c}
+.hot-banner.optout{background:#374151;border-color:#9ca3af;box-shadow:0 12px 32px rgba(55,65,81,.35);animation:none}
+.hot-banner.optout button{color:#374151}
+.home-hot.waiting{background:#0b4f6c}.home-hot.waiting button{color:#0b4f6c}
+.home-hot.optout{background:#374151}.home-hot.optout button{color:#374151}
 .hot-banner.urgent .hot-wait{background:#ffcf3f;color:#4a2400}
 .hot-banner{cursor:pointer}.hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
 .focus-reply{border:2px solid #c2410c;background:#fff7ed}.focus-reply .focus-msg{font-size:1.05rem;background:#fff;border:1px solid #fed7aa;border-radius:12px;padding:12px;margin:10px 0}.focus-reply textarea{width:100%;box-sizing:border-box}
@@ -282,15 +288,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.8"></script>
-<script src="assets/service-cycles.js?v=20261217.8"></script>
-<script src="assets/version-check.js?v=20261217.8"></script>
-<script src="assets/anti-ban.js?v=20261217.8"></script>
+<script src="assets/supabase.js?v=20261217.9"></script>
+<script src="assets/service-cycles.js?v=20261217.9"></script>
+<script src="assets/version-check.js?v=20261217.9"></script>
+<script src="assets/anti-ban.js?v=20261217.9"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.8";
+window.RETENLY_VERSION = "20261217.9";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1406,16 +1412,20 @@ function alertNewReply(reply,contact){
   const hot=intent==='quer_agendar';
   const name=(contact?.name||'Cliente').split(' ')[0];
   playReplyAlertSound(hot);
+  const optout=intent==='sair'||intent==='optout';
   showReplyNotification(
-    hot?`🔥 Cliente quente: ${name}`:`Nova resposta de ${name}`,
-    hot?'Quer agendar. Responda agora para não perder a venda.':`Resposta registrada: ${replyIntentLabel(intent)}.`
+    hot?`🔥 Cliente quente: ${name}`:optout?`🚫 ${name} pediu SAIR`:`Nova resposta de ${name}`,
+    hot?'Quer agendar. Responda agora para não perder a venda.':optout?'Aviso informativo: não chamar este cliente.':`Resposta registrada: ${replyIntentLabel(intent)}.`
   );
   return hot;
 }
-// ---------- Cliente quente no silencioso: banner, título e repetição ----------
-// Som não basta (celular em descanso/silencioso): enquanto houver cliente
-// quente não tratado, o banner fica fixo no topo, o título da aba mostra a
-// contagem e o toque/vibração repete a cada 2 min (máx. 5 repetições).
+// ---------- Banner de mensagem no silencioso: título e repetição ----------
+// Som não basta (celular em descanso/silencioso): enquanto houver mensagem
+// nova não tratada — TODO tipo, sem exceção (Bio 17/12) — o banner fica
+// fixo no topo e o título da aba mostra a contagem total. Cliente quente
+// é vermelho pulsante e repete toque/vibração a cada 2 min (máx. 5);
+// demais tipos têm cor própria; SAIR é só aviso informativo, sem botão
+// de responder (não chamar).
 const HOT_ALERT_BASE_TITLE='Retenly — cliente sumido virando receita';
 const HOT_REPEAT_MS=120000;
 const HOT_REPEAT_MAX=5;
@@ -1427,12 +1437,12 @@ let hotRepeatSignature='';
 // quando chega uma resposta quente nova, o aviso volta a aparecer.
 let hotDismissedIds=(()=>{try{const v=JSON.parse(sessionStorage.getItem('retenlyHotDismissedIds')||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return[];}})();
 function visibleHotWaitingReplies(hot){
-  const list=hot||hotWaitingReplies();
+  const list=hot||bannerReplies();
   return list.some(r=>!hotDismissedIds.includes(String(r.id)))?list:[];
 }
 function dismissHotAlert(event){
   if(event){event.preventDefault();event.stopPropagation();}
-  const ids=hotWaitingReplies().map(r=>String(r.id));
+  const ids=bannerReplies().map(r=>String(r.id));
   hotDismissedIds=[...new Set([...hotDismissedIds,...ids])];
   try{sessionStorage.setItem('retenlyHotDismissedIds',JSON.stringify(hotDismissedIds));}catch(e){}
   stopHotRepeat();
@@ -1453,6 +1463,16 @@ function waitingReplies(){
 function hotWaitingReplies(){
   return waitingReplies().filter(r=>effectiveReplyIntent(r)==='quer_agendar');
 }
+function bannerReplies(){
+  // Banner sem exceção: inclui SAIR (informativo). "Esperando resposta"
+  // continua sem SAIR, porque SAIR não se responde.
+  const lib=window.RetenlyServiceCycles;
+  const rows=(lib&&lib.waitingReplyMetrics)
+    ? (lib.waitingReplyMetrics(state.replies||[],r=>effectiveReplyIntent(r)).bannerRows||waitingReplies())
+    : (state.replies||[]).filter(r=>!r.handled_at&&['novo','nova','new','pendente','aguardando',''].includes(String(r.status||'').toLowerCase().trim()));
+  return rows.slice().sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+}
+function isOptoutReply(r){const i=effectiveReplyIntent(r);return i==='sair'||i==='optout';}
 function hotWaitingMinutes(reply,nowMs){
   const t=new Date(reply?.created_at||0).getTime();
   if(!Number.isFinite(t)||t<=0) return 0;
@@ -1465,7 +1485,7 @@ function hotWaitingLabel(reply,nowMs){
   const h=Math.floor(min/60), rest=min%60;
   return `esperando há ${h}h${rest?String(rest).padStart(2,'0'):''}`;
 }
-function setHotFavicon(count){
+function setHotFavicon(count,color){
   try{
     let link=document.getElementById('hotFavicon');
     if(!link){
@@ -1474,7 +1494,7 @@ function setHotFavicon(count){
       document.head.appendChild(link);
     }
     if(count>0){
-      const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#7c1d12"/><text x="32" y="44" font-size="34" font-weight="bold" text-anchor="middle" fill="#fff">${count>9?'9+':count}</text></svg>`;
+      const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${color||'#7c1d12'}"/><text x="32" y="44" font-size="34" font-weight="bold" text-anchor="middle" fill="#fff">${count>9?'9+':count}</text></svg>`;
       link.href='data:image/svg+xml,'+encodeURIComponent(svg);
     }else{
       link.href='icon-192.png'; link.type='image/png';
@@ -1497,43 +1517,60 @@ function scheduleHotRepeat(signature){
   },HOT_REPEAT_MS);
 }
 function refreshHotAlert(nowMs){
-  const allHot=(state.user&&state.merchant)?hotWaitingReplies():[];
-  const hot=visibleHotWaitingReplies(allHot);
+  const allBanner=(state.user&&state.merchant)?bannerReplies():[];
+  const bannerRows=visibleHotWaitingReplies(allBanner);
   const banner=document.getElementById('hotAlertBanner');
-  const signature=hot.map(r=>String(r.id)).join(',');
+  const hotAll=allBanner.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
+  const signature=hotAll.map(r=>String(r.id)).join(',');
   if(signature!==hotRepeatSignature){
     hotRepeatSignature=signature;
     hotRepeatCount=0;
     stopHotRepeat();
   }
-  if(!hot.length){
-    if(banner){ banner.hidden=true; banner.innerHTML=''; banner.classList.remove('urgent'); banner.removeAttribute('onclick'); }
+  if(!bannerRows.length){
+    if(banner){ banner.hidden=true; banner.innerHTML=''; banner.className='hot-banner'; banner.removeAttribute('onclick'); }
     // Fechado no X: some a janela, mas título/contador lembram que a
-    // resposta segue esperando em Respostas (nada é marcado como tratado).
-    document.title=allHot.length?`(${allHot.length}) 🔥 Retenly — cliente quente esperando`:HOT_ALERT_BASE_TITLE;
-    setHotFavicon(allHot.length);
+    // mensagem segue em Respostas (nada é marcado como tratado).
+    document.title=allBanner.length?`(${allBanner.length}) 💬 Retenly — mensagem esperando`:HOT_ALERT_BASE_TITLE;
+    setHotFavicon(allBanner.length,hotAll.length?'#7c1d12':'#0b4f6c');
     stopHotRepeat();
-    return hot;
+    return bannerRows;
   }
   const byId=Object.fromEntries((state.contacts||[]).map(c=>[String(c.id),c]));
-  const oldest=hot[0];
-  const waitMin=hotWaitingMinutes(oldest,nowMs);
-  const names=hot.slice(0,3).map(r=>(byId[String(r.contact_id)]?.name||'Cliente').split(' ')[0]);
-  const extra=hot.length>3?` e mais ${hot.length-3}`:'';
-  const headline=hot.length===1
-    ? `🔥 ${names[0]} quer agendar`
-    : `🔥 ${hot.length} clientes quentes esperando: ${names.join(', ')}${extra}`;
+  const hot=bannerRows.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
+  const waiting=bannerRows.filter(r=>!isOptoutReply(r)&&effectiveReplyIntent(r)!=='quer_agendar');
+  const optout=bannerRows.filter(r=>isOptoutReply(r));
+  // Prioridade de abertura: quente, depois quem espera resposta, SAIR por
+  // último (só aviso). Contagem do título/banner é o total, sem exceção.
+  const target=hot[0]||waiting[0]||optout[0];
+  const kind=hot.length?'hot':waiting.length?'waiting':'optout';
+  const waitMin=hotWaitingMinutes(target,nowMs);
+  const firstName=r=>(byId[String(r.contact_id)]?.name||'Cliente').split(' ')[0];
+  const parts=[];
+  if(hot.length)parts.push(`🔥 ${hot.length} cliente(s) quente(s)`);
+  if(waiting.length)parts.push(`💬 ${waiting.length} resposta(s) esperando`);
+  if(optout.length)parts.push(`🚫 ${optout.length} pediu(ram) SAIR`);
+  const headline=bannerRows.length===1
+    ? (kind==='hot'?`🔥 ${firstName(target)} quer agendar`
+      :kind==='optout'?`🚫 ${firstName(target)} pediu SAIR`
+      :`💬 Nova resposta de ${firstName(target)} — ${replyIntentLabel(effectiveReplyIntent(target))}`)
+    : parts.join(' · ');
+  const detail=kind==='hot'
+    ? (waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda.')
+    : kind==='optout'
+    ? 'Aviso informativo: cliente fora das chamadas. Não responder nem chamar.'
+    : 'Toque para abrir a resposta pronta e responder.';
   if(banner){
-    banner.className='hot-banner'+(waitMin>=15?' urgent':'');
+    banner.className='hot-banner'+(kind==='waiting'?' waiting':kind==='optout'?' optout':waitMin>=15?' urgent':'');
     banner.hidden=false;
-    banner.setAttribute('onclick',`openHotReply('${oldest.id}')`);
-    banner.setAttribute('title','Toque para responder agora');
-    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(oldest,nowMs))}</span><br><small>${waitMin>=15?'Já passou de 15 minutos: responda agora para não perder a venda.':'Responda agora para não perder a venda.'} Toque aqui para abrir a resposta, ou no X para fechar por agora — continua em Respostas.</small></div><div class="hot-actions"><button type="button" class="hot-reply" onclick="event.stopPropagation();openHotReply('${oldest.id}')">Responder agora</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de cliente quente por agora" title="Fechar por agora">×</button></div>`;
+    banner.setAttribute('onclick',`openHotReply('${target.id}')`);
+    banner.setAttribute('title',kind==='optout'?'Toque para ver o aviso':'Toque para responder agora');
+    banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(target,nowMs))}</span><br><small>${esc(detail)} Toque aqui para abrir, ou no X para fechar por agora — continua em Respostas.</small></div><div class="hot-actions"><button type="button" class="hot-reply" onclick="event.stopPropagation();openHotReply('${target.id}')">${kind==='optout'?'Ver aviso':'Responder agora'}</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de mensagem por agora" title="Fechar por agora">×</button></div>`;
   }
-  document.title=`(${hot.length}) 🔥 Retenly — cliente quente esperando`;
-  setHotFavicon(hot.length);
-  if(replyAlertEnabled&&!hotRepeatTimer&&hotRepeatCount<HOT_REPEAT_MAX) scheduleHotRepeat(signature);
-  return hot;
+  document.title=`(${allBanner.length}) ${hotAll.length?'🔥':'💬'} Retenly — mensagem esperando`;
+  setHotFavicon(allBanner.length,hotAll.length?'#7c1d12':waiting.length?'#0b4f6c':'#374151');
+  if(hot.length&&replyAlertEnabled&&!hotRepeatTimer&&hotRepeatCount<HOT_REPEAT_MAX) scheduleHotRepeat(signature);
+  return bannerRows;
 }
 let focusReplyId='';
 let focusReplyVariation=0;
@@ -1542,7 +1579,7 @@ function openHotReply(replyId){
   // Clique no alerta vermelho abre DIRETO a janela de resposta daquele
   // cliente (mensagem visível + campo/botões), sem caçar na lista.
   const hot=hotWaitingReplies();
-  const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||waitingReplies()[0]||null;
+  const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||waitingReplies()[0]||bannerReplies()[0]||null;
   focusReplyId=target?String(target.id):'';
   if(focusReplyVariationFor!==focusReplyId){focusReplyVariation=0;focusReplyVariationFor=focusReplyId;}
   if(typeof replyListState!=='undefined'){replyListState.query='';replyListState.filter='todas';replyListState.limit=10;}
@@ -1696,7 +1733,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.8');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.9');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2900,7 +2937,7 @@ function dashboardView(m){
   <div class="home-metrics">
     ${metricCard('🔥 Esperando resposta',waiting.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
   </div>
-  ${visibleHotWaitingReplies(hot).length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><div class="hot-actions"><button type="button" onclick="goHotReplies()">Responder agora</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de cliente quente por agora" title="Fechar por agora">×</button></div></div>`:''}
+  ${(()=>{const rows=visibleHotWaitingReplies(bannerReplies());if(!rows.length)return '';const opt=rows.filter(r=>isOptoutReply(r));const kind=hot.length?'':waiting.length?' waiting':' optout';const label=[hot.length?`🔥 ${hot.length} cliente(s) quente(s)`:null,waiting.length?`💬 ${waiting.length} resposta(s) esperando`:null,opt.length?`🚫 ${opt.length} pediu(ram) SAIR`:null].filter(Boolean).join(' · ');return `<div class="home-hot${kind}"><span>${label}</span><div class="hot-actions"><button type="button" onclick="goHotReplies()">${kind===' optout'?'Ver aviso':'Responder agora'}</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de mensagem por agora" title="Fechar por agora">×</button></div></div>`;})()}
   ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
   <div class="card home-return"><h2>Quem precisa voltar hoje</h2>
   ${visible.length?`<div class="return-list">${visible.map(({contact:c,reason,message})=>`<div class="return-row"><div class="return-main"><div class="return-name" title="${esc(contactDisplayName(c))}">${esc(contactDisplayName(c))}</div><div class="return-meta"><span>${esc(reason)}</span></div></div><div class="return-actions"><a class="btn" ${waAttrs()} href="${waLink(c.phone,message)}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a></div></div>`).join('')}</div>
@@ -5925,8 +5962,8 @@ function repliesView(){
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
-  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Confirmado</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout'||intent==='sair'||intent==='optout';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Confirmado</button>`}<button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>

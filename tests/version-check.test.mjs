@@ -133,3 +133,12 @@ assert.match(index, /Agendamentos\/pedidos \(total do funil\)/, "funil rotulado 
 assert.match(index, /function lockFormSaving/, "trava de salvamento existe");
 assert.ok((index.match(/lockFormSaving\(e\.target\)/g) || []).length >= 2, "confirmar e fechar travam toque duplo");
 console.log("cards-separados-tra-va: ok");
+
+// Banner para todo tipo de mensagem, sem exceção (Bio 17/12)
+assert.match(index, /function bannerReplies\(\)/, "banner inclui todo tipo");
+assert.match(index, /\.hot-banner\.waiting\{/, "demais tipos com cor própria");
+assert.match(index, /\.hot-banner\.optout\{/, "SAIR com cor própria");
+assert.match(index, /kind==='optout'\?'Ver aviso':'Responder agora'/, "SAIR sem botão de responder");
+assert.match(index, /Aviso informativo: cliente fora das chamadas\. Não responder nem chamar/, "SAIR informativo");
+assert.match(index, /document\.title=`\(\$\{allBanner\.length\}\)/, "título com contagem total do banner");
+console.log("banner-sem-excecao: ok");

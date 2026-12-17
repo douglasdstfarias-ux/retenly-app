@@ -867,24 +867,35 @@
   // (quer_agendar + novo): preço, dúvida, saudação e áudio pendente
   // chegavam, apareciam em Respostas e o card não mexia ("parou de
   // contabilizar", Bio 17/12). Cliente quente segue sendo o subconjunto
-  // quer_agendar, para banner/alerta. SAIR não espera resposta (não
-  // chamar) e já tratado/confirmado sai da conta pelo status/carimbo.
-  function isWaitingReply(reply, intentOf) {
+  // quer_agendar. SAIR não espera resposta (não chamar) e já
+  // tratado/confirmado sai da conta pelo status/carimbo.
+  // Banner é outra conta (Bio 17/12: "todo tipo de mensagem sem
+  // exceção"): toda resposta nova não tratada aparece no banner,
+  // inclusive SAIR — mas SAIR só como aviso informativo, sem botão de
+  // responder nem incentivo a chamar (proteção do número/opt-out).
+  function replyIntentOf(reply, intentOf) {
+    try { return String((intentOf ? intentOf(reply) : reply.intent) || '').toLowerCase().trim(); } catch (e) { return ''; }
+  }
+  function isBannerReply(reply, intentOf) {
     if (!reply || reply.handled_at) return false;
     var status = String(reply.status || '').toLowerCase().trim();
-    if (['novo', 'nova', 'new', 'pendente', 'aguardando', ''].indexOf(status) < 0) return false;
-    var intent = '';
-    try { intent = String((intentOf ? intentOf(reply) : reply.intent) || '').toLowerCase().trim(); } catch (e) { intent = ''; }
+    return ['novo', 'nova', 'new', 'pendente', 'aguardando', ''].indexOf(status) >= 0;
+  }
+  function isWaitingReply(reply, intentOf) {
+    if (!isBannerReply(reply, intentOf)) return false;
+    var intent = replyIntentOf(reply, intentOf);
     return intent !== 'sair' && intent !== 'optout';
   }
   function waitingReplyMetrics(replies, intentOf) {
-    var rows = (replies || []).filter(function (r) { return isWaitingReply(r, intentOf); });
-    var hot = rows.filter(function (r) {
-      var intent = '';
-      try { intent = String((intentOf ? intentOf(r) : r.intent) || '').toLowerCase().trim(); } catch (e) {}
-      return intent === 'quer_agendar';
+    var banner = (replies || []).filter(function (r) { return isBannerReply(r, intentOf); });
+    var rows = banner.filter(function (r) { return isWaitingReply(r, intentOf); });
+    var hot = rows.filter(function (r) { return replyIntentOf(r, intentOf) === 'quer_agendar'; });
+    var optout = banner.filter(function (r) {
+      var intent = replyIntentOf(r, intentOf);
+      return intent === 'sair' || intent === 'optout';
     });
-    return { waiting: rows.length, hot: hot.length, waitingRows: rows, hotRows: hot };
+    return { waiting: rows.length, hot: hot.length, waitingRows: rows, hotRows: hot,
+      banner: banner.length, bannerRows: banner, optout: optout.length, optoutRows: optout };
   }
 
   var api = {
@@ -921,6 +932,7 @@
     isOpenAppointment: isOpenAppointment,
     phonePersonKey: phonePersonKey,
     isWaitingReply: isWaitingReply,
+    isBannerReply: isBannerReply,
     waitingReplyMetrics: waitingReplyMetrics
   };
 

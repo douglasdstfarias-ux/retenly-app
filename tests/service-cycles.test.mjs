@@ -20,6 +20,7 @@ const {
   revenueMetrics,
   activityMetrics,
   isWaitingReply,
+  isBannerReply,
   waitingReplyMetrics,
   hasRecentClosedAppointment,
   hasRecentActiveAppointment,
@@ -464,6 +465,13 @@ assert.deepEqual(
   const m = waitingReplyMetrics(replies);
   assert.equal(m.waiting, 5); // quente + preço + dúvida + áudio + saudação
   assert.equal(m.hot, 1);
+  // Banner sem exceção (Bio 17/12): SAIR entra no banner como aviso,
+  // mas nunca em "Esperando resposta" (não se responde SAIR).
+  assert.equal(m.banner, 6);
+  assert.equal(m.optout, 1);
+  assert.equal(isBannerReply({ status: "novo", intent: "sair" }), true);
+  assert.equal(isWaitingReply({ status: "novo", intent: "sair" }), false);
+  assert.equal(isBannerReply({ status: "respondido", intent: "sair", handled_at: "2026-12-17T09:00:00Z" }), false);
   assert.equal(isWaitingReply({ status: "novo", intent: "preco" }), true);
   assert.equal(isWaitingReply({ status: "respondido", intent: "preco" }), false);
   // Intent efetiva manda: texto "tem vaga" gravado como dúvida é quente.

@@ -82,3 +82,13 @@ assert.match(index, />Confirmar horário</);
 assert.doesNotMatch(index, />Confirmar</);
 assert.match(index, /revenueMetricsAll/);
 console.log("comanda-fechada: ok");
+
+// Selo perdido antigo x fato novo (Bio 17/12): horário marcado/resposta
+// recente classificam em acompanhamento ANTES do perdido explícito.
+const clsSrc = index.match(/function contactRecoveryClass\(c\)\{[\s\S]*?\n\}/);
+assert.ok(clsSrc, "index.html precisa de contactRecoveryClass");
+assert.ok(clsSrc[0].indexOf("recentActive||recentReply") < clsSrc[0].indexOf("explicit==='perdido'"),
+  "agendamento ativo/resposta recente precisam vencer o perdido antigo");
+assert.match(index, /hasRecentActiveAppointment/);
+assert.match(index, /hasRecentReplyEngagement/);
+console.log("perdido-x-fato-novo: ok");

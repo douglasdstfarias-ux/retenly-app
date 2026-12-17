@@ -681,6 +681,49 @@
     });
   }
 
+  // Agendamento ativo RECENTE (agendado/confirmado sem fechamento, criado/
+  // atualizado há <=30 dias ou marcado para o futuro): cliente com horário
+  // marcado não está perdido, está em acompanhamento — mesmo com marcação
+  // antiga de "perdido" no cadastro (Bio 17/12: confirmou horário para
+  // testar e o relatório contou em perdidos). Valor segue PREVISTO: não
+  // vira receita nem recuperado antes de fechar a comanda.
+  function hasRecentActiveAppointment(appointments, contactId, now, withinDays) {
+    var nowMs = now ? new Date(now).getTime() : Date.now();
+    if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
+    var cutoff = nowMs - (withinDays || 30) * 86400000;
+    return (appointments || []).some(function (a) {
+      if (!a || String(a.contact_id) !== String(contactId)) return false;
+      var status = String(a.status || '').toLowerCase();
+      if (status !== 'agendado' && status !== 'confirmado') return false;
+      if (isClosedAppointment(a)) return false;
+      var stamps = [a.scheduled_for, a.scheduled_at, a.appointment_date, a.starts_at, a.updated_at, a.created_at];
+      return stamps.some(function (v) {
+        var t = v ? new Date(v).getTime() : 0;
+        return t && !isNaN(t) && t >= cutoff;
+      });
+    });
+  }
+
+  // Resposta recente (<=30 dias, exceto SAIR) também é fato novo: quem
+  // respondeu está em conversa/acompanhamento, não perdido — mesmo com
+  // marcação antiga no cadastro e mesmo depois de "Já tratei".
+  function hasRecentReplyEngagement(replies, contactId, now, withinDays, intentOf) {
+    var nowMs = now ? new Date(now).getTime() : Date.now();
+    if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
+    var cutoff = nowMs - (withinDays || 30) * 86400000;
+    return (replies || []).some(function (r) {
+      if (!r || String(r.contact_id) !== String(contactId)) return false;
+      var intent = '';
+      try { intent = String((intentOf ? intentOf(r) : r.intent) || '').toLowerCase().trim(); } catch (e) { intent = ''; }
+      if (intent === 'sair' || intent === 'optout') return false;
+      var t = Math.max(
+        r.handled_at ? new Date(r.handled_at).getTime() || 0 : 0,
+        r.created_at ? new Date(r.created_at).getTime() || 0 : 0
+      );
+      return t >= cutoff;
+    });
+  }
+
   function isServiceRegistrationAppointment(a) {
     if (!a || a.reply_id) return false;
     if (!isClosedAppointment(a)) return false;
@@ -830,6 +873,8 @@
     isClosedAppointment: isClosedAppointment,
     closedAppointmentAt: closedAppointmentAt,
     hasRecentClosedAppointment: hasRecentClosedAppointment,
+    hasRecentActiveAppointment: hasRecentActiveAppointment,
+    hasRecentReplyEngagement: hasRecentReplyEngagement,
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
     serviceRevenueMetrics: serviceRevenueMetrics,
     revenueMetrics: revenueMetrics,

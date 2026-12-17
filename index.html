@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261217.4"></script>
+<script src="assets/service-cycles.js?v=20261217.5"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.4";
+window.RETENLY_VERSION = "20261217.5";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2691,6 +2691,17 @@ function contactRecoveryClass(c){
     ? lib.hasRecentClosedAppointment(state.appointments||[],c.id)
     : false)||(attended&&days!==null&&days<30);
   if(recentClosed)return 'recuperado';
+  // Horário marcado ou resposta recente também vencem a marcação antiga:
+  // cliente em conversa/com agendamento ativo está em acompanhamento,
+  // não perdido (Bio 17/12: confirmou horário e contou em perdidos).
+  // Sem receita nem "recuperado" antes de fechar a comanda.
+  const recentActive=(lib&&lib.hasRecentActiveAppointment
+    ? lib.hasRecentActiveAppointment(state.appointments||[],c.id)
+    : state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a)));
+  const recentReply=(lib&&lib.hasRecentReplyEngagement
+    ? lib.hasRecentReplyEngagement(state.replies||[],c.id,null,30,r=>effectiveReplyIntent(r))
+    : recentReplyEngagement(c));
+  if(recentActive||recentReply)return 'em_acompanhamento';
   // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
   // tira o cliente das listas via consent_status) — nunca por tratar resposta.
   if(explicit==='perdido'||explicit==='lost')return 'perdido';

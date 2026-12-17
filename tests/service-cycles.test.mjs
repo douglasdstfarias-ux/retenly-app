@@ -22,6 +22,8 @@ const {
   isWaitingReply,
   waitingReplyMetrics,
   hasRecentClosedAppointment,
+  hasRecentActiveAppointment,
+  hasRecentReplyEngagement,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -469,6 +471,32 @@ assert.deepEqual(
   assert.equal(hasRecentClosedAppointment([closedToday], "c2", now), false);
   assert.equal(hasRecentClosedAppointment([], "c1", now), false);
   assert.equal(hasRecentClosedAppointment(null, "c1", now), false);
+}
+
+// ---- Selo "perdido" antigo x horário marcado/resposta (Bio 17/12) -------
+// Confirmou horário para testar e o relatório contou em perdidos: fato
+// novo (agendamento ativo recente ou resposta recente) vence a marcação
+// antiga -> em acompanhamento, sem receita/recuperado antes de fechar.
+{
+  const now = "2026-12-17T09:30:00Z";
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "agendado", created_at: now }], "c1", now), true);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "confirmado", created_at: "2026-12-16T09:00:00Z" }], "c1", now), true);
+  // Marcado para o futuro conta mesmo se criado há mais tempo.
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "agendado", created_at: "2026-10-01T09:00:00Z", scheduled_for: "2026-12-20" }], "c1", now), true);
+  // Agendamento velho, cancelado ou já fechado não é "ativo recente".
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "agendado", created_at: "2026-10-01T09:00:00Z" }], "c1", now), false);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "cancelado", created_at: now }], "c1", now), false);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "confirmado", sale_confirmed_at: now, created_at: now }], "c1", now), false);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "atendido", created_at: now }], "c1", now), false);
+  assert.equal(hasRecentActiveAppointment([{ contact_id: "c2", status: "agendado", created_at: now }], "c1", now), false);
+  assert.equal(hasRecentActiveAppointment(null, "c1", now), false);
+  // Resposta recente conta (inclusive já tratada); SAIR e antiga, não.
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "preco", created_at: now }], "c1", now), true);
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "quer_agendar", created_at: "2026-12-10T09:00:00Z", handled_at: now }], "c1", now), true);
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "sair", created_at: now }], "c1", now), false);
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "preco", created_at: "2026-10-01T09:00:00Z" }], "c1", now), false);
+  assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "duvida", raw_text: "tem vaga", created_at: now }], "c1", now, 30, () => "quer_agendar"), true);
+  assert.equal(hasRecentReplyEngagement(null, "c1", now), false);
 }
 
 console.log("service-cycles: todos os testes passaram");

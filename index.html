@@ -291,7 +291,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.54";
+window.RETENLY_VERSION = "20261216.55";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1082,11 +1082,13 @@ function percentLabel(percent){ return String(percent).replace('.',',')+'%'; }
 function pixDepositText(m,servicePriceCents,variation){
   if(!m?.pix_enabled||!String(m.pix_key||'').trim()) return '';
   const key=String(m.pix_key).trim();
-  const lead=['Para segurar seu horário, peço um sinal Pix de','Pra garantir sua vaga, o sinal Pix é de','Pra deixar reservado, peço um sinal Pix de','O sinal Pix pra segurar é de','Pra confirmar a reserva, o sinal Pix fica em'][((Math.trunc(Number(variation)||0)%5)+5)%5];
+  // Redação do Bio: porcentagem primeiro, conta entre parênteses, para
+  // confirmar/garantir o horário (paridade com _shared/classify.ts).
+  const lead=['Para confirmar seu horário, peço um sinal Pix de','Pra garantir seu horário, o sinal Pix é de','Para deixar seu horário confirmado, peço um sinal Pix de','O sinal Pix para garantir seu horário é de','Pra confirmar a reserva, o sinal Pix fica em'][((Math.trunc(Number(variation)||0)%5)+5)%5];
   if(m.pix_deposit_type==='percent'){
     const percent=pixDepositPercentValue(m); if(!percent) return '';
     const amount=pixDepositAmountCents(m,servicePriceCents);
-    if(amount!==null) return ` ${lead} ${money(amount)} (${percentLabel(percent)} de ${money(Number(servicePriceCents))}) na chave ${key}.`;
+    if(amount!==null) return ` ${lead} ${percentLabel(percent)} do valor do serviço (${percentLabel(percent)} de ${money(Number(servicePriceCents))} = ${money(amount)}) na chave ${key}.`;
     return ` ${lead} ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
   }
   const amount=pixDepositAmountCents(m,servicePriceCents);
@@ -1101,7 +1103,7 @@ function pixDepositHintText(valueCents){
     const percent=pixDepositPercentValue(m); if(!percent) return '';
     const amount=pixDepositAmountCents(m,valueCents);
     if(amount===null) return `💳 Sinal Pix: ${percentLabel(percent)} do valor — informe o valor previsto para calcular.`;
-    return `💳 Sinal Pix (${percentLabel(percent)} de ${money(Number(valueCents))}): ${money(amount)}${m.pix_key?' na chave '+m.pix_key:''}`;
+    return `💳 Sinal Pix de ${percentLabel(percent)} do valor do serviço (${percentLabel(percent)} de ${money(Number(valueCents))} = ${money(amount)}) para confirmar/garantir o horário${m.pix_key?' — chave '+m.pix_key:''}`;
   }
   const amount=pixDepositAmountCents(m,valueCents);
   if(amount===null) return '';

@@ -330,7 +330,7 @@ assert.equal(pixDepositAmountCents(sinalFixo, 3500), 1000); // fixo ignora o pre
 assert.equal(pixDepositPercent({ pix_deposit_percent: "33,5" }), 33.5);
 assert.equal(pixDepositPercent({ pix_deposit_percent: 150 }), null);
 assert.equal(pixDepositPercent({ pix_deposit_percent: 0 }), null);
-assert.match(pixDepositText(sinalPercent, 3500), /sinal Pix de R\$ 10,50 \(30% de R\$ 35,00\) na chave chave-exemplo/);
+assert.match(pixDepositText(sinalPercent, 3500), /sinal Pix de 30% do valor do serviço \(30% de R\$ 35,00 = R\$ 10,50\) na chave chave-exemplo/);
 assert.match(pixDepositText(sinalPercent), /sinal Pix de 30% do valor do serviço/);
 assert.match(pixDepositText(sinalFixo, 3500), /sinal Pix de R\$ 10,00 na chave chave-exemplo/);
 assert.equal(pixDepositText({ ...sinalPercent, pix_enabled: false }, 3500), "");
@@ -339,15 +339,15 @@ assert.equal(pixDepositText({ ...sinalPercent, pix_key: "" }, 3500), "");
 // Resposta sugerida cita o sinal calculado: preço, agendamento e Pix.
 assert.match(
   suggestedReplyFor({ text: "quanto é o corte?", intent: "preco", merchant: sinalPercent, contact: { name: "Maria" } }),
-  /Corte é R\$ 35,00\..*sinal Pix de R\$ 10,50 \(30% de R\$ 35,00\)/,
+  /Corte é R\$ 35,00\..*sinal Pix de 30% do valor do serviço \(30% de R\$ 35,00 = R\$ 10,50\)/,
 );
 assert.match(
   suggestedReplyFor({ text: "tem vaga sábado?", intent: "quer_agendar", merchant: sinalPercent, contact: { name: "João", last_service: "Corte" } }),
-  /sinal Pix de R\$ 10,50/,
+  /sinal Pix de 30% do valor do serviço \(30% de R\$ 35,00 = R\$ 10,50\)/,
 );
 assert.match(
   suggestedReplyFor({ text: "quero marcar corte + barba", intent: "quer_agendar", merchant: sinalPercent, contact: {} }),
-  /sinal Pix de R\$ 15,00 \(30% de R\$ 50,00\)/,
+  /sinal Pix de 30% do valor do serviço \(30% de R\$ 50,00 = R\$ 15,00\)/,
 );
 assert.match(
   suggestedReplyFor({ text: "aceita pix?", intent: "duvida", merchant: sinalFixo, contact: {} }),
@@ -358,6 +358,16 @@ assert.match(
   suggestedReplyFor({ text: "tem vaga?", intent: "quer_agendar", merchant: sinalPercent, contact: {} }),
   /sinal Pix de 30% do valor do serviço/,
 );
+// Caso do print do Bio (16/12/2026): porcentagem primeiro, conta entre
+// parênteses, para confirmar/garantir o horário — nas 5 variações.
+const sinal50 = { ...sinalPercent, pix_deposit_percent: 50 };
+for (let v = 0; v < 5; v++) {
+  const t = pixDepositText(sinal50, 3000, v);
+  assert.match(t, /sinal Pix[^.]* (de|é de|fica em) 50% do valor do serviço \(50% de R\$ 30,00 = R\$ 15,00\) na chave chave-exemplo\./);
+  assert.match(t, /confirmar|garantir|confirmado/);
+  assert.doesNotMatch(t, /segurar|peço um sinal Pix de R\$/);
+}
+assert.equal(new Set([0,1,2,3,4].map((v) => pixDepositText(sinal50, 3000, v))).size, 5);
 console.log("classify: sinal Pix fixo/porcentagem ok");
 
 // --- 5 variações na janela Responder agora (Bio 16/12/2026) ---
@@ -390,7 +400,7 @@ for (const t of precoVars) {
   assert.match(t, /R\$ 40,00/);
   assert.match(t, /Degradê na máquina/);
   assert.doesNotMatch(t, /foto/i);
-  assert.match(t, /sinal Pix.* R\$ 12,00 \(30% de R\$ 40,00\)/);
+  assert.match(t, /sinal Pix.* 30% do valor do serviço \(30% de R\$ 40,00 = R\$ 12,00\)/);
   assert.match(t, /Maria/);
 }
 

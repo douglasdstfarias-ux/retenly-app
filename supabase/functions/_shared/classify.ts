@@ -668,11 +668,14 @@ export function pixDepositText(
   servicePriceCents?: number | null,
   variation = 0,
 ): string {
+  // Redação do Bio (16/12/2026): a porcentagem vem primeiro, com a conta
+  // entre parênteses, para confirmar/garantir o horário — ex.: "sinal Pix
+  // de 50% do valor do serviço (50% de R$ 30,00 = R$ 15,00)".
   const lead = [
-    "Para segurar seu horário, peço um sinal Pix de",
-    "Pra garantir sua vaga, o sinal Pix é de",
-    "Pra deixar reservado, peço um sinal Pix de",
-    "O sinal Pix pra segurar é de",
+    "Para confirmar seu horário, peço um sinal Pix de",
+    "Pra garantir seu horário, o sinal Pix é de",
+    "Para deixar seu horário confirmado, peço um sinal Pix de",
+    "O sinal Pix para garantir seu horário é de",
     "Pra confirmar a reserva, o sinal Pix fica em",
   ][replyVariationIndex(variation)];
   if (!merchant.pix_enabled || !String(merchant.pix_key || "").trim()) return "";
@@ -682,7 +685,7 @@ export function pixDepositText(
     if (!percent) return "";
     const amount = pixDepositAmountCents(merchant, servicePriceCents);
     if (amount !== null) {
-      return ` ${lead} ${formatPriceCents(amount)} (${percentLabel(percent)} de ${formatPriceCents(Number(servicePriceCents))}) na chave ${key}.`;
+      return ` ${lead} ${percentLabel(percent)} do valor do serviço (${percentLabel(percent)} de ${formatPriceCents(Number(servicePriceCents))} = ${formatPriceCents(amount)}) na chave ${key}.`;
     }
     return ` ${lead} ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
   }
@@ -1014,7 +1017,7 @@ export async function generateSuggestedReply(
       ? `Catálogo de serviços/produtos cadastrados:\n${merchantServices(merchant).map((s) => { const dep = pixDepositAmountCents(merchant, s.price_cents); return `- ${s.name}${s.priceText ? `: ${s.priceText}` : ""}${s.description ? ` — ${s.description}` : ""}${s.photo ? " (tem foto no catálogo)" : ""}${dep !== null && merchant.pix_enabled ? ` (sinal Pix calculado: ${formatPriceCents(dep)})` : ""}`; }).join("\n")}`
       : "Catálogo de serviços/produtos: NÃO cadastrado",
     merchant.pix_enabled && merchant.pix_key
-      ? `Sinal Pix cadastrado: ${merchant.pix_deposit_type === "percent" && pixDepositPercent(merchant) ? `${percentLabel(pixDepositPercent(merchant) as number)} do valor do serviço` : formatPriceCents(pixDepositAmountCents(merchant)) || "valor não cadastrado"}, chave ${merchant.pix_key}. Cite o sinal calculado do catálogo; sem preço conhecido, cite só a porcentagem — nunca invente o valor.`
+      ? `Sinal Pix cadastrado: ${merchant.pix_deposit_type === "percent" && pixDepositPercent(merchant) ? `${percentLabel(pixDepositPercent(merchant) as number)} do valor do serviço` : formatPriceCents(pixDepositAmountCents(merchant)) || "valor não cadastrado"}, chave ${merchant.pix_key}. Ao citar o sinal, escreva a porcentagem primeiro, com a conta entre parênteses, para confirmar/garantir o horário (ex.: "sinal Pix de 50% do valor do serviço (50% de R$ 30,00 = R$ 15,00)"); sem preço conhecido, cite só a porcentagem — nunca invente o valor.`
       : "Sinal Pix: NÃO cadastrado (não peça sinal).",
     merchant.booking_url ? `Link de agendamento: ${merchant.booking_url}` : "",
     input.contact?.last_service ? `Último serviço do cliente: ${input.contact.last_service}` : "",

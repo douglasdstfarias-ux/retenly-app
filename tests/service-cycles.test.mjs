@@ -14,6 +14,8 @@ const {
   resolveServiceClient,
   parseServiceValueCents,
   validateServiceRegistration,
+  isServiceRegistrationAppointment,
+  serviceRevenueMetrics,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -303,5 +305,41 @@ assert.match(validateServiceRegistration({
   contacts: clientesBusca, clientQuery: "João Pedro", serviceName: "Corte",
   performedAt: "2026-02-31", value: "", today: TODAY,
 }).errors.date, /inválida/);
+
+// ---- Receita de serviços: registro real soma uma única vez --------------
+// Caso Bio: banco recusou 'realizado', fallback gravou 'atendido'. Com o
+// valor preservado e serviço real (sem reply_id), entra em Receita de
+// serviços — e o espelho no service_history não duplica.
+const fallbackBio = { contact_id: "c1", service_name: "Corte degrader", status: "atendido", revenue_cents: 3000 };
+assert.equal(isServiceRegistrationAppointment(fallbackBio), true);
+assert.deepEqual(
+  serviceRevenueMetrics([fallbackBio], [{ contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 }]),
+  { revenue: 3000, count: 1 },
+);
+// Fallback antigo atendido/0: o valor vem do service_history
+assert.deepEqual(
+  serviceRevenueMetrics([{ ...fallbackBio, revenue_cents: 0 }], [{ contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 }]),
+  { revenue: 3000, count: 1 },
+);
+// Status certo + espelho: conta uma vez, com profissional no nome
+assert.deepEqual(
+  serviceRevenueMetrics(
+    [{ contact_id: "c1", service_name: "Progressiva — com Ana", status: "realizado", revenue_cents: 18000 }],
+    [{ contact_id: "c1", service_name: "Progressiva", value_cents: 18000 }],
+  ),
+  { revenue: 18000, count: 1 },
+);
+// Atendimento de campanha não é receita de serviços
+const campanha = { contact_id: "c1", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 11500, reply_id: "r1" };
+assert.equal(isServiceRegistrationAppointment(campanha), false);
+assert.deepEqual(serviceRevenueMetrics([campanha], []), { revenue: 0, count: 0 });
+// Dois registros iguais de verdade contam duas vezes (espelhos idem)
+assert.deepEqual(
+  serviceRevenueMetrics([fallbackBio, { ...fallbackBio }], [
+    { contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 },
+    { contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 },
+  ]),
+  { revenue: 6000, count: 2 },
+);
 
 console.log("service-cycles: todos os testes passaram");

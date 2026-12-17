@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261216.52"></script>
+<script src="assets/service-cycles.js?v=20261216.57"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.56";
+window.RETENLY_VERSION = "20261216.57";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2049,25 +2049,25 @@ async function loadMerchantData(mid,opts){
 // Receita de serviços realizados (registro de serviço com valor) é dinheiro
 // de verdade, mas NÃO é receita recuperada de campanha: fica separada para
 // não inflar o resultado do retorno (inclusive serviço retroativo/antigo).
-// Fonte principal: appointments status 'realizado'. Linhas do service_history
-// sem appointment correspondente (ex.: banco antigo que recusou o status)
-// também contam, sem duplicar o mesmo registro gravado nos dois lugares.
+// Fonte principal: appointments status 'realizado' — ou o fallback
+// 'atendido' com valor e serviço real (banco antigo que recusou o status),
+// que NÃO é receita recuperada de campanha. Linhas do service_history sem
+// appointment correspondente (ex.: fallback antigo atendido/0) também
+// contam, sem duplicar o mesmo registro gravado nos dois lugares.
+function isServiceRegistrationAppointment(a){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.isServiceRegistrationAppointment) return lib.isServiceRegistrationAppointment(a);
+  if(!a||a.reply_id) return false;
+  const st=String(a.status||'').toLowerCase();
+  if(st!=='realizado'&&st!=='atendido') return false;
+  const service=String(a.service_name||'').split(' — com ')[0].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+  return Boolean(service)&&service!=='retornoretenly';
+}
 function serviceRevenueMetrics(){
-  const norm=v=>String(v||'').split(' — com ')[0].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
-  const realized=(state.appointments||[]).filter(a=>String(a.status||'').toLowerCase()==='realizado'&&Number(a.revenue_cents||0)>0);
-  const keys=new Map();
-  realized.forEach(a=>{const k=[a.contact_id,norm(a.service_name),Number(a.revenue_cents||0)].join('|');keys.set(k,(keys.get(k)||0)+1);});
-  let historyOnly=0,historyCount=0;
-  (state.serviceHistory||[]).forEach(h=>{
-    const value=Number(h.value_cents||0); if(value<=0) return;
-    const k=[h.contact_id,norm(h.service_name),value].join('|');
-    if(keys.get(k)>0){keys.set(k,keys.get(k)-1);return;}
-    historyOnly+=value; historyCount++;
-  });
-  return {
-    revenue:realized.reduce((a,x)=>a+Number(x.revenue_cents||0),0)+historyOnly,
-    count:realized.length+historyCount
-  };
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.serviceRevenueMetrics) return lib.serviceRevenueMetrics(state.appointments||[],state.serviceHistory||[]);
+  const primary=(state.appointments||[]).filter(a=>isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0);
+  return {revenue:primary.reduce((sum,a)=>sum+Number(a.revenue_cents||0),0),count:primary.length};
 }
 function metrics(){
   const funnel=funnelMetrics();
@@ -2078,8 +2078,8 @@ function metrics(){
     sent:funnel.sent,
     replies:state.replies.length,
     quero:state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').length,
-    appointments:state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())).length,
-    attended:state.appointments.filter(a=>a.status==='atendido').length,
+    appointments:state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())&&!isServiceRegistrationAppointment(a)).length,
+    attended:state.appointments.filter(a=>a.status==='atendido'&&!isServiceRegistrationAppointment(a)).length,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
     revenue:funnel.revenue,
     serviceRevenue:service.revenue,
@@ -2088,7 +2088,7 @@ function metrics(){
   };
 }
 function confirmedSales(){
-  const attended=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&Number(a.revenue_cents||0)>0);
+  const attended=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&Number(a.revenue_cents||0)>0&&!isServiceRegistrationAppointment(a));
   const attendedContacts=new Set(attended.map(a=>a.contact_id));
   // Legado: envio com returned_at + valor é venda confirmada; não soma se já há atendimento do mesmo cliente.
   const returned=state.sends.filter(x=>x.returned_at&&Number(x.revenue_cents||0)>0&&!attendedContacts.has(x.contact_id));
@@ -2100,8 +2100,8 @@ function funnelMetrics(){
   const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
   const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
-  const appointmentRows=state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase()));
-  const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido');
+  const appointmentRows=state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())&&!isServiceRegistrationAppointment(a));
+  const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&!isServiceRegistrationAppointment(a));
   const sales=confirmedSales();
   const service=serviceRevenueMetrics();
   return {
@@ -2141,7 +2141,7 @@ function recoveredWithoutValueEntries(){
       const zero=(state.appointments||[])
         .filter(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase())&&!(Number(a.revenue_cents||0)>0))
         .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0]||null;
-      return {contact:c,appointment:zero,destination:zero&&String(zero.status).toLowerCase()==='realizado'?'Receita de serviços':'Receita recuperada'};
+      return {contact:c,appointment:zero,destination:zero&&isServiceRegistrationAppointment(zero)?'Receita de serviços':'Receita recuperada'};
     });
 }
 function recoveredWithoutValueHtml(){
@@ -2156,7 +2156,7 @@ async function saveRecoveredValue(contactId,appointmentId){
   const parsed=parseScheduledBudgetCents(input?.value||'');
   if(!parsed.valid||parsed.cents<=0){if(input){input.setAttribute('aria-invalid','true');input.focus();}return notify('Informe o valor da venda, ex.: 45,00.');}
   const appointment=(state.appointments||[]).find(a=>a.id===appointmentId);
-  const destination=appointment&&String(appointment.status).toLowerCase()==='realizado'?'Receita de serviços':'Receita recuperada';
+  const destination=appointment&&isServiceRegistrationAppointment(appointment)?'Receita de serviços':'Receita recuperada';
   const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
   const reviewSourceKey=appointment?'appointment:'+appointment.id:'recovered:'+contactId+':'+scheduledTodayKey();
   if(appointment&&String(appointment.id).startsWith('local-')){
@@ -3079,6 +3079,7 @@ function serviceReturnsHtml(){
 }
 async function registerService(e){
   e.preventDefault();
+  if(previewWriteBlocked()) return;
   const form=e.target;
   const f=new FormData(form);
   const lib=window.RetenlyServiceCycles;
@@ -3149,24 +3150,28 @@ async function registerService(e){
     }
     // Histórico completo (migração 006). Se a tabela ainda não existir,
     // ignora e segue com appointments + contacts, sem quebrar o registro.
+    let historySaved=false;
     try{
       const hist=await sb.from('service_history').insert({merchant_id:state.merchant.id,contact_id:contact.id,professional_name:professional||null,service_name:service,performed_at:performedAt,value_cents:valueCents});
-      if(!hist.error) state.serviceHistoryAvailable=true;
-    }catch(err){ /* fallback gracioso */ }
+      historySaved=!hist.error;
+      if(historySaved) state.serviceHistoryAvailable=true;
+    }catch(err){ /* appointments abaixo preserva o valor mesmo sem histórico */ }
     // Registro no histórico de atendimentos. Status "realizado" entra em
     // Receita de serviços (serviceRevenueMetrics), separado da receita
-    // recuperada de campanha. Bancos antigos sem esse status caem para
-    // "atendido" com valor zero e o valor é recuperado do service_history.
+    // recuperada de campanha. Bancos antigos que recusam esse status caem
+    // para "atendido" COM o valor e o nome real do serviço (sem reply_id):
+    // é esse registro que a métrica reconhece como serviço. Zerar o valor
+    // aqui fazia a receita sumir quando o service_history também falhava.
     const serviceLabel=professional?`${service} — com ${professional}`:service;
     const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents};
     if(state.appointments.some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name'))) apptRow.professional_name=professional||null;
     let appt=await sb.from('appointments').insert(apptRow);
     if(appt.error){
-      const retry={...apptRow,status:'atendido',revenue_cents:0};
+      const retry={...apptRow,status:'atendido',revenue_cents:valueCents};
       delete retry.professional_name;
       appt=await sb.from('appointments').insert(retry);
     }
-    if(appt.error) throw appt.error;
+    if(appt.error&&!historySaved) throw appt.error;
     // Snapshot no cliente: é o que alimenta o próximo ciclo de retorno.
     const patch={last_service:service,last_visit_date:performedAt};
     if(hasContactColumn('last_visit_quality')) patch.last_visit_quality='confirmada';

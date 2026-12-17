@@ -63,3 +63,9 @@ assert.equal(cheia.scale, 1);
 assert.match(index, /onload="fitMerchantCoverLogo\(this\)"/);
 assert.match(index, /\.merchant-cover-logo-wrap\{[^}]*height:160px/);
 console.log("cover-logo: ok");
+
+
+// Receita de serviços (caso Bio): fallback do registro preserva o valor
+assert.match(index, /status:'atendido',revenue_cents:valueCents/);
+assert.doesNotMatch(index, /status:'atendido',revenue_cents:0/);
+console.log("service-revenue-fallback: ok");

@@ -627,6 +627,59 @@
   }
 
 
+  // ---- Receita de serviços realizados -------------------------------------
+  // Registro de serviço grava appointments status 'realizado' + uma linha
+  // espelho em service_history. Bancos antigos recusam 'realizado' na
+  // constraint de status: o fallback grava 'atendido' COM o valor (nunca
+  // zero) e service_name real, sem reply_id — é assim que ele se distingue
+  // do atendimento de campanha ('Retorno Retenly', com reply_id), cuja
+  // receita é a recuperada. Sem essa distinção, o valor do serviço ou
+  // sumia (fallback zerado) ou inflava a receita recuperada.
+  function serviceRevenueKey(contactId, serviceName, valueCents) {
+    var service = String(serviceName || '').split(' — com ')[0]
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
+    return [contactId, service, Number(valueCents || 0)].join('|');
+  }
+
+  function isServiceRegistrationAppointment(a) {
+    if (!a || a.reply_id) return false;
+    var status = String(a.status || '').toLowerCase();
+    if (status !== 'realizado' && status !== 'atendido') return false;
+    var service = String(a.service_name || '').split(' — com ')[0]
+      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+      .toLowerCase().replace(/[^a-z0-9]/g, '');
+    return Boolean(service) && service !== 'retornoretenly';
+  }
+
+  // Soma o registro real uma única vez: appointment (realizado ou fallback
+  // atendido) é a fonte principal; service_history sem appointment
+  // correspondente (ex.: fallback antigo atendido/0) também conta, sem
+  // duplicar o espelho do mesmo registro.
+  function serviceRevenueMetrics(appointments, serviceHistory) {
+    var primary = (appointments || []).filter(function (a) {
+      return isServiceRegistrationAppointment(a) && Number(a.revenue_cents || 0) > 0;
+    });
+    var keys = new Map();
+    primary.forEach(function (a) {
+      var k = serviceRevenueKey(a.contact_id, a.service_name, a.revenue_cents);
+      keys.set(k, (keys.get(k) || 0) + 1);
+    });
+    var historyOnly = 0, historyCount = 0;
+    (serviceHistory || []).forEach(function (h) {
+      var value = Number(h.value_cents || 0);
+      if (value <= 0) return;
+      var k = serviceRevenueKey(h.contact_id, h.service_name, value);
+      if (keys.get(k) > 0) { keys.set(k, keys.get(k) - 1); return; }
+      historyOnly += value; historyCount++;
+    });
+    return {
+      revenue: primary.reduce(function (sum, a) { return sum + Number(a.revenue_cents || 0); }, 0) + historyOnly,
+      count: primary.length + historyCount
+    };
+  }
+
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -648,7 +701,9 @@
     searchServiceClients: searchServiceClients,
     resolveServiceClient: resolveServiceClient,
     parseServiceValueCents: parseServiceValueCents,
-    validateServiceRegistration: validateServiceRegistration
+    validateServiceRegistration: validateServiceRegistration,
+    isServiceRegistrationAppointment: isServiceRegistrationAppointment,
+    serviceRevenueMetrics: serviceRevenueMetrics
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -136,8 +136,10 @@ console.log("cards-separados-tra-va: ok");
 
 // Banner para todo tipo de mensagem, sem exceção (Bio 17/12)
 assert.match(index, /function bannerReplies\(\)/, "banner inclui todo tipo");
-assert.match(index, /\.hot-banner\.waiting\{/, "demais tipos com cor própria");
-assert.match(index, /\.hot-banner\.optout\{/, "SAIR com cor própria");
+assert.doesNotMatch(index, /\.hot-banner\.(waiting|optout)\{/, "sem cor azul/cinza: banner vermelho para todo tipo (Bio 17/12)");
+assert.doesNotMatch(index, /\.home-hot\.(waiting|optout)\{/, "card do Painel também vermelho para todo tipo");
+assert.doesNotMatch(index, /#0b4f6c|#374151/, "nenhum azul/cinza de banner/card");
+assert.match(index, /\.home-hot\{[^}]*background:#7c1d12[^}]*animation:hotPulse/, "card vermelho pulsante");
 assert.match(index, /kind==='optout'\?'Ver aviso':'Responder agora'/, "SAIR sem botão de responder");
 assert.match(index, /Aviso informativo: cliente fora das chamadas\. Não responder nem chamar/, "SAIR informativo");
 assert.match(index, /document\.title=`\(\$\{allBanner\.length\}\)/, "título com contagem total do banner");

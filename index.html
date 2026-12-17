@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.10">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.11">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -158,18 +158,12 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .hot-banner strong{font-size:1.02rem}
 .hot-banner .hot-wait{font-weight:800;background:rgba(255,255,255,.16);border-radius:999px;padding:2px 9px;white-space:nowrap}
 .hot-banner.urgent{background:#5f0f08;border-color:#ff7a59}
-.hot-banner.waiting{background:#0b4f6c;border-color:#7dd3fc;box-shadow:0 12px 32px rgba(11,79,108,.35);animation:none}
-.hot-banner.waiting button{color:#0b4f6c}
-.hot-banner.optout{background:#374151;border-color:#9ca3af;box-shadow:0 12px 32px rgba(55,65,81,.35);animation:none}
-.hot-banner.optout button{color:#374151}
-.home-hot.waiting{background:#0b4f6c}.home-hot.waiting button{color:#0b4f6c}
-.home-hot.optout{background:#374151}.home-hot.optout button{color:#374151}
 .hot-banner.urgent .hot-wait{background:#ffcf3f;color:#4a2400}
 .hot-banner{cursor:pointer}.hot-banner button{margin:0;background:#fff;border-color:#fff;color:#7c1d12;white-space:nowrap}
 .focus-reply{border:2px solid #c2410c;background:#fff7ed}.focus-reply .focus-msg{font-size:1.05rem;background:#fff;border:1px solid #fed7aa;border-radius:12px;padding:12px;margin:10px 0}.focus-reply textarea{width:100%;box-sizing:border-box}
 @keyframes hotPulse{0%,100%{transform:scale(1);box-shadow:0 12px 32px rgba(124,29,18,.30)}50%{transform:scale(1.012);box-shadow:0 12px 38px rgba(255,90,40,.55)}}
 @media(max-width:760px){.hot-banner{top:78px;align-items:stretch;flex-direction:column}.hot-banner button{width:100%}}
-@media(prefers-reduced-motion:reduce){.hot-banner{animation:none}}
+@media(prefers-reduced-motion:reduce){.hot-banner,.home-hot{animation:none}}
 .hot-actions{display:flex;gap:8px;align-items:center;flex:none}
 .hot-banner .hot-close,.home-hot .hot-close{width:44px;min-width:44px;min-height:44px;padding:0;border-radius:999px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.55);color:#fff;font-size:1.35rem;line-height:1;flex:none}
 @media(max-width:760px){.hot-actions{width:100%}.hot-banner .hot-actions .hot-reply{flex:1;width:auto}.hot-banner .hot-actions .hot-close{width:44px}}
@@ -252,7 +246,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .home-return{margin-top:14px;border-radius:22px;padding:18px}
 .home-return h2{margin-bottom:12px}
 @media(max-width:760px){.home-head{align-items:stretch;flex-direction:column}.home-next{width:100%}.home-metrics{grid-template-columns:1fr 1fr;gap:10px}.home-metric{padding:14px}.hero{padding:26px 18px 22px;border-radius:24px}}
-.home-hot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7c1d12;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800}
+.home-hot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:#7c1d12;color:#fff;border-radius:var(--radius);padding:14px 16px;margin-top:14px;font-weight:800;animation:hotPulse 1.6s ease-in-out infinite}
 .home-hot button{margin:0;background:#fff;border-color:#fff;color:#7c1d12}
 .tutorial-topic p,.tutorial-topic li{margin:6px 0}
 .tutorial-topic ol,.tutorial-topic ul{margin:8px 0;padding-left:20px}
@@ -288,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.10"></script>
-<script src="assets/service-cycles.js?v=20261217.10"></script>
-<script src="assets/version-check.js?v=20261217.10"></script>
-<script src="assets/anti-ban.js?v=20261217.10"></script>
+<script src="assets/supabase.js?v=20261217.11"></script>
+<script src="assets/service-cycles.js?v=20261217.11"></script>
+<script src="assets/version-check.js?v=20261217.11"></script>
+<script src="assets/anti-ban.js?v=20261217.11"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.10";
+window.RETENLY_VERSION = "20261217.11";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1532,7 +1526,7 @@ function refreshHotAlert(nowMs){
     // Fechado no X: some a janela, mas título/contador lembram que a
     // mensagem segue em Respostas (nada é marcado como tratado).
     document.title=allBanner.length?`(${allBanner.length}) 💬 Retenly — mensagem esperando`:HOT_ALERT_BASE_TITLE;
-    setHotFavicon(allBanner.length,hotAll.length?'#7c1d12':'#0b4f6c');
+    setHotFavicon(allBanner.length,'#7c1d12');
     stopHotRepeat();
     return bannerRows;
   }
@@ -1568,7 +1562,7 @@ function refreshHotAlert(nowMs){
     banner.innerHTML=`<div><strong>${esc(headline)}</strong> <span class="hot-wait">${esc(hotWaitingLabel(target,nowMs))}</span><br><small>${esc(detail)} Toque aqui para abrir, ou no X para fechar por agora — continua em Respostas.</small></div><div class="hot-actions"><button type="button" class="hot-reply" onclick="event.stopPropagation();openHotReply('${target.id}')">${kind==='optout'?'Ver aviso':'Responder agora'}</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de mensagem por agora" title="Fechar por agora">×</button></div>`;
   }
   document.title=`(${allBanner.length}) ${hotAll.length?'🔥':'💬'} Retenly — mensagem esperando`;
-  setHotFavicon(allBanner.length,hotAll.length?'#7c1d12':waiting.length?'#0b4f6c':'#374151');
+  setHotFavicon(allBanner.length,'#7c1d12');
   if(hot.length&&replyAlertEnabled&&!hotRepeatTimer&&hotRepeatCount<HOT_REPEAT_MAX) scheduleHotRepeat(signature);
   return bannerRows;
 }
@@ -1733,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.10');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.11');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';

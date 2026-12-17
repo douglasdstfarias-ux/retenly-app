@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.14">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.15">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.14"></script>
-<script src="assets/service-cycles.js?v=20261217.14"></script>
-<script src="assets/version-check.js?v=20261217.14"></script>
-<script src="assets/anti-ban.js?v=20261217.14"></script>
+<script src="assets/supabase.js?v=20261217.15"></script>
+<script src="assets/service-cycles.js?v=20261217.15"></script>
+<script src="assets/version-check.js?v=20261217.15"></script>
+<script src="assets/anti-ban.js?v=20261217.15"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.14";
+window.RETENLY_VERSION = "20261217.15";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1727,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.14');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.15');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2161,40 +2161,73 @@ function confirmedSales(){
   return [...attended,...returned];
 }
 function funnelMetrics(){
-  const uniq=(rows,key='contact_id')=>new Set(rows.map(x=>x[key]).filter(Boolean)).size;
+  // Período único do funil (Bio 17/12): todas as linhas contam o mesmo
+  // período — do primeiro registro (envio/resposta/comanda) até hoje.
+  // Nenhuma linha mistura janela diferente sem dizer.
+  const stamps=[...(state.sends||[]),...(state.replies||[]),...(state.appointments||[])]
+    .map(x=>new Date(x.sent_at||x.created_at||x.scheduled_for||0).getTime()).filter(t=>t>0);
+  const periodStart=stamps.length?new Date(Math.min(...stamps)):null;
+  const periodLabel=periodStart?`Período único: de ${periodStart.toLocaleDateString('pt-BR')} até hoje, para todas as linhas.`:'Período único: sem registros ainda.';
+  const personOf=id=>{const c=(state.contacts||[]).find(x=>String(x.id)===String(id));return phoneKeyOf(c)||String(id||'');};
+  const uniq=rows=>new Set(rows.map(x=>personOf(x.contact_id)).filter(Boolean)).size;
   const selected=uniq(state.sends);
-  const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
-  const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
+  // Interessado × objeção sem sobreposição silenciosa: cada cliente que
+  // respondeu cai em UMA gaveta — interessado vence; quem também teve
+  // objeção é contado à parte e dito na tela.
+  const interestedPeople=new Set(state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').map(r=>personOf(r.contact_id)));
+  const objectionPeopleAll=new Set(state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text)).map(r=>personOf(r.contact_id)));
+  const objectionPeople=new Set([...objectionPeopleAll].filter(p=>!interestedPeople.has(p)));
+  const overlapPeople=new Set([...objectionPeopleAll].filter(p=>interestedPeople.has(p)));
+  const sairPeople=new Set(state.replies.filter(r=>effectiveReplyIntent(r)==='sair').map(r=>personOf(r.contact_id)));
+  const replyPeople=new Set(state.replies.map(r=>personOf(r.contact_id)).filter(Boolean));
+  const otherReplyPeople=new Set([...replyPeople].filter(p=>!interestedPeople.has(p)&&!objectionPeople.has(p)&&!sairPeople.has(p)));
   const rev=revenueMetricsAll();
   const service={revenue:rev.serviceRevenue,count:rev.serviceCount};
   // Uma comanda, um lugar (assets/service-cycles.js): Agendamentos/pedidos
   // = só abertos/confirmados por acontecer; concluídos = só fechadas.
   // Cards e funil usam a mesma conta.
   const lib=window.RetenlyServiceCycles;
-  const act=lib&&lib.activityMetrics?lib.activityMetrics(state.appointments||[],state.sends||[],state.replies||[]):null;
+  const act=lib&&lib.activityMetrics?lib.activityMetrics(state.appointments||[],state.sends||[],state.replies||[],state.contacts||[]):null;
   const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const appointmentRows=state.appointments.filter(a=>['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a));
   const attendedRows=state.appointments.filter(a=>isClosedAppointment(a));
+  // Gavetas da receita: concluídas se dividem sem sobra — com valor na
+  // recuperada, serviço com valor, ou fechada sem valor.
+  const closedRecoveredValue=attendedRows.filter(a=>!isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0).length;
+  const closedServiceValue=attendedRows.filter(a=>isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0).length;
+  const closedZeroValue=attendedRows.length-closedRecoveredValue-closedServiceValue;
+  const sentPeople=new Set(sentRows.map(x=>personOf(x.contact_id)).filter(Boolean));
+  const linkedReplyRows=state.replies.filter(r=>sentPeople.has(personOf(r.contact_id)));
   return {
+    periodLabel,
     selected,
     sent:act?act.sent:sentRows.length,
-    sentClients:act?act.sentClients:uniq(sentRows),
+    sentClients:act?act.sentClients:sentPeople.size,
     replies:act?act.replies:state.replies.length,
-    repliesClients:act?act.repliesClients:uniq(state.replies),
+    repliesClients:act?act.repliesClients:replyPeople.size,
     repliesTotal:state.replies.length,
-    responseRate:act?act.responseRate:(sentRows.length?Math.min(100,Math.round(state.replies.length/sentRows.length*100)):0),
-    interested:uniq(interestedRows),
-    objections:uniq(objectionRows),
+    linkedReplies:act?act.linkedReplies:linkedReplyRows.length,
+    linkedReplyClients:act?act.linkedReplyClients:uniq(linkedReplyRows),
+    unlinkedReplies:act?act.unlinkedReplies:state.replies.length-linkedReplyRows.length,
+    unlinkedReplyClients:act?act.unlinkedReplyClients:uniq(state.replies.filter(r=>!sentPeople.has(personOf(r.contact_id)))),
+    responseRate:act?act.responseRate:(sentPeople.size?Math.round(uniq(linkedReplyRows)/sentPeople.size*100):0),
+    interested:interestedPeople.size,
+    objections:objectionPeople.size,
+    interestedAlsoObjection:overlapPeople.size,
+    otherReplyClients:otherReplyPeople.size,
     appointments:act?act.appointments:appointmentRows.length,
     appointmentsClients:act?act.appointmentsClients:uniq(appointmentRows),
     attended:act?act.attended:attendedRows.length,
     attendedClients:act?act.attendedClients:uniq(attendedRows),
     attendedTotal:attendedRows.length,
+    closedRecoveredValue,
+    closedServiceValue,
+    closedZeroValue,
     sales:rev.recoveredCount,
     revenue:rev.recoveredRevenue,
     serviceRevenue:service.revenue,
     serviceCount:service.count,
-    optout:uniq(state.replies.filter(r=>effectiveReplyIntent(r)==='sair')),
+    optout:sairPeople.size,
     optoutTotal:state.contacts.filter(c=>c.consent_status==='optout').length
   };
 }
@@ -6162,29 +6195,30 @@ function appointmentResultsHtml(){
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
 function funnelHtml(m){
   const f=m.funnel||funnelMetrics();
-  const pct=(a,b)=>b?Math.min(100,Math.round(a/b*100))+'% da etapa anterior':'—';
+  const pct=(a,b)=>b?Math.round(a/b*100)+'% da etapa anterior':'—';
   const rows=[
-    ['Clientes selecionados',f.selected,'Entraram em alguma fila de campanha (clientes únicos).',''],
-    ['Mensagens enviadas',f.sent,(f.sentClients||0)+' cliente(s) único(s) · envios reais marcados pelo comerciante.',pct(f.sentClients,f.selected)],
-    ['Respostas recebidas',f.replies,(f.repliesClients||0)+' cliente(s) único(s) · respostas reais registradas.',(f.responseRate||0)+'% dos envios'],
-    ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.repliesClients)],
-    ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.repliesClients)],
-    ['Agendamentos/pedidos em aberto',f.appointments,(f.appointmentsClients||0)+' cliente(s) único(s) · só abertos/confirmados ainda por acontecer.',pct(f.appointmentsClients,f.interested)],
-    ['Atendimentos concluídos',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · só comandas fechadas.',(f.appointments+f.attended)?Math.min(100,Math.round(f.attended/(f.appointments+f.attended)*100))+'% das comandas':'—'],
-    ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
-    ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
-    ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],
-    ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sentClients)]
+    ['Clientes selecionados (clientes únicos)',f.selected,'Entraram em alguma fila de campanha.',''],
+    ['Mensagens enviadas (eventos)',f.sent,(f.sentClients||0)+' cliente(s) único(s) receberam · envios reais marcados pelo comerciante.',pct(f.sentClients,f.selected)],
+    ['Respostas recebidas (eventos)',f.replies,(f.repliesClients||0)+' cliente(s) único(s) responderam · '+(f.linkedReplyClients||0)+' ligado(s) a envio'+((f.unlinkedReplies||0)?` · ${f.unlinkedReplies} resposta(s) sem envio ligado (espontânea/teste) fora da taxa`:''),(f.responseRate||0)+'% dos clientes que receberam'],
+    ['Interessados (clientes únicos)',f.interested,'Responderam QUERO/sim ou equivalente.'+((f.interestedAlsoObjection||0)?` ${f.interestedAlsoObjection} também teve objeção e conta só aqui.` : ''),pct(f.interested,f.repliesClients)],
+    ['Objeções e motivos (clientes únicos)',f.objections,'Não agora, agradecimento/recusa ou motivo — sem repetir quem já conta como interessado.',pct(f.objections,f.repliesClients)],
+    ['Outras respostas (clientes únicos)',f.otherReplyClients||0,'Preço, dúvida, saudação, áudio e demais — fecham a conta de quem respondeu.',pct(f.otherReplyClients||0,f.repliesClients)],
+    ['Agendamentos/pedidos em aberto (comandas)',f.appointments,(f.appointmentsClients||0)+' cliente(s) único(s) · só abertos/confirmados ainda por acontecer.',pct(f.appointmentsClients,f.interested)],
+    ['Atendimentos concluídos (comandas)',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · só comandas fechadas: '+(f.closedRecoveredValue||0)+' com valor na recuperada + '+(f.closedServiceValue||0)+' serviço com valor + '+(f.closedZeroValue||0)+' sem valor.',(f.appointments+f.attended)?Math.round(f.attended/(f.appointments+f.attended)*100)+'% das comandas':'—'],
+    ['Vendas confirmadas (comandas)',f.sales,'Fechada com valor maior que zero fora do registro de serviço.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
+    ['Receita recuperada',money(f.revenue),'Gaveta 1: só vendas confirmadas acima (quem voltou pela chamada).',''],
+    ['Receita de serviços',money(f.serviceRevenue||0),'Gaveta 2: '+(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado, fora do funil da campanha — não infla o retorno e não mistura com a recuperada.',''],
+    ['Pedidos SAIR (clientes únicos)',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sentClients)]
   ];
-  return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2>
+  return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2><p class="muted">${esc(f.periodLabel||'')} Evento é cada mensagem/comanda; cliente único é a pessoa, sem repetir.</p>
   <div class="funnel">${rows.map(([label,value,text,rate])=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}${rate?`<span class="funnel-rate">${esc(rate)}</span>`:''}</div></div>`).join('')}</div>
 </div>`;
 }
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
-  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent} (${f.sentClients||0} cliente(s))\nRespostas: ${f.replies} (${f.repliesClients||0} cliente(s)) · taxa ${f.responseRate||0}%\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos em aberto: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nReceita de serviços realizados: ${money(f.serviceRevenue||0)}\nSAIR: ${f.optout}`;
+  const summary=`Retenly — ${state.merchant.business_name}\n${f.periodLabel||''}\nSelecionados (clientes únicos): ${f.selected}\nEnviados (eventos): ${f.sent} (${f.sentClients||0} cliente(s) único(s))\nRespostas (eventos): ${f.replies} (${f.repliesClients||0} cliente(s) único(s), ${f.linkedReplyClients||0} ligado(s) a envio${f.unlinkedReplies?`, ${f.unlinkedReplies} sem envio ligado fora da taxa`:''}) · taxa ${f.responseRate||0}% dos clientes que receberam\nInteressados (clientes únicos): ${f.interested}\nObjeções/motivos (clientes únicos, sem repetir interessado): ${f.objections}\nOutras respostas (clientes únicos): ${f.otherReplyClients||0}\nAgendamentos em aberto (comandas): ${f.appointments}\nAtendimentos concluídos (comandas): ${f.attended} (${f.closedRecoveredValue||0} com valor na recuperada + ${f.closedServiceValue||0} serviço com valor + ${f.closedZeroValue||0} sem valor)\nVendas confirmadas (comandas): ${f.sales}\nReceita recuperada (gaveta da campanha): ${money(f.revenue)}\nReceita de serviços realizados (gaveta separada): ${money(f.serviceRevenue||0)}\nSAIR (clientes únicos): ${f.optout}`;
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
-  return `<div class="grid">${metricCard('Taxa de resposta',(f.responseRate||0)+'%')}${metricCard('Agendamentos em aberto',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
+  return `<div class="grid">${metricCard('Taxa de resposta (clientes)',(f.responseRate||0)+'%')}${metricCard('Agendamentos em aberto',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
   ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>

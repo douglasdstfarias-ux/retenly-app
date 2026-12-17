@@ -829,10 +829,11 @@
     var status = String(a.status || '').toLowerCase();
     return status === 'agendado' || status === 'confirmado';
   }
-  function activityMetrics(appointments, sends, replies) {
+  function activityMetrics(appointments, sends, replies, contacts) {
     var appts = appointments || [];
+    var personOf = function (row) { return row && row.contact_id ? personKeyOf(row.contact_id, contacts) : ''; };
     var uniqClients = function (rows) {
-      return new Set(rows.map(function (x) { return x && x.contact_id; }).filter(Boolean)).size;
+      return new Set(rows.map(personOf).filter(Boolean)).size;
     };
     var sentRows = (sends || []).filter(function (x) {
       return ['enviado', 'respondido'].indexOf(String((x && x.status) || '').toLowerCase()) >= 0;
@@ -840,13 +841,24 @@
     var replyRows = replies || [];
     var openRows = appts.filter(isOpenAppointment);
     var attendedRows = appts.filter(function (a) { return isClosedAppointment(a); });
-    var rate = sentRows.length ? Math.round(replyRows.length / sentRows.length * 100) : 0;
+    // Taxa honesta (Bio 17/12): cliente único que respondeu E recebeu
+    // envio ÷ cliente único que recebeu. Resposta espontânea/de teste
+    // sem envio ligado não infla a taxa, e não há teto mascarando
+    // divergência — o numerador é subconjunto do denominador.
+    var sentPeople = new Set(sentRows.map(personOf).filter(Boolean));
+    var linkedReplyRows = replyRows.filter(function (r) { return sentPeople.has(personOf(r)); });
+    var linkedClients = uniqClients(linkedReplyRows);
+    var rate = sentPeople.size ? Math.round(linkedClients / sentPeople.size * 100) : 0;
     return {
       sent: sentRows.length,
-      sentClients: uniqClients(sentRows),
+      sentClients: sentPeople.size,
       replies: replyRows.length,
       repliesClients: uniqClients(replyRows),
-      responseRate: Math.min(100, rate),
+      linkedReplies: linkedReplyRows.length,
+      linkedReplyClients: linkedClients,
+      unlinkedReplies: replyRows.length - linkedReplyRows.length,
+      unlinkedReplyClients: uniqClients(replyRows.filter(function (r) { return !sentPeople.has(personOf(r)); })),
+      responseRate: rate,
       appointments: openRows.length,
       appointmentsClients: uniqClients(openRows),
       attended: attendedRows.length,

@@ -416,9 +416,15 @@ assert.deepEqual(
   assert.equal(act.attendedClients, 1);
   assert.equal(act.sent, 20);
   assert.equal(act.replies, 49);
-  assert.equal(act.responseRate, 100); // 49/20, teto de 100%
-  // Caso normal: 3 respostas reais em 10 envios reais = 30%.
-  assert.equal(activityMetrics([], Array.from({length:10},(_,i)=>({contact_id:"c"+i,status:"respondido"})), [{contact_id:"c1"},{contact_id:"c1"},{contact_id:"c2"}]).responseRate, 30);
+  assert.equal(act.responseRate, 0); // 49 respostas do número de teste, nenhum envio ligado: taxa honesta 0, sem teto mascarando
+  assert.equal(act.unlinkedReplies, 49);
+  assert.equal(act.linkedReplyClients, 0);
+  // Caso normal: 2 clientes responderam de 10 que receberam = 20%
+  // (3 eventos de resposta não viram 30%).
+  const normal = activityMetrics([], Array.from({length:10},(_,i)=>({contact_id:"c"+i,status:"respondido"})), [{contact_id:"c1"},{contact_id:"c1"},{contact_id:"c2"}]);
+  assert.equal(normal.responseRate, 20);
+  assert.equal(normal.linkedReplies, 3);
+  assert.equal(normal.linkedReplyClients, 2);
   // Sem envio, taxa zero (sem dividir por zero).
   assert.equal(activityMetrics([], [], [{ contact_id: "c1" }]).responseRate, 0);
 }

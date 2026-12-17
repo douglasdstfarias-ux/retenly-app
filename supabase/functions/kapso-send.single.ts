@@ -882,7 +882,8 @@ function suggestedReplyFor(input: SuggestedReplyInput): string {
     const found = findServicePrice(input.text, services) as
       (ServicePrice & { description?: string; photo?: string }) | null;
     const desc = found?.description ? ` ${found.description}` : "";
-    const foto = found?.photo ? pick([
+    const pediuFoto = /\b(foto|fotinha|imagem|imagens)\b/.test(normalizeText(input.text));
+    const foto = found?.photo && pediuFoto ? pick([
       " Te mando a foto dele aqui pra você ver 👇",
       " Já te mando a foto dele aqui 👇",
       " Te envio a foto pra você conferir 👇",
@@ -1052,6 +1053,7 @@ async function generateSuggestedReply(
     "NUNCA invente horário, preço, endereço, serviço ou disponibilidade. Se a informação não estiver cadastrada, diga que já confirma e retorna — sem chutar.",
     name ? `Chame o cliente de ${name}.` : "Não chame o cliente pelo número de telefone nem invente um nome.",
     "Não prometa vaga/horário específico que não foi confirmado.",
+    "Não mencione nem prometa foto se o cliente não pediu foto.",
     "",
     context,
   ].join("\n");
@@ -1090,6 +1092,9 @@ async function generateSuggestedReply(
     }
     const times = out.match(/\b\d{1,2}(?::\d{2}|h(?:\d{2})?)\b/g) || [];
     if (times.some((t) => !contextNorm.includes(normalizeText(t)))) {
+      return { text: deterministic, source: "rules" };
+    }
+    if (/\b(foto|fotinha|imagem|imagens)\b/.test(normalizeText(out)) && !/\b(foto|fotinha|imagem|imagens)\b/.test(normalizeText(input.text))) {
       return { text: deterministic, source: "rules" };
     }
     const phoneDigits = digits(input.contact?.phone || "");

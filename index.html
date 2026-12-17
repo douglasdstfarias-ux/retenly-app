@@ -291,7 +291,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.53";
+window.RETENLY_VERSION = "20261216.54";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1194,7 +1194,8 @@ function suggestedReply(intent, contact, questionText, variation){
   if(topic==='preco'||topic==='servico'){
     const found=text?findServicePrice(text,services):null;
     const desc=found?.description?' '+found.description:'';
-    const foto=found?.photo?pick([' Te mando a foto dele aqui pra você ver 👇',' Já te mando a foto dele aqui 👇',' Te envio a foto pra você conferir 👇',' Olha a foto dele aqui embaixo 👇',' Te mando a foto dele pra você ver como fica 👇']):'';
+    const pediuFoto=/\b(foto|fotinha|imagem|imagens)\b/.test(searchNorm(text||''));
+    const foto=found?.photo&&pediuFoto?pick([' Te mando a foto dele aqui pra você ver 👇',' Já te mando a foto dele aqui 👇',' Te envio a foto pra você conferir 👇',' Olha a foto dele aqui embaixo 👇',' Te mando a foto dele pra você ver como fica 👇']):'';
     const sinal=pixDepositText(m,found?.price_cents,v);
     if(found&&topic==='servico'){
       const price=found.priceText?` — é ${found.priceText}`:'';

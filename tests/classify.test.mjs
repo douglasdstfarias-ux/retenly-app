@@ -294,11 +294,12 @@ assert.match(
 );
 assert.equal(askedWeekday("que horas abre hoje?", sexta).label, "hoje");
 
-// Preço vem do catálogo, com descrição e aviso da foto.
+// Preço vem do catálogo, com descrição; foto só se o cliente pedir (Bio 16/12/2026).
 const precoCatalogo = suggestedReplyFor({ text: "quanto é o corte degradê?", intent: "preco", merchant: comHorario, contact: { name: "Maria" } });
 assert.match(precoCatalogo, /Corte degradê é R\$ 40,00/);
 assert.match(precoCatalogo, /Degradê na máquina/);
-assert.match(precoCatalogo, /Te mando a foto/);
+assert.doesNotMatch(precoCatalogo, /foto/i);
+assert.match(suggestedReplyFor({ text: "quanto é o corte degradê? manda foto", intent: "preco", merchant: comHorario, contact: { name: "Maria" } }), /foto/);
 
 // IA recebe catálogo + horário estruturado no contexto (sem a foto em si).
 let catalogContext = "";
@@ -377,7 +378,7 @@ for (const t of temVag) {
   assert.doesNotMatch(t, /Agenda aqui/);
 }
 
-// Preço do catálogo: todas citam o mesmo preço/descrição/foto/sinal calculado.
+// Preço do catálogo: todas citam preço/descrição/sinal; sem pedido, nenhuma cita foto.
 const precoVars = suggestedReplyVariations({
   text: "quanto é o corte degradê?", intent: "preco",
   merchant: { ...comHorario, pix_enabled: true, pix_key: "chave-exemplo", pix_deposit_type: "percent", pix_deposit_percent: 30 },
@@ -388,7 +389,7 @@ for (const t of precoVars) {
   assert.match(t, /Corte degradê/);
   assert.match(t, /R\$ 40,00/);
   assert.match(t, /Degradê na máquina/);
-  assert.match(t, /foto/);
+  assert.doesNotMatch(t, /foto/i);
   assert.match(t, /sinal Pix.* R\$ 12,00 \(30% de R\$ 40,00\)/);
   assert.match(t, /Maria/);
 }

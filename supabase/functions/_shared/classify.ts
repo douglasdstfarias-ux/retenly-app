@@ -393,6 +393,10 @@ export interface MerchantReplyContext {
   booking_url?: string | null;
   business_hours?: string | null;
   services_prices?: string | null;
+  // Catálogo do comerciante (migração 013): itens com foto/preço/descrição.
+  catalog?: unknown;
+  // Horário estruturado por dia da semana (migração 013).
+  opening_hours?: unknown;
   pix_enabled?: boolean | null;
   pix_key?: string | null;
   pix_amount_cents?: number | null;
@@ -412,6 +416,8 @@ export interface SuggestedReplyInput {
   merchant?: MerchantReplyContext | null;
   contact?: ContactReplyContext | null;
   history?: string[] | null;
+  // "Agora" para responder hoje/amanhã pelo horário estruturado (testável).
+  now?: Date | string | null;
 }
 
 // Nome que é só telefone (contato criado pelo webhook) nunca vira vocativo.
@@ -513,6 +519,143 @@ function confirmFirst(what: string): string {
   return `⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
 }
 
+
+// --- Catálogo do comerciante + horário estruturado (Bio 16/12/2026) --------
+// "não temos a opção de colocar horário de funcionamento nem catálogos e
+// preços com fotos... o comerciante mandando a mensagem do serviço com a
+// foto e os valores juntos, horário para a IA saber quando trabalha e
+// quando folga". Catálogo/horário estruturado são a fonte; business_hours/
+// services_prices (texto) continuam como legado/fallback.
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  price_cents: number | null;
+  priceText: string | null;
+  description: string;
+  photo: string; // data URL redimensionada no painel ('' = sem foto)
+}
+
+export function formatPriceCents(cents?: number | null): string | null {
+  if (cents === null || cents === undefined || !Number.isFinite(Number(cents))) return null;
+  return "R$ " + (Number(cents) / 100).toFixed(2).replace(".", ",");
+}
+
+export function parseCatalog(raw: unknown): CatalogItem[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try { list = JSON.parse(raw); } catch { return []; }
+  }
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((item: any, i: number) => {
+      const name = String(item?.name || "").trim();
+      if (!name) return null;
+      const cents = item?.price_cents === null || item?.price_cents === undefined
+        ? null : Math.round(Number(item.price_cents));
+      return {
+        id: String(item?.id || `item-${i}`),
+        name,
+        price_cents: Number.isFinite(cents as number) ? cents : null,
+        priceText: formatPriceCents(cents),
+        description: String(item?.description || "").trim(),
+        photo: String(item?.photo || ""),
+      } as CatalogItem;
+    })
+    .filter(Boolean) as CatalogItem[];
+}
+
+// Serviços para responder preço: catálogo primeiro; linhas legadas que não
+// estejam no catálogo entram depois (nada do cadastro antigo se perde).
+export function merchantServices(merchant: MerchantReplyContext): (ServicePrice & { description?: string; photo?: string })[] {
+  const catalog = parseCatalog(merchant.catalog).map((item) => ({
+    name: item.name, priceText: item.priceText, line: item.name,
+    description: item.description, photo: item.photo,
+  }));
+  const seen = new Set(catalog.map((c) => normalizeText(c.name)));
+  const legacy = parseServicePrices(merchant.services_prices)
+    .filter((s) => !seen.has(normalizeText(s.name)));
+  return [...catalog, ...legacy];
+}
+
+export interface OpeningDay { day: number; open: string; close: string; closed: boolean }
+export const WEEKDAY_NAMES = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
+export const WEEKDAY_SHORT = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+export function parseOpeningHours(raw: unknown): OpeningDay[] {
+  let list: unknown = raw;
+  if (typeof raw === "string") {
+    try { list = JSON.parse(raw); } catch { return []; }
+  }
+  if (!Array.isArray(list)) return [];
+  const byDay = new Map<number, OpeningDay>();
+  for (const entry of list as any[]) {
+    const day = Number(entry?.day);
+    if (!Number.isInteger(day) || day < 0 || day > 6) continue;
+    const validTime = (v: unknown) => /^\d{1,2}:\d{2}$/.test(String(v || "")) ? String(v) : "";
+    byDay.set(day, {
+      day,
+      open: validTime(entry?.open),
+      close: validTime(entry?.close),
+      closed: Boolean(entry?.closed),
+    });
+  }
+  return [...byDay.values()].sort((a, b) => a.day - b.day);
+}
+
+function hourLabel(time: string): string {
+  const [h, m] = time.split(":");
+  return m === "00" ? `${Number(h)}h` : `${Number(h)}h${m}`;
+}
+
+// "seg a sáb, 9h às 19h · domingo fechado" a partir do estruturado.
+export function formatOpeningHours(raw: unknown): string {
+  const days = parseOpeningHours(raw);
+  if (!days.length) return "";
+  // Ordem de exibição seg..dom.
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const sorted = order.map((d) => days.find((x) => x.day === d)).filter(Boolean) as OpeningDay[];
+  const parts: string[] = [];
+  let i = 0;
+  while (i < sorted.length) {
+    const first = sorted[i];
+    let j = i;
+    while (
+      j + 1 < sorted.length &&
+      order.indexOf(sorted[j + 1].day) === order.indexOf(sorted[j].day) + 1 &&
+      sorted[j + 1].closed === first.closed &&
+      sorted[j + 1].open === first.open &&
+      sorted[j + 1].close === first.close
+    ) j++;
+    const range = j > i
+      ? `${WEEKDAY_SHORT[first.day]} a ${WEEKDAY_SHORT[sorted[j].day]}`
+      : (first.closed ? WEEKDAY_NAMES[first.day] : WEEKDAY_SHORT[first.day]);
+    parts.push(first.closed || !first.open
+      ? `${range} fechado`
+      : `${range}, ${hourLabel(first.open)} às ${hourLabel(first.close)}`);
+    i = j + 1;
+  }
+  return parts.join(" · ");
+}
+
+// Dia perguntado: hoje/amanhã/dia da semana citado. Null = pergunta geral.
+export function askedWeekday(text: string, now: Date): { day: number; label: string } | null {
+  const t = normalizeText(text);
+  if (/\bamanha\b/.test(t)) {
+    const d = new Date(now); d.setDate(d.getDate() + 1);
+    return { day: d.getDay(), label: "amanhã" };
+  }
+  if (/\bhoje\b/.test(t)) return { day: now.getDay(), label: "hoje" };
+  const names: [RegExp, number][] = [
+    [/\bdomingo\b/, 0], [/\bsegunda\b/, 1], [/\bterca\b/, 2], [/\bquarta\b/, 3],
+    [/\bquinta\b/, 4], [/\bsexta\b/, 5], [/\bsabado\b/, 6],
+  ];
+  for (const [re, day] of names) {
+    if (re.test(t)) return { day, label: WEEKDAY_NAMES[day] };
+  }
+  return null;
+}
+
 // Determinística: tema forte com dado cadastrado responde na hora, sem IA.
 export function suggestedReplyFor(input: SuggestedReplyInput): string {
   const merchant = input.merchant || {};
@@ -521,12 +664,29 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
   const topic = replyTopic(input.text, intent);
   const oi = greet(contact);
   const link = merchant.booking_url ? ` Agenda aqui: ${merchant.booking_url}` : "";
-  const services = parseServicePrices(merchant.services_prices);
+  const services = merchantServices(merchant);
 
   if (topic === "horario") {
-    const hours = String(merchant.business_hours || "").trim();
-    if (!hours) return confirmFirst("o horário de funcionamento");
-    return `${oi} Nosso horário de funcionamento é: ${hours}. ${segmentCta(merchant.segment)}${link}`;
+    const structured = parseOpeningHours(merchant.opening_hours);
+    const hoursText = formatOpeningHours(merchant.opening_hours) ||
+      String(merchant.business_hours || "").trim();
+    if (!hoursText) return confirmFirst("o horário de funcionamento");
+    // Com horário estruturado, "abre amanhã?" responde o dia certo —
+    // inclusive folga — em vez de despejar a tabela inteira.
+    const now = input.now ? new Date(input.now) : new Date();
+    const asked = structured.length ? askedWeekday(input.text, now) : null;
+    if (asked) {
+      const entry = structured.find((d) => d.day === asked.day);
+      const when = asked.label === "hoje" || asked.label === "amanhã"
+        ? `${asked.label} (${WEEKDAY_NAMES[asked.day]})` : asked.label;
+      if (entry && !entry.closed && entry.open) {
+        return `${oi} ${when.charAt(0).toUpperCase() + when.slice(1)} a gente abre sim: das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}. ${segmentCta(merchant.segment)}${link}`;
+      }
+      if (entry?.closed) {
+        return `${oi} ${when.charAt(0).toUpperCase() + when.slice(1)} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${segmentCta(merchant.segment)}${link}`;
+      }
+    }
+    return `${oi} Nosso horário de funcionamento é: ${hoursText}. ${segmentCta(merchant.segment)}${link}`;
   }
   if (topic === "endereco") {
     const address = String(merchant.address || "").trim();
@@ -541,12 +701,15 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
     return confirmFirst("as formas de pagamento aceitas");
   }
   if (topic === "preco" || topic === "servico") {
-    const found = findServicePrice(input.text, services);
+    const found = findServicePrice(input.text, services) as
+      (ServicePrice & { description?: string; photo?: string }) | null;
+    const desc = found?.description ? ` ${found.description}` : "";
+    const foto = found?.photo ? " Te mando a foto dele aqui pra você ver 👇" : "";
     if (found && topic === "servico") {
-      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}. ${segmentCta(merchant.segment)}${link}`;
+      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}.${desc}${foto} ${segmentCta(merchant.segment)}${link}`;
     }
     if (found?.priceText) {
-      return `${oi} ${found.name} é ${found.priceText}. ${segmentCta(merchant.segment)}${link}`;
+      return `${oi} ${found.name} é ${found.priceText}.${desc}${foto} ${segmentCta(merchant.segment)}${link}`;
     }
     if (services.length && topic === "preco") {
       const list = services.map((s) => s.priceText ? `${s.name}: ${s.priceText}` : s.name).join("; ");
@@ -602,9 +765,13 @@ export async function generateSuggestedReply(
   const context = [
     merchant.business_name ? `Negócio: ${merchant.business_name}` : "",
     merchant.segment ? `Segmento: ${merchant.segment}` : "",
-    merchant.business_hours ? `Horário de funcionamento cadastrado: ${merchant.business_hours}` : "Horário de funcionamento: NÃO cadastrado",
+    formatOpeningHours(merchant.opening_hours) || merchant.business_hours
+      ? `Horário de funcionamento cadastrado: ${formatOpeningHours(merchant.opening_hours) || merchant.business_hours} (dia marcado fechado é folga: não abre)`
+      : "Horário de funcionamento: NÃO cadastrado",
     merchant.address ? `Endereço cadastrado: ${merchant.address}` : "Endereço: NÃO cadastrado",
-    merchant.services_prices ? `Serviços e preços cadastrados:\n${merchant.services_prices}` : "Serviços e preços: NÃO cadastrados",
+    merchantServices(merchant).length
+      ? `Catálogo de serviços/produtos cadastrados:\n${merchantServices(merchant).map((s) => `- ${s.name}${s.priceText ? `: ${s.priceText}` : ""}${s.description ? ` — ${s.description}` : ""}${s.photo ? " (tem foto no catálogo)" : ""}`).join("\n")}`
+      : "Catálogo de serviços/produtos: NÃO cadastrado",
     merchant.booking_url ? `Link de agendamento: ${merchant.booking_url}` : "",
     input.contact?.last_service ? `Último serviço do cliente: ${input.contact.last_service}` : "",
     ...(input.history || []).slice(0, 3).map((h) => `Mensagem anterior do cliente: ${h}`),

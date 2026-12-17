@@ -199,6 +199,19 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .logo-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .logo-actions .btn,.logo-actions button{margin:0;min-height:48px}
 .logo-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+.hours-grid{display:grid;gap:8px;margin:10px 0}.hours-row{display:grid;grid-template-columns:92px 1fr auto 1fr;gap:8px;align-items:center}
+.hours-row .hours-day{font-weight:800}.hours-row input[type=time]{margin:0;min-height:48px}
+.hours-row .hours-closed{display:flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap}
+.hours-row .hours-closed input{width:22px;height:22px;margin:0}
+@media(max-width:520px){.hours-row{grid-template-columns:74px 1fr auto 1fr;gap:6px}}
+.catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:12px 0}
+.catalog-item{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface)}
+.catalog-item img{width:100%;height:120px;object-fit:cover;display:block;background:var(--surface2)}
+.catalog-item .catalog-no-photo{height:120px;display:grid;place-items:center;font-size:2.2rem;background:var(--surface2)}
+.catalog-item .catalog-body{padding:10px}.catalog-item .catalog-name{font-weight:900}
+.catalog-item .catalog-price{font-weight:900;color:var(--brand)}.catalog-item .catalog-desc{color:var(--muted);font-size:.88rem;margin:4px 0}
+.catalog-item .compact-actions{justify-content:flex-start;margin-top:8px}
+.catalog-photo-preview{width:100%;max-height:220px;object-fit:cover;border-radius:16px;margin:8px 0}
 .settings-menu{border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--surface);box-shadow:var(--shadow);margin-top:14px}
 .settings-item{display:flex;width:100%;min-height:60px;margin:0;padding:12px 16px;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;color:var(--ink);align-items:center;gap:12px;text-align:left;font-weight:700}
 .settings-item:last-child{border-bottom:0}
@@ -269,7 +282,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.47";
+window.RETENLY_VERSION = "20261216.48";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -665,12 +678,311 @@ function merchantReplyInfo(){
   const m=state.merchant||{};
   let local={};
   try{ local=JSON.parse(localStorage.getItem('retenlyMerchantInfo:'+(m.id||'sem-negocio'))||'{}')||{}; }catch(e){}
+  const catalog=(Array.isArray(m.catalog)&&m.catalog.length)?m.catalog:(local.catalog||[]);
+  const opening=(Array.isArray(m.opening_hours)&&m.opening_hours.length)?m.opening_hours:(local.opening_hours||[]);
   return {...m,
     business_hours:String(m.business_hours||local.business_hours||'').trim(),
-    services_prices:String(m.services_prices||local.services_prices||'').trim()};
+    services_prices:String(m.services_prices||local.services_prices||'').trim(),
+    catalog,opening_hours:opening};
+}
+// --- Catálogo com foto + horário estruturado (Bio 16/12/2026) ---
+// Paridade com supabase/functions/_shared/classify.ts.
+function formatPriceCents(cents){
+  if(cents===null||cents===undefined||!Number.isFinite(Number(cents))) return null;
+  return 'R$ '+(Number(cents)/100).toFixed(2).replace('.',',');
+}
+function parseCatalog(raw){
+  let list=raw;
+  if(typeof raw==='string'){ try{ list=JSON.parse(raw); }catch(e){ return []; } }
+  if(!Array.isArray(list)) return [];
+  return list.map((item,i)=>{
+    const name=String(item?.name||'').trim(); if(!name) return null;
+    const cents=(item?.price_cents===null||item?.price_cents===undefined)?null:Math.round(Number(item.price_cents));
+    return {id:String(item?.id||('item-'+i)),name,price_cents:Number.isFinite(cents)?cents:null,
+      priceText:formatPriceCents(cents),description:String(item?.description||'').trim(),photo:String(item?.photo||'')};
+  }).filter(Boolean);
+}
+function merchantCatalog(){ return parseCatalog(merchantReplyInfo().catalog); }
+function merchantServices(){
+  const m=merchantReplyInfo();
+  const catalog=parseCatalog(m.catalog).map(item=>({name:item.name,priceText:item.priceText,description:item.description,photo:item.photo,id:item.id}));
+  const seen=new Set(catalog.map(c=>searchNorm(c.name)));
+  const legacy=parseServicePrices(m.services_prices).filter(x=>!seen.has(searchNorm(x.name)));
+  return [...catalog,...legacy];
+}
+const WEEKDAY_NAMES=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+const WEEKDAY_SHORT=['dom','seg','ter','qua','qui','sex','sáb'];
+function parseOpeningHours(raw){
+  let list=raw;
+  if(typeof raw==='string'){ try{ list=JSON.parse(raw); }catch(e){ return []; } }
+  if(!Array.isArray(list)) return [];
+  const byDay=new Map();
+  for(const entry of list){
+    const day=Number(entry?.day);
+    if(!Number.isInteger(day)||day<0||day>6) continue;
+    const valid=v=>/^\d{1,2}:\d{2}$/.test(String(v||''))?String(v):'';
+    byDay.set(day,{day,open:valid(entry?.open),close:valid(entry?.close),closed:Boolean(entry?.closed)});
+  }
+  return [...byDay.values()].sort((a,b)=>a.day-b.day);
+}
+function hourLabel(time){ const [h,m]=String(time).split(':'); return m==='00'?Number(h)+'h':Number(h)+'h'+m; }
+function formatOpeningHours(raw){
+  const days=parseOpeningHours(raw); if(!days.length) return '';
+  const order=[1,2,3,4,5,6,0];
+  const sorted=order.map(d=>days.find(x=>x.day===d)).filter(Boolean);
+  const parts=[]; let i=0;
+  while(i<sorted.length){
+    const first=sorted[i]; let j=i;
+    while(j+1<sorted.length&&order.indexOf(sorted[j+1].day)===order.indexOf(sorted[j].day)+1&&sorted[j+1].closed===first.closed&&sorted[j+1].open===first.open&&sorted[j+1].close===first.close) j++;
+    const range=j>i?WEEKDAY_SHORT[first.day]+' a '+WEEKDAY_SHORT[sorted[j].day]:(first.closed?WEEKDAY_NAMES[first.day]:WEEKDAY_SHORT[first.day]);
+    parts.push((first.closed||!first.open)?range+' fechado':range+', '+hourLabel(first.open)+' às '+hourLabel(first.close));
+    i=j+1;
+  }
+  return parts.join(' · ');
+}
+function askedWeekday(text,now){
+  const t=searchNorm(text);
+  if(/\bamanha\b/.test(t)){ const d=new Date(now); d.setDate(d.getDate()+1); return {day:d.getDay(),label:'amanhã'}; }
+  if(/\bhoje\b/.test(t)) return {day:now.getDay(),label:'hoje'};
+  const names=[[/\bdomingo\b/,0],[/\bsegunda\b/,1],[/\bterca\b/,2],[/\bquarta\b/,3],[/\bquinta\b/,4],[/\bsexta\b/,5],[/\bsabado\b/,6]];
+  for(const [re,day] of names) if(re.test(t)) return {day,label:WEEKDAY_NAMES[day]};
+  return null;
 }
 function saveLocalMerchantInfo(info){
-  try{ localStorage.setItem('retenlyMerchantInfo:'+(state.merchant?.id||'sem-negocio'),JSON.stringify(info||{})); }catch(e){}
+  try{
+    const key='retenlyMerchantInfo:'+(state.merchant?.id||'sem-negocio');
+    let current={}; try{ current=JSON.parse(localStorage.getItem(key)||'{}')||{}; }catch(e){}
+    localStorage.setItem(key,JSON.stringify({...current,...(info||{})}));
+  }catch(e){}
+}
+// Persiste catálogo/horário: cópia local sempre (vale já) + banco quando a
+// coluna da migração 013 existir; texto legado sincronizado para a IA e
+// webhooks antigos continuarem respondendo certo.
+async function persistCatalogAndHours(patch){
+  const m=state.merchant; if(!m) return;
+  const info=merchantReplyInfo();
+  const catalog=patch.catalog!==undefined?parseCatalog(patch.catalog):parseCatalog(info.catalog);
+  const opening=patch.opening_hours!==undefined?parseOpeningHours(patch.opening_hours):parseOpeningHours(info.opening_hours);
+  const legacy={
+    business_hours:formatOpeningHours(opening)||info.business_hours||'',
+    services_prices:catalog.length?catalog.map(x=>x.priceText?x.name+': '+x.priceText:x.name).join('\n'):(info.services_prices||''),
+  };
+  saveLocalMerchantInfo({catalog,opening_hours:opening,...legacy});
+  if(Object.prototype.hasOwnProperty.call(m,'catalog')) m.catalog=catalog;
+  if(Object.prototype.hasOwnProperty.call(m,'opening_hours')) m.opening_hours=opening;
+  m.business_hours=legacy.business_hours; m.services_prices=legacy.services_prices;
+  if(sb){
+    const row={};
+    if(Object.prototype.hasOwnProperty.call(m,'catalog')) row.catalog=catalog;
+    if(Object.prototype.hasOwnProperty.call(m,'opening_hours')) row.opening_hours=opening;
+    if(Object.prototype.hasOwnProperty.call(m,'business_hours')) row.business_hours=legacy.business_hours;
+    if(Object.prototype.hasOwnProperty.call(m,'services_prices')) row.services_prices=legacy.services_prices;
+    if(Object.keys(row).length){ try{ await sb.from('merchants').update(row).eq('id',m.id); }catch(e){} }
+  }
+}
+// --- Catálogo do comerciante: foto + preço + descrição ---
+let catalogDraft={id:'',name:'',price:'',description:'',photo:''};
+let catalogError='';
+function catalogItemText(item,contact){
+  const name=safeFirstName(contact?.name);
+  const oi=name?'Oi, '+name+'!':'Oi!';
+  const price=item.priceText||formatPriceCents(item.price_cents);
+  return oi+' Olha esse aqui: '+item.name+(price?' — '+price:'')+'.'+(item.description?' '+item.description:'')+' Quer que eu reserve pra você?';
+}
+// Enviar foto + valor: o wa.me não anexa imagem, então usa o compartilhar
+// do celular (escolhe o cliente no WhatsApp); sem suporte, baixa a foto e
+// abre a conversa com o texto pronto para anexar.
+async function shareCatalogItem(itemId,phone,contactName){
+  const item=merchantCatalog().find(x=>String(x.id)===String(itemId));
+  if(!item) return notify('Não encontrei esse item do catálogo. Atualize a página.');
+  const text=catalogItemText(item,{name:contactName||''});
+  if(item.photo){
+    try{
+      const blob=await (await fetch(item.photo)).blob();
+      const file=new File([blob],(searchNorm(item.name).replace(/ /g,'-')||'catalogo')+'.jpg',{type:blob.type||'image/jpeg'});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){
+        await navigator.share({files:[file],text});
+        return;
+      }
+    }catch(e){ if(e&&e.name==='AbortError') return; }
+    try{
+      const a=document.createElement('a'); a.href=item.photo;
+      a.download=(searchNorm(item.name).replace(/ /g,'-')||'catalogo')+'.jpg';
+      document.body.appendChild(a); a.click(); a.remove();
+      notify('Foto baixada. Abri o WhatsApp com o texto pronto — anexe a foto na conversa. 📷');
+    }catch(e){}
+  }
+  window.open(waLink(phone||'',text),'_blank');
+}
+function catalogPhotoButtonHtml(reply,contact){
+  const text=replyDisplayText(reply||{});
+  const found=text?findServicePrice(text,merchantServices()):null;
+  if(!found?.photo||!found.id) return '';
+  if(String(contact?.consent_status||'').toLowerCase()==='optout') return '';
+  return `<button type="button" class="secondary" onclick="shareCatalogItem('${esc(found.id)}','${esc(contact?.phone||'')}','${esc(safeFirstName(contact?.name))}')">📷 Foto + valor</button>`;
+}
+function resizeCatalogPhoto(file){
+  return new Promise((resolve,reject)=>{
+    const url=URL.createObjectURL(file); const img=new Image();
+    img.onload=()=>{
+      try{
+        const max=800;
+        const scale=Math.min(1,max/Math.max(img.naturalWidth||img.width,img.naturalHeight||img.height));
+        const w=Math.max(1,Math.round((img.naturalWidth||img.width)*scale));
+        const h=Math.max(1,Math.round((img.naturalHeight||img.height)*scale));
+        const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h;
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,w,h);
+        ctx.drawImage(img,0,0,w,h);
+        URL.revokeObjectURL(url);
+        resolve(canvas.toDataURL('image/jpeg',0.82));
+      }catch(e){ URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); reject(new Error('imagem inválida')); };
+    img.src=url;
+  });
+}
+async function handleCatalogPhoto(input){
+  const file=input?.files?.[0]; if(input) input.value='';
+  if(previewWriteBlocked()||!file) return;
+  if(!/^image\//.test(file.type||'')){ catalogError='Escolha uma foto da galeria para o item.'; render(); return; }
+  try{
+    syncCatalogDraftFromForm();
+    catalogDraft.photo=await resizeCatalogPhoto(file);
+    catalogError=''; render();
+    notify('Foto pronta! Confira e toque em Salvar item. 📷');
+  }catch(e){ catalogError='Não consegui usar essa foto. Tente outra imagem.'; render(); }
+}
+function syncCatalogDraftFromForm(){
+  const name=document.getElementById('catalogName');
+  if(!name) return;
+  catalogDraft.name=name.value;
+  catalogDraft.price=document.getElementById('catalogPrice')?.value||'';
+  catalogDraft.description=document.getElementById('catalogDescription')?.value||'';
+}
+// Regra do Bio: nome do serviço/produto com opções a partir de 3 letras,
+// lista própria tocável, busca sem acento/por partes; tocar preenche os
+// dados ligados (preço, descrição e foto). Nome livre continua possível.
+function catalogNameSuggestions(query){
+  const q=searchNorm(query); if(q.length<3) return [];
+  const fromCatalog=merchantCatalog().map(item=>({label:item.name,sub:[item.priceText,item.description].filter(Boolean).join(' · ')||'já está no seu catálogo',item}));
+  const lib=window.RetenlyServiceCycles;
+  const segmentServices=(lib&&typeof lib.listSegmentServices==='function')?lib.listSegmentServices(state.merchant?.segment||''):[];
+  const seen=new Set(fromCatalog.map(x=>searchNorm(x.label)));
+  const fromSegment=segmentServices.filter(n=>!seen.has(searchNorm(n))).map(n=>({label:n,sub:'serviço do seu segmento',item:null}));
+  return [...fromCatalog,...fromSegment].filter(x=>matchesSearch(q,x.label)).slice(0,8);
+}
+function catalogNameSearch(input){
+  catalogDraft.name=input.value;
+  const box=document.getElementById('catalogSuggestions'); if(!box) return;
+  const q=searchNorm(input.value);
+  if(q.length<3){ box.hidden=true; box.innerHTML=''; return; }
+  const options=catalogNameSuggestions(input.value);
+  if(!options.length){ box.hidden=true; box.innerHTML=''; return; }
+  box.innerHTML=options.map((opt,i)=>`<button type="button" class="client-suggestion" onclick="pickCatalogSuggestion(${i})"><span>${esc(opt.label)}<small>${esc(opt.sub)}</small></span></button>`).join('');
+  box.dataset.options=JSON.stringify(options.map(o=>o.item?o.item.id:''));
+  box.dataset.labels=JSON.stringify(options.map(o=>o.label));
+  box.hidden=false;
+}
+function pickCatalogSuggestion(index){
+  const box=document.getElementById('catalogSuggestions'); if(!box) return;
+  let ids=[],labels=[];
+  try{ ids=JSON.parse(box.dataset.options||'[]'); labels=JSON.parse(box.dataset.labels||'[]'); }catch(e){}
+  const item=ids[index]?merchantCatalog().find(x=>String(x.id)===String(ids[index])):null;
+  syncCatalogDraftFromForm();
+  if(item){
+    catalogDraft={id:item.id,name:item.name,price:item.price_cents!==null?(item.price_cents/100).toFixed(2).replace('.',','):'',description:item.description||'',photo:item.photo||''};
+  }else{
+    catalogDraft.name=labels[index]||catalogDraft.name;
+  }
+  catalogError=''; render();
+  setTimeout(()=>document.getElementById('catalogPrice')?.focus(),0);
+}
+function parsePriceInput(raw){
+  const text=String(raw||'').trim(); if(!text) return null;
+  const normalized=text.replace(/R\$/gi,'').trim().replace(/\./g,'').replace(',','.');
+  const value=Number(normalized);
+  if(!Number.isFinite(value)||value<0) return NaN;
+  return Math.round(value*100);
+}
+async function saveCatalogItem(event){
+  event.preventDefault(); if(previewWriteBlocked()) return;
+  syncCatalogDraftFromForm();
+  const name=String(catalogDraft.name||'').trim();
+  const cents=parsePriceInput(catalogDraft.price);
+  if(!name){ catalogError='Dê um nome ao serviço/produto (ex.: Corte degradê).'; render(); setTimeout(()=>document.getElementById('catalogName')?.focus(),0); return; }
+  if(Number.isNaN(cents)){ catalogError='Preço inválido. Use só números, ex.: 35,00 — ou deixe em branco.'; render(); setTimeout(()=>document.getElementById('catalogPrice')?.focus(),0); return; }
+  const items=merchantCatalog();
+  const item={id:catalogDraft.id||('item-'+Date.now().toString(36)),name,price_cents:cents,description:String(catalogDraft.description||'').trim(),photo:catalogDraft.photo||''};
+  const idx=items.findIndex(x=>String(x.id)===String(item.id));
+  if(idx>=0) items[idx]=item; else items.push(item);
+  await persistCatalogAndHours({catalog:items});
+  catalogDraft={id:'',name:'',price:'',description:'',photo:''}; catalogError='';
+  render();
+  notify('✅ '+name+' salvo no catálogo'+(item.photo?' com foto':'')+'. A resposta sugerida já usa esse valor.');
+}
+function editCatalogItem(id){
+  const item=merchantCatalog().find(x=>String(x.id)===String(id)); if(!item) return;
+  catalogDraft={id:item.id,name:item.name,price:item.price_cents!==null?(item.price_cents/100).toFixed(2).replace('.',','):'',description:item.description||'',photo:item.photo||''};
+  catalogError=''; render();
+  setTimeout(()=>document.getElementById('catalogName')?.scrollIntoView({behavior:'smooth',block:'center'}),0);
+}
+async function removeCatalogItem(id){
+  if(previewWriteBlocked()) return;
+  const item=merchantCatalog().find(x=>String(x.id)===String(id)); if(!item) return;
+  if(!confirm('Remover "'+item.name+'" do catálogo?')) return;
+  await persistCatalogAndHours({catalog:merchantCatalog().filter(x=>String(x.id)!==String(id))});
+  if(String(catalogDraft.id)===String(id)) catalogDraft={id:'',name:'',price:'',description:'',photo:''};
+  render(); notify('Item removido do catálogo.');
+}
+function catalogSettingsHtml(){
+  const items=merchantCatalog();
+  const cards=items.map(item=>`<div class="catalog-item">${item.photo?`<img src="${esc(item.photo)}" alt="Foto de ${esc(item.name)}">`:'<div class="catalog-no-photo" aria-hidden="true">🛍️</div>'}<div class="catalog-body"><div class="catalog-name">${esc(item.name)}</div>${item.priceText?`<div class="catalog-price">${esc(item.priceText)}</div>`:''}${item.description?`<p class="catalog-desc">${esc(item.description)}</p>`:''}<div class="compact-actions"><button type="button" class="secondary" onclick="shareCatalogItem('${esc(item.id)}','','')">📷 Foto + valor</button><button type="button" class="secondary" onclick="editCatalogItem('${esc(item.id)}')">Editar</button><button type="button" class="secondary" onclick="removeCatalogItem('${esc(item.id)}')">Remover</button></div></div></div>`).join('');
+  return `<div class="card" style="margin-top:16px"><h2>🛍️ Catálogo — serviços/produtos com foto e preço</h2>
+  <p class="muted">Cadastre com foto, valor e descrição. Quando o cliente perguntar o preço, a resposta sugerida usa daqui — e você pode mandar a <strong>foto + valor</strong> no WhatsApp com um toque.</p>
+  ${items.length?`<div class="catalog-grid">${cards}</div>`:'<p class="muted">Nenhum item ainda. Adicione o primeiro abaixo 👇</p>'}
+  <form onsubmit="saveCatalogItem(event)">
+    <div class="client-picker" onfocusout="setTimeout(()=>{const b=document.getElementById('catalogSuggestions');if(b&&!document.querySelector('.catalog-picker:focus-within'))b.hidden=true;},120)">
+    <label>Nome do serviço/produto<input id="catalogName" class="catalog-picker" value="${esc(catalogDraft.name)}" placeholder="Ex.: Corte degradê" autocomplete="off" oninput="catalogNameSearch(this)"></label>
+    <div class="client-suggestions" id="catalogSuggestions" hidden></div>
+    <span class="client-picker-hint">Digite 3 letras e toque numa opção para preencher preço/descrição/foto — ou escreva um nome novo.</span></div>
+    <label>Preço (R$)<input id="catalogPrice" value="${esc(catalogDraft.price)}" placeholder="Ex.: 35,00" inputmode="decimal"></label>
+    <label>Descrição<textarea id="catalogDescription" rows="2" placeholder="Ex.: Degradê na máquina e tesoura, com acabamento.">${esc(catalogDraft.description)}</textarea></label>
+    ${catalogDraft.photo?`<img class="catalog-photo-preview" src="${esc(catalogDraft.photo)}" alt="Foto do item">`:''}
+    <div class="row"><label class="btn secondary" for="catalogPhotoInput" onclick="return !previewWriteBlocked()">${catalogDraft.photo?'Trocar foto':'📷 Adicionar foto'}</label>
+    <input class="logo-file-input" id="catalogPhotoInput" type="file" accept="image/*" onchange="handleCatalogPhoto(this)">
+    ${catalogDraft.photo?'<button type="button" class="secondary" onclick="syncCatalogDraftFromForm();catalogDraft.photo=\'\';render()">Remover foto</button>':''}</div>
+    ${catalogError?`<span class="field-error" role="alert">${esc(catalogError)}</span>`:''}
+    <button type="submit" style="margin-top:12px">${catalogDraft.id?'Salvar alterações do item':'Adicionar ao catálogo'}</button>
+    ${catalogDraft.id?'<button type="button" class="secondary" onclick="catalogDraft={id:\'\',name:\'\',price:\'\',description:\'\',photo:\'\'};catalogError=\'\';render()">Cancelar edição</button>':''}
+  </form></div>`;
+}
+function openingHoursSettingsHtml(){
+  const saved=parseOpeningHours(merchantReplyInfo().opening_hours);
+  const order=[1,2,3,4,5,6,0];
+  const rows=order.map(day=>{
+    const entry=saved.find(d=>d.day===day)||{day,open:'09:00',close:'19:00',closed:day===0};
+    const label=WEEKDAY_NAMES[day].charAt(0).toUpperCase()+WEEKDAY_NAMES[day].slice(1);
+    return `<div class="hours-row"><span class="hours-day">${label}</span>
+    <input type="time" name="hours_open_${day}" value="${esc(entry.open||'09:00')}" ${entry.closed?'disabled':''} aria-label="Abre ${label}">
+    <label class="hours-closed"><input type="checkbox" name="hours_closed_${day}" ${entry.closed?'checked':''} onchange="toggleHoursDay(${day},this.checked)"> folga</label>
+    <input type="time" name="hours_close_${day}" value="${esc(entry.close||'19:00')}" ${entry.closed?'disabled':''} aria-label="Fecha ${label}"></div>`;
+  }).join('');
+  const summary=formatOpeningHours(saved);
+  return `<div class="hours-grid">${rows}</div>
+  ${summary?`<p class="muted">Como a IA enxerga: <strong>${esc(summary)}</strong></p>`:'<p class="muted">Marque os dias de folga e os horários. A IA responde “abre amanhã?” com o dia certo, sem inventar.</p>'}`;
+}
+function toggleHoursDay(day,closed){
+  document.querySelectorAll('[name="hours_open_'+day+'"],[name="hours_close_'+day+'"]').forEach(el=>{ el.disabled=closed; });
+}
+function readOpeningHoursForm(form){
+  const f=new FormData(form);
+  return [0,1,2,3,4,5,6].map(day=>({
+    day,
+    open:String(f.get('hours_open_'+day)||''),
+    close:String(f.get('hours_close_'+day)||''),
+    closed:f.get('hours_closed_'+day)==='on',
+  }));
 }
 function parseServicePrices(raw){
   return String(raw||'').split(/\n|;/).map(l=>l.trim()).filter(Boolean).map(line=>{
@@ -710,11 +1022,21 @@ function suggestedReply(intent, contact, questionText){
   const link=m.booking_url?` ${copy.linkLabel}: ${m.booking_url}`:'';
   const text=String(questionText||'');
   const topic=text?replyTopic(text,intent):(intent==='preco'?'preco':null);
-  const services=parseServicePrices(m.services_prices);
+  const services=merchantServices();
   const confirmFirst=what=>`⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
   if(topic==='horario'){
-    if(!m.business_hours) return confirmFirst('o horário de funcionamento');
-    return `${oi} Nosso horário de funcionamento é: ${m.business_hours}. ${copy.cta}${link}`;
+    const structured=parseOpeningHours(m.opening_hours);
+    const hoursText=formatOpeningHours(m.opening_hours)||m.business_hours;
+    if(!hoursText) return confirmFirst('o horário de funcionamento');
+    const asked=structured.length?askedWeekday(text,new Date()):null;
+    if(asked){
+      const entry=structured.find(d=>d.day===asked.day);
+      const when=(asked.label==='hoje'||asked.label==='amanhã')?asked.label+' ('+WEEKDAY_NAMES[asked.day]+')':asked.label;
+      const cap=when.charAt(0).toUpperCase()+when.slice(1);
+      if(entry&&!entry.closed&&entry.open) return `${oi} ${cap} a gente abre sim: das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}. ${copy.cta}${link}`;
+      if(entry?.closed) return `${oi} ${cap} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${copy.cta}${link}`;
+    }
+    return `${oi} Nosso horário de funcionamento é: ${hoursText}. ${copy.cta}${link}`;
   }
   if(topic==='endereco'){
     if(!String(m.address||'').trim()) return confirmFirst('o endereço');
@@ -726,8 +1048,10 @@ function suggestedReply(intent, contact, questionText){
   }
   if(topic==='preco'||topic==='servico'){
     const found=text?findServicePrice(text,services):null;
-    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}. ${copy.cta}${link}`;
-    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}. ${copy.cta}${link}`;
+    const desc=found?.description?' '+found.description:'';
+    const foto=found?.photo?' Te mando a foto dele aqui pra você ver 👇':'';
+    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}.${desc}${foto} ${copy.cta}${link}`;
+    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}.${desc}${foto} ${copy.cta}${link}`;
     if(services.length&&topic==='preco') return `${oi} Te passo os valores certinhos: ${services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ')}. ${copy.cta}${link}`;
     return confirmFirst(topic==='preco'?'os serviços e preços':'a lista de serviços');
   }
@@ -5050,7 +5374,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -5179,7 +5503,7 @@ function repliesView(){
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -5371,6 +5695,10 @@ function tutorialHtml(){
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
   ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, marcar “Atendido / venda” ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
   <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
+  ${topic('🛍️ Catálogo com foto e horário de funcionamento',`<p>Em <strong>⚙️ → Meu negócio</strong> você cadastra seu <strong>horário de cada dia e suas folgas</strong> e seu <strong>catálogo</strong>: serviço/produto com <strong>foto, preço e descrição</strong>.</p><ul>
+    <li>Cliente perguntou <strong>“abre amanhã?”</strong>: a resposta sugerida usa o dia certo — se amanhã é sua folga, ela diz isso, sem inventar.</li>
+    <li>Cliente perguntou <strong>o valor</strong>: a resposta usa o preço e a descrição do catálogo.</li>
+    <li>Botão <strong>📷 Foto + valor</strong>: manda a foto do serviço com o valor junto no WhatsApp — no catálogo ou direto na resposta do cliente.</li></ul>`)}
   ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<div data-install-ui>${installUiHtml()}</div><ol>
     <li><strong>Instale o Retenly</strong> pelo botão acima: no Android é um toque; no iPhone são 3 toques (Compartilhar → Adicionar à Tela de Início → Adicionar). Depois abra sempre pelo ícone do Retenly.</li>
     <li>Entre na sua conta e vá em <strong>⚙️ → Notificações</strong>.</li>
@@ -6224,16 +6552,15 @@ function businessSettingsHtml(){
   <label>Pedido automático de avaliação<select name="google_review_auto"><option value="sim" ${googleReviewAutoEnabled()?'selected':''}>Ativado — programar para o dia seguinte à venda/serviço confirmado</option><option value="nao" ${googleReviewAutoEnabled()?'':'selected'}>Desativado — não programar sozinho</option></select></label>
   <label>Link de avaliação do Google<input name="google_review_url" type="url" inputmode="url" placeholder="Ex.: https://g.page/r/.../review" value="${esc(m.google_review_url||'')}"></label>
   <p class="muted">Ao confirmar serviço/venda com valor, o Retenly programa a chamada ⭐ para amanhã, com mensagem pronta editável em Clientes → Chamadas programadas. Sem o link, a mensagem pede a avaliação sem levar direto à página do Google.</p></div></details>
-  <details class="fold" open><summary>🕐 Horário e preços (a resposta sugerida usa daqui)</summary><div style="margin-top:10px">
-  <label>Horário de funcionamento<input name="business_hours" placeholder="Ex.: Seg a sáb, 9h às 19h · domingo fechado" value="${esc(merchantReplyInfo().business_hours)}"></label>
-  <label>Serviços e preços (um por linha)<textarea name="services_prices" rows="4" placeholder="Ex.:&#10;Corte: R$ 35,00&#10;Barba: R$ 25,00&#10;Corte + barba: R$ 50,00">${esc(merchantReplyInfo().services_prices)}</textarea></label>
-  <p class="muted">Quando o cliente perguntar “abre amanhã?” ou “quanto é o corte?”, a resposta sugerida usa exatamente o que estiver aqui. Sem cadastro, o Retenly pede sua confirmação em vez de inventar.</p></div></details>
+  <details class="fold" open><summary>🕐 Horário de funcionamento e folgas</summary><div style="margin-top:10px">
+  ${openingHoursSettingsHtml()}
+  <p class="muted">Quando o cliente perguntar “abre amanhã?”, a resposta usa o dia certo daqui — inclusive sua folga. Sem cadastro, o Retenly pede sua confirmação em vez de inventar. Toque em <strong>Salvar</strong> abaixo para guardar o horário.</p></div></details>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
   <details class="fold"><summary>Sinal Pix opcional</summary><div style="margin-top:10px"><label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
   <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
-  <button style="margin-top:14px">Salvar</button></form>`;
+  <button style="margin-top:14px">Salvar</button></form>${catalogSettingsHtml()}`;
 }
 function settingsView(){
   const m=state.merchant;
@@ -6263,9 +6590,18 @@ function settingsView(){
   </nav>`;
 }
 async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
-  // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.
-  const merchantInfo={business_hours:String(f.get('business_hours')||'').trim(),services_prices:String(f.get('services_prices')||'').trim()};
+  // Horário estruturado do formulário; texto legado derivado dele e do
+  // catálogo. Só grava no banco quando a coluna opcional já existe; antes
+  // disso vale a cópia local por negócio.
+  const openingHours=readOpeningHoursForm(e.target);
+  const catalogNow=merchantCatalog();
+  const merchantInfo={
+    opening_hours:openingHours,
+    business_hours:formatOpeningHours(openingHours),
+    services_prices:catalogNow.length?catalogNow.map(x=>x.priceText?x.name+': '+x.priceText:x.name).join('\n'):merchantReplyInfo().services_prices,
+  };
   saveLocalMerchantInfo(merchantInfo);
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'opening_hours'))row.opening_hours=openingHours;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'business_hours'))row.business_hours=merchantInfo.business_hours;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'services_prices'))row.services_prices=merchantInfo.services_prices;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'whatsapp_app'))row.whatsapp_app=whatsappApp;

@@ -253,3 +253,65 @@ const guarded = await generateSuggestedReply(
 );
 assert.equal(guarded.source, "rules");
 assert.doesNotMatch(guarded.text, /99|8h/);
+
+// --- Catálogo com foto + horário estruturado (Bio 16/12/2026) ---
+import { parseCatalog, merchantServices, parseOpeningHours, formatOpeningHours, askedWeekday } from "../supabase/functions/_shared/classify.ts";
+
+const catalogo = [
+  { id: "c1", name: "Corte degradê", price_cents: 4000, description: "Degradê na máquina e tesoura, com acabamento.", photo: "data:image/jpeg;base64,xxx" },
+  { id: "c2", name: "Barba desenhada", price_cents: 3000, description: "", photo: "" },
+  { id: "c3", name: "", price_cents: 1000 },
+];
+assert.equal(parseCatalog(catalogo).length, 2);
+assert.equal(parseCatalog(JSON.stringify(catalogo))[0].priceText, "R$ 40,00");
+assert.deepEqual(parseCatalog("lixo"), []);
+// Catálogo primeiro; legado fora do catálogo continua valendo.
+const servicos = merchantServices({ catalog: catalogo, services_prices: "Corte degradê: R$ 35,00\nSobrancelha: R$ 15,00" });
+assert.equal(servicos[0].priceText, "R$ 40,00");
+assert.ok(servicos.some((s) => s.name === "Sobrancelha"));
+
+const semana = [1,2,3,4,5,6].map((day) => ({ day, open: "09:00", close: "19:00", closed: false }))
+  .concat([{ day: 0, open: "", close: "", closed: true }]);
+assert.equal(parseOpeningHours(semana).length, 7);
+assert.equal(formatOpeningHours(semana), "seg a sáb, 9h às 19h · domingo fechado");
+assert.equal(formatOpeningHours([{ day: 1, open: "08:30", close: "18:00", closed: false }]), "seg, 8h30 às 18h");
+
+// "Abre amanhã?" responde o dia certo: sábado abre, domingo é folga.
+const sexta = new Date(2026, 11, 18, 10, 0); // 18/12/2026 é sexta
+const sabado = new Date(2026, 11, 19, 10, 0);
+const comHorario = { segment: "Barbearia", opening_hours: semana, catalog: catalogo };
+assert.match(
+  suggestedReplyFor({ text: "Abre amanhã?", intent: "duvida", merchant: comHorario, contact: {}, now: sexta }),
+  /Amanhã \(sábado\) a gente abre sim: das 9h às 19h/,
+);
+assert.match(
+  suggestedReplyFor({ text: "Abre amanhã?", intent: "duvida", merchant: comHorario, contact: {}, now: sabado }),
+  /Amanhã \(domingo\) é nossa folga/,
+);
+assert.match(
+  suggestedReplyFor({ text: "vocês abrem domingo?", intent: "duvida", merchant: comHorario, contact: {}, now: sexta }),
+  /Domingo é nossa folga/,
+);
+assert.equal(askedWeekday("que horas abre hoje?", sexta).label, "hoje");
+
+// Preço vem do catálogo, com descrição e aviso da foto.
+const precoCatalogo = suggestedReplyFor({ text: "quanto é o corte degradê?", intent: "preco", merchant: comHorario, contact: { name: "Maria" } });
+assert.match(precoCatalogo, /Corte degradê é R\$ 40,00/);
+assert.match(precoCatalogo, /Degradê na máquina/);
+assert.match(precoCatalogo, /Te mando a foto/);
+
+// IA recebe catálogo + horário estruturado no contexto (sem a foto em si).
+let catalogContext = "";
+const aiCatalog = async (url, init) => {
+  catalogContext = JSON.parse(init.body).messages[0].content;
+  return { ok: true, json: async () => ({ choices: [{ message: { content: "Oi! Consigo te ajudar sim." } }] }) };
+};
+await generateSuggestedReply(
+  { text: "consegue me ajudar com uma coisa?", intent: "duvida", merchant: comHorario, contact: {} },
+  { apiKey: "chave-de-teste", fetchFn: aiCatalog },
+);
+assert.match(catalogContext, /Corte degradê: R\$ 40,00/);
+assert.match(catalogContext, /tem foto no catálogo/);
+assert.match(catalogContext, /seg a sáb, 9h às 19h · domingo fechado/);
+assert.doesNotMatch(catalogContext, /base64/);
+console.log("classify: catálogo + horário estruturado ok");

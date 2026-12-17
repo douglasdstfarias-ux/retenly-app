@@ -400,6 +400,10 @@ export interface MerchantReplyContext {
   pix_enabled?: boolean | null;
   pix_key?: string | null;
   pix_amount_cents?: number | null;
+  // Sinal Pix nos dois formatos (Bio 16/12/2026): 'fixed' = valor em R$,
+  // 'percent' = porcentagem do valor do serviço/agendamento.
+  pix_deposit_type?: string | null;
+  pix_deposit_percent?: number | string | null;
 }
 
 export interface ContactReplyContext {
@@ -437,7 +441,7 @@ function greet(contact?: ContactReplyContext | null): string {
   return name ? `Oi, ${name}!` : "Oi!";
 }
 
-export interface ServicePrice { name: string; priceText: string | null; line: string }
+export interface ServicePrice { name: string; priceText: string | null; price_cents: number | null; line: string }
 
 // "Corte: R$ 35,00" / "Barba - 25" / "Progressiva" (sem preço) por linha.
 export function parseServicePrices(raw?: string | null): ServicePrice[] {
@@ -455,7 +459,10 @@ export function parseServicePrices(raw?: string | null): ServicePrice[] {
         .replace(/\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i, "")
         .replace(/[:\-–—=]+\s*$/, "")
         .trim();
-      return { name: name || line, priceText, line };
+      const price_cents = priceText
+        ? Math.round(Number(priceText.replace(/R\$\s*/, "").replace(/\./g, "").replace(",", ".")) * 100)
+        : null;
+      return { name: name || line, priceText, price_cents: Number.isFinite(price_cents as number) ? price_cents : null, line };
     })
     .filter((s) => s.name);
 }
@@ -569,13 +576,63 @@ export function parseCatalog(raw: unknown): CatalogItem[] {
 // estejam no catálogo entram depois (nada do cadastro antigo se perde).
 export function merchantServices(merchant: MerchantReplyContext): (ServicePrice & { description?: string; photo?: string })[] {
   const catalog = parseCatalog(merchant.catalog).map((item) => ({
-    name: item.name, priceText: item.priceText, line: item.name,
+    name: item.name, priceText: item.priceText, price_cents: item.price_cents, line: item.name,
     description: item.description, photo: item.photo,
   }));
   const seen = new Set(catalog.map((c) => normalizeText(c.name)));
   const legacy = parseServicePrices(merchant.services_prices)
     .filter((s) => !seen.has(normalizeText(s.name)));
   return [...catalog, ...legacy];
+}
+
+// --- Sinal Pix: valor fixo (R$) ou porcentagem do serviço -----------------
+// Os dois formatos ficam salvos; vale o selecionado em Meu negócio.
+// Porcentagem sem preço conhecido cita só o % — nunca inventa o valor.
+export function pixDepositPercent(merchant: MerchantReplyContext): number | null {
+  const raw = merchant.pix_deposit_percent;
+  const value = typeof raw === "string" ? Number(raw.replace(",", ".")) : Number(raw);
+  if (!Number.isFinite(value) || value <= 0 || value > 100) return null;
+  return value;
+}
+
+export function pixDepositAmountCents(
+  merchant: MerchantReplyContext,
+  servicePriceCents?: number | null,
+): number | null {
+  if (merchant.pix_deposit_type === "percent") {
+    const percent = pixDepositPercent(merchant);
+    const price = Number(servicePriceCents);
+    if (!percent || !Number.isFinite(price) || price <= 0) return null;
+    return Math.round(price * percent / 100);
+  }
+  const fixed = Math.round(Number(merchant.pix_amount_cents));
+  return Number.isFinite(fixed) && fixed > 0 ? fixed : null;
+}
+
+function percentLabel(percent: number): string {
+  return `${String(percent).replace(".", ",")}%`;
+}
+
+// Frase pronta para a resposta sugerida ('' quando o sinal está desligado,
+// sem chave, ou sem valor válido no formato escolhido).
+export function pixDepositText(
+  merchant: MerchantReplyContext,
+  servicePriceCents?: number | null,
+): string {
+  if (!merchant.pix_enabled || !String(merchant.pix_key || "").trim()) return "";
+  const key = String(merchant.pix_key).trim();
+  if (merchant.pix_deposit_type === "percent") {
+    const percent = pixDepositPercent(merchant);
+    if (!percent) return "";
+    const amount = pixDepositAmountCents(merchant, servicePriceCents);
+    if (amount !== null) {
+      return ` Para segurar seu horário, peço um sinal Pix de ${formatPriceCents(amount)} (${percentLabel(percent)} de ${formatPriceCents(Number(servicePriceCents))}) na chave ${key}.`;
+    }
+    return ` Para segurar seu horário, peço um sinal Pix de ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
+  }
+  const amount = pixDepositAmountCents(merchant, servicePriceCents);
+  if (amount === null) return "";
+  return ` Para segurar seu horário, peço um sinal Pix de ${formatPriceCents(amount)} na chave ${key}.`;
 }
 
 export interface OpeningDay { day: number; open: string; close: string; closed: boolean }
@@ -696,7 +753,8 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
   if (topic === "pagamento") {
     const t = normalizeText(input.text);
     if (/\bpix\b/.test(t) && merchant.pix_enabled && merchant.pix_key) {
-      return `${oi} Aceitamos Pix sim, na chave ${merchant.pix_key}. ${segmentCta(merchant.segment)}${link}`;
+      const found = findServicePrice(input.text, services);
+      return `${oi} Aceitamos Pix sim, na chave ${merchant.pix_key}.${pixDepositText(merchant, found?.price_cents)} ${segmentCta(merchant.segment)}${link}`;
     }
     return confirmFirst("as formas de pagamento aceitas");
   }
@@ -705,15 +763,16 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
       (ServicePrice & { description?: string; photo?: string }) | null;
     const desc = found?.description ? ` ${found.description}` : "";
     const foto = found?.photo ? " Te mando a foto dele aqui pra você ver 👇" : "";
+    const sinal = pixDepositText(merchant, found?.price_cents);
     if (found && topic === "servico") {
-      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}.${desc}${foto} ${segmentCta(merchant.segment)}${link}`;
+      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}.${desc}${foto}${sinal} ${segmentCta(merchant.segment)}${link}`;
     }
     if (found?.priceText) {
-      return `${oi} ${found.name} é ${found.priceText}.${desc}${foto} ${segmentCta(merchant.segment)}${link}`;
+      return `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${segmentCta(merchant.segment)}${link}`;
     }
     if (services.length && topic === "preco") {
       const list = services.map((s) => s.priceText ? `${s.name}: ${s.priceText}` : s.name).join("; ");
-      return `${oi} Te passo os valores certinhos: ${list}. ${segmentCta(merchant.segment)}${link}`;
+      return `${oi} Te passo os valores certinhos: ${list}.${pixDepositText(merchant)} ${segmentCta(merchant.segment)}${link}`;
     }
     return confirmFirst(topic === "preco" ? "os serviços e preços" : "a lista de serviços");
   }
@@ -722,8 +781,11 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
   const voc = name ? `, ${name}` : "";
   const lastService = String(contact.last_service || "").trim();
   switch (intent) {
-    case "quer_agendar":
-      return `${name ? `Boa${voc}!` : "Boa!"} ${segmentCta(merchant.segment)} Me diz o melhor dia e horário.${lastService ? ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?` : ""}${link}`;
+    case "quer_agendar": {
+      const found = findServicePrice(input.text, services) ||
+        (lastService ? findServicePrice(lastService, services) : null);
+      return `${name ? `Boa${voc}!` : "Boa!"} ${segmentCta(merchant.segment)} Me diz o melhor dia e horário.${lastService ? ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?` : ""}${pixDepositText(merchant, found?.price_cents)}${link}`;
+    }
     case "saudacao":
       return `${oi} Tudo bem? ${segmentCta(merchant.segment)}${link}`;
     case "nao_agora":
@@ -770,8 +832,11 @@ export async function generateSuggestedReply(
       : "Horário de funcionamento: NÃO cadastrado",
     merchant.address ? `Endereço cadastrado: ${merchant.address}` : "Endereço: NÃO cadastrado",
     merchantServices(merchant).length
-      ? `Catálogo de serviços/produtos cadastrados:\n${merchantServices(merchant).map((s) => `- ${s.name}${s.priceText ? `: ${s.priceText}` : ""}${s.description ? ` — ${s.description}` : ""}${s.photo ? " (tem foto no catálogo)" : ""}`).join("\n")}`
+      ? `Catálogo de serviços/produtos cadastrados:\n${merchantServices(merchant).map((s) => { const dep = pixDepositAmountCents(merchant, s.price_cents); return `- ${s.name}${s.priceText ? `: ${s.priceText}` : ""}${s.description ? ` — ${s.description}` : ""}${s.photo ? " (tem foto no catálogo)" : ""}${dep !== null && merchant.pix_enabled ? ` (sinal Pix calculado: ${formatPriceCents(dep)})` : ""}`; }).join("\n")}`
       : "Catálogo de serviços/produtos: NÃO cadastrado",
+    merchant.pix_enabled && merchant.pix_key
+      ? `Sinal Pix cadastrado: ${merchant.pix_deposit_type === "percent" && pixDepositPercent(merchant) ? `${percentLabel(pixDepositPercent(merchant) as number)} do valor do serviço` : formatPriceCents(pixDepositAmountCents(merchant)) || "valor não cadastrado"}, chave ${merchant.pix_key}. Cite o sinal calculado do catálogo; sem preço conhecido, cite só a porcentagem — nunca invente o valor.`
+      : "Sinal Pix: NÃO cadastrado (não peça sinal).",
     merchant.booking_url ? `Link de agendamento: ${merchant.booking_url}` : "",
     input.contact?.last_service ? `Último serviço do cliente: ${input.contact.last_service}` : "",
     ...(input.history || []).slice(0, 3).map((h) => `Mensagem anterior do cliente: ${h}`),

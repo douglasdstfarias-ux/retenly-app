@@ -199,11 +199,21 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .logo-actions{display:flex;flex-direction:column;gap:8px;align-items:stretch}
 .logo-actions .btn,.logo-actions button{margin:0;min-height:48px}
 .logo-file-input{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
-.hours-grid{display:grid;gap:8px;margin:10px 0}.hours-row{display:grid;grid-template-columns:92px 1fr auto 1fr;gap:8px;align-items:center}
-.hours-row .hours-day{font-weight:800}.hours-row input[type=time]{margin:0;min-height:48px}
-.hours-row .hours-closed{display:flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap}
-.hours-row .hours-closed input{width:22px;height:22px;margin:0}
-@media(max-width:520px){.hours-row{grid-template-columns:74px 1fr auto 1fr;gap:6px}}
+.hours-grid{display:grid;gap:8px;margin:10px 0;width:100%;max-width:100%}
+.hours-row{display:grid;grid-template-columns:minmax(0,64px) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center;width:100%;max-width:100%}
+.hours-row .hours-day{font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hours-row .hours-time{margin:0;min-width:0}.hours-row .hours-time span{display:none}
+.hours-row input[type=time]{margin:0;min-height:48px;width:100%;min-width:0;max-width:100%;padding:8px 6px}
+.hours-row .hours-closed{display:flex;align-items:center;gap:6px;font-weight:700;white-space:nowrap;margin:0}
+.hours-row .hours-closed input{width:22px;height:22px;min-height:22px;margin:0;flex:none}
+@media(max-width:520px){
+.hours-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"day closed" "open close";gap:6px 8px;padding:8px 0;border-bottom:1px dashed var(--line)}
+.hours-row:last-child{border-bottom:0}
+.hours-row .hours-day{grid-area:day}.hours-row .hours-closed{grid-area:closed;justify-self:end}
+.hours-row .hours-open{grid-area:open}.hours-row .hours-close{grid-area:close}
+.hours-row .hours-time span{display:block;font-size:.78rem;color:var(--muted);font-weight:700;margin-bottom:2px}
+.hours-row input[type=time]{padding:8px 4px;font-size:.95rem}
+}
 .catalog-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:12px 0}
 .catalog-item{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:var(--surface)}
 .catalog-item img{width:100%;height:120px;object-fit:cover;display:block;background:var(--surface2)}
@@ -282,7 +292,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.48";
+window.RETENLY_VERSION = "20261216.49";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -683,6 +693,8 @@ function merchantReplyInfo(){
   return {...m,
     business_hours:String(m.business_hours||local.business_hours||'').trim(),
     services_prices:String(m.services_prices||local.services_prices||'').trim(),
+    pix_deposit_type:(m.pix_deposit_type==='percent'||m.pix_deposit_type==='fixed')?m.pix_deposit_type:(local.pix_deposit_type==='percent'?'percent':'fixed'),
+    pix_deposit_percent:(m.pix_deposit_percent!==null&&m.pix_deposit_percent!==undefined)?m.pix_deposit_percent:(local.pix_deposit_percent??null),
     catalog,opening_hours:opening};
 }
 // --- Catálogo com foto + horário estruturado (Bio 16/12/2026) ---
@@ -705,7 +717,7 @@ function parseCatalog(raw){
 function merchantCatalog(){ return parseCatalog(merchantReplyInfo().catalog); }
 function merchantServices(){
   const m=merchantReplyInfo();
-  const catalog=parseCatalog(m.catalog).map(item=>({name:item.name,priceText:item.priceText,description:item.description,photo:item.photo,id:item.id}));
+  const catalog=parseCatalog(m.catalog).map(item=>({name:item.name,priceText:item.priceText,price_cents:item.price_cents,description:item.description,photo:item.photo,id:item.id}));
   const seen=new Set(catalog.map(c=>searchNorm(c.name)));
   const legacy=parseServicePrices(m.services_prices).filter(x=>!seen.has(searchNorm(x.name)));
   return [...catalog,...legacy];
@@ -963,10 +975,11 @@ function openingHoursSettingsHtml(){
   const rows=order.map(day=>{
     const entry=saved.find(d=>d.day===day)||{day,open:'09:00',close:'19:00',closed:day===0};
     const label=WEEKDAY_NAMES[day].charAt(0).toUpperCase()+WEEKDAY_NAMES[day].slice(1);
-    return `<div class="hours-row"><span class="hours-day">${label}</span>
-    <input type="time" name="hours_open_${day}" value="${esc(entry.open||'09:00')}" ${entry.closed?'disabled':''} aria-label="Abre ${label}">
-    <label class="hours-closed"><input type="checkbox" name="hours_closed_${day}" ${entry.closed?'checked':''} onchange="toggleHoursDay(${day},this.checked)"> folga</label>
-    <input type="time" name="hours_close_${day}" value="${esc(entry.close||'19:00')}" ${entry.closed?'disabled':''} aria-label="Fecha ${label}"></div>`;
+    const short=WEEKDAY_SHORT[day].charAt(0).toUpperCase()+WEEKDAY_SHORT[day].slice(1);
+    return `<div class="hours-row"><span class="hours-day" title="${label}">${short}</span>
+    <label class="hours-time hours-open"><span>abre</span><input type="time" name="hours_open_${day}" value="${esc(entry.open||'09:00')}" ${entry.closed?'disabled':''} aria-label="Abre ${label}"></label>
+    <label class="hours-time hours-close"><span>fecha</span><input type="time" name="hours_close_${day}" value="${esc(entry.close||'19:00')}" ${entry.closed?'disabled':''} aria-label="Fecha ${label}"></label>
+    <label class="hours-closed"><input type="checkbox" name="hours_closed_${day}" ${entry.closed?'checked':''} onchange="toggleHoursDay(${day},this.checked)"> folga</label></div>`;
   }).join('');
   const summary=formatOpeningHours(saved);
   return `<div class="hours-grid">${rows}</div>
@@ -989,7 +1002,8 @@ function parseServicePrices(raw){
     const money=line.match(/R\$\s*[\d.,]+|\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i);
     const priceText=money?(money[0].toUpperCase().startsWith('R$')?money[0].replace(/\s+/,' '):'R$ '+money[0].replace(/\s*reais$/i,'').trim()):null;
     const name=line.replace(/R\$\s*[\d.,]+/i,'').replace(/\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i,'').replace(/[:\-–—=]+\s*$/,'').trim();
-    return {name:name||line,priceText};
+    const cents=priceText?Math.round(Number(priceText.replace(/R\$\s*/,'').replace(/\./g,'').replace(',','.'))*100):null;
+    return {name:name||line,priceText,price_cents:Number.isFinite(cents)?cents:null};
   }).filter(x=>x.name);
 }
 const SERVICE_STOP=new Set('quanto custa fica sai cobra valor preco precos qual quais voces voce vc faz fazem tem ai o a os as de do da dos das pra para por um uma e ou que se me passa manda diz fala tabela desconto promocao orcamento servico servicos'.split(' '));
@@ -1012,6 +1026,56 @@ function replyTopic(text,intent){
   if(intent==='preco'||PRECO_FORTE.test(t)) return 'preco';
   if(/\b(voces|voce|vc) (faz|fazem|tem|trabalha|trabalham|atende|atendem)\b/.test(t)) return 'servico';
   return null;
+}
+// Sinal Pix nos dois formatos (Bio 16/12/2026): valor fixo (R$) ou
+// porcentagem do serviço/agendamento. Os dois ficam salvos; vale o
+// selecionado. Paridade com supabase/functions/_shared/classify.ts.
+function pixDepositPercentValue(m){
+  const raw=m?.pix_deposit_percent;
+  const value=typeof raw==='string'?Number(raw.replace(',','.')):Number(raw);
+  return (Number.isFinite(value)&&value>0&&value<=100)?value:null;
+}
+function pixDepositAmountCents(m,servicePriceCents){
+  if(m?.pix_deposit_type==='percent'){
+    const percent=pixDepositPercentValue(m); const price=Number(servicePriceCents);
+    if(!percent||!Number.isFinite(price)||price<=0) return null;
+    return Math.round(price*percent/100);
+  }
+  const fixed=Math.round(Number(m?.pix_amount_cents));
+  return (Number.isFinite(fixed)&&fixed>0)?fixed:null;
+}
+function percentLabel(percent){ return String(percent).replace('.',',')+'%'; }
+function pixDepositText(m,servicePriceCents){
+  if(!m?.pix_enabled||!String(m.pix_key||'').trim()) return '';
+  const key=String(m.pix_key).trim();
+  if(m.pix_deposit_type==='percent'){
+    const percent=pixDepositPercentValue(m); if(!percent) return '';
+    const amount=pixDepositAmountCents(m,servicePriceCents);
+    if(amount!==null) return ` Para segurar seu horário, peço um sinal Pix de ${money(amount)} (${percentLabel(percent)} de ${money(Number(servicePriceCents))}) na chave ${key}.`;
+    return ` Para segurar seu horário, peço um sinal Pix de ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
+  }
+  const amount=pixDepositAmountCents(m,servicePriceCents);
+  if(amount===null) return '';
+  return ` Para segurar seu horário, peço um sinal Pix de ${money(amount)} na chave ${key}.`;
+}
+// Linha do sinal para o formulário/lista de agendamento (valor previsto).
+function pixDepositHintText(valueCents){
+  const m=merchantReplyInfo();
+  if(!m.pix_enabled) return '';
+  if(m.pix_deposit_type==='percent'){
+    const percent=pixDepositPercentValue(m); if(!percent) return '';
+    const amount=pixDepositAmountCents(m,valueCents);
+    if(amount===null) return `💳 Sinal Pix: ${percentLabel(percent)} do valor — informe o valor previsto para calcular.`;
+    return `💳 Sinal Pix (${percentLabel(percent)} de ${money(Number(valueCents))}): ${money(amount)}${m.pix_key?' na chave '+m.pix_key:''}`;
+  }
+  const amount=pixDepositAmountCents(m,valueCents);
+  if(amount===null) return '';
+  return `💳 Sinal Pix fixo: ${money(amount)}${m.pix_key?' na chave '+m.pix_key:''}`;
+}
+function updateAppointmentDepositHint(rawValue){
+  const el=document.getElementById('appointmentDepositHint'); if(!el) return;
+  const cents=Math.round(Number(String(rawValue||'0').replace(',','.'))*100)||0;
+  el.textContent=pixDepositHintText(cents);
 }
 function suggestedReply(intent, contact, questionText){
   const m=merchantReplyInfo();
@@ -1043,20 +1107,22 @@ function suggestedReply(intent, contact, questionText){
     return `${oi} A gente fica em: ${m.address}. ${copy.cta}${link}`;
   }
   if(topic==='pagamento'){
-    if(/\bpix\b/.test(searchNorm(text))&&m.pix_enabled&&m.pix_key) return `${oi} Aceitamos Pix sim, na chave ${m.pix_key}. ${copy.cta}${link}`;
+    if(/\bpix\b/.test(searchNorm(text))&&m.pix_enabled&&m.pix_key){const f2=text?findServicePrice(text,services):null;return `${oi} Aceitamos Pix sim, na chave ${m.pix_key}.${pixDepositText(m,f2?.price_cents)} ${copy.cta}${link}`;}
     return confirmFirst('as formas de pagamento aceitas');
   }
   if(topic==='preco'||topic==='servico'){
     const found=text?findServicePrice(text,services):null;
     const desc=found?.description?' '+found.description:'';
     const foto=found?.photo?' Te mando a foto dele aqui pra você ver 👇':'';
-    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}.${desc}${foto} ${copy.cta}${link}`;
-    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}.${desc}${foto} ${copy.cta}${link}`;
-    if(services.length&&topic==='preco') return `${oi} Te passo os valores certinhos: ${services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ')}. ${copy.cta}${link}`;
+    const sinal=pixDepositText(m,found?.price_cents);
+    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}.${desc}${foto}${sinal} ${copy.cta}${link}`;
+    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`;
+    if(services.length&&topic==='preco') return `${oi} Te passo os valores certinhos: ${services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ')}.${pixDepositText(m)} ${copy.cta}${link}`;
     return confirmFirst(topic==='preco'?'os serviços e preços':'a lista de serviços');
   }
-  const pix=m.pix_enabled&&m.pix_key?` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.`:'';
   const lastService=String(contact?.last_service||'').trim();
+  const hotFound=(text?findServicePrice(text,services):null)||(lastService?findServicePrice(lastService,services):null);
+  const pix=pixDepositText(m,hotFound?.price_cents);
   return {
     quer_agendar:`${name?`Boa${voc}!`:'Boa!'} ${copy.hot}${lastService?` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?`:''}${link}${pix}`,
     preco:confirmFirst('os serviços e preços'),
@@ -5497,7 +5563,9 @@ function pickReplyContact(value){
 function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Valor previsto — receita só ao confirmar o atendimento.</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" type="number" step="0.01" min="0" value="0"></label><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
+  const pendingValueCents=pendingService?.price_cents||0;
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Valor previsto — receita só ao confirmar o atendimento.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -5574,7 +5642,7 @@ async function confirmAppointment(e){
   const {error}=await sb.from('appointments').insert(row);if(error)return notify(error.message);
   await sb.from('replies').update({status:'agendado',handled_at:new Date().toISOString()}).eq('id',reply.id);
   state.pendingAppointment=null;
-  await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado. Receita só entra após atendimento/venda confirmado.');
+  await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado. Receita só entra após atendimento/venda confirmado.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''));
 }
 let appointmentListState={query:'',status:'todos',limit:10};
 function appointmentResultsHtml(){
@@ -5583,7 +5651,7 @@ function appointmentResultsHtml(){
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),a.status,a.service_name].join(' '));});
   const visible=filtered.slice(0,appointmentListState.limit);
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}${(confirmed||realizado)&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${!confirmed&&!realizado&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}${(confirmed||realizado)&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -5698,7 +5766,8 @@ function tutorialHtml(){
   ${topic('🛍️ Catálogo com foto e horário de funcionamento',`<p>Em <strong>⚙️ → Meu negócio</strong> você cadastra seu <strong>horário de cada dia e suas folgas</strong> e seu <strong>catálogo</strong>: serviço/produto com <strong>foto, preço e descrição</strong>.</p><ul>
     <li>Cliente perguntou <strong>“abre amanhã?”</strong>: a resposta sugerida usa o dia certo — se amanhã é sua folga, ela diz isso, sem inventar.</li>
     <li>Cliente perguntou <strong>o valor</strong>: a resposta usa o preço e a descrição do catálogo.</li>
-    <li>Botão <strong>📷 Foto + valor</strong>: manda a foto do serviço com o valor junto no WhatsApp — no catálogo ou direto na resposta do cliente.</li></ul>`)}
+    <li>Botão <strong>📷 Foto + valor</strong>: manda a foto do serviço com o valor junto no WhatsApp — no catálogo ou direto na resposta do cliente.</li>
+    <li><strong>💳 Sinal Pix nos dois formatos</strong> (Meu negócio → Sinal Pix): <strong>valor fixo</strong> em R$ ou <strong>porcentagem</strong> do serviço — os dois ficam salvos e vale o selecionado. A resposta sugerida e o agendamento citam o sinal já calculado (ex.: 30% de R$ 35,00 = R$ 10,50).</li></ul>`)}
   ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<div data-install-ui>${installUiHtml()}</div><ol>
     <li><strong>Instale o Retenly</strong> pelo botão acima: no Android é um toque; no iPhone são 3 toques (Compartilhar → Adicionar à Tela de Início → Adicionar). Depois abra sempre pelo ícone do Retenly.</li>
     <li>Entre na sua conta e vá em <strong>⚙️ → Notificações</strong>.</li>
@@ -6542,8 +6611,29 @@ function saveAntiBanSettings(e){
   render();
 }
 
+function pixDepositPreviewText(m){
+  if(!m.pix_enabled) return 'Ative o sinal e escolha o formato: valor fixo em R$ ou porcentagem do serviço. Os dois ficam salvos — vale o selecionado.';
+  if(m.pix_deposit_type==='percent'){
+    const percent=pixDepositPercentValue(m);
+    if(!percent) return 'Informe a porcentagem (ex.: 30). Num serviço de R$ 50,00, 30% = sinal de R$ 15,00.';
+    return `Exemplo: serviço de R$ 50,00 → sinal de ${money(pixDepositAmountCents(m,5000))} (${percentLabel(percent)}). A resposta sugerida e o agendamento calculam sobre o preço real.`;
+  }
+  const amount=pixDepositAmountCents(m);
+  if(amount===null) return 'Informe o valor fixo do sinal (ex.: 10,00).';
+  return `Sinal fixo de ${money(amount)} em todo agendamento, independente do serviço.`;
+}
+function updatePixDepositPreview(){
+  const form=document.querySelector('form[onsubmit^="saveSettings"]'); if(!form) return;
+  const f=new FormData(form);
+  const m={pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),
+    pix_deposit_type:f.get('pix_deposit_type')==='percent'?'percent':'fixed',
+    pix_amount_cents:parsePriceInput(f.get('pix_amount'))||0,
+    pix_deposit_percent:Number(String(f.get('pix_percent')||'').replace(',','.'))||null};
+  const el=document.getElementById('pixDepositPreview'); if(el) el.textContent=pixDepositPreviewText(m);
+  const err=document.getElementById('pixSettingsError'); if(err) err.textContent='';
+}
 function businessSettingsHtml(){
-  const m=state.merchant;
+  const m=merchantReplyInfo();
   return `<form class="card" onsubmit="saveSettings(event)"><h2>🏪 Meu negócio</h2>${merchantLogoSettingsHtml()}
   <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
@@ -6558,8 +6648,17 @@ function businessSettingsHtml(){
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
-  <details class="fold"><summary>Sinal Pix opcional</summary><div style="margin-top:10px"><label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
-  <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}"></label><label>Valor do sinal (R$)<input name="pix_amount" type="number" step="0.01" value="${Number(m.pix_amount_cents||0)/100}"></label></div></details>
+  <details class="fold" ${m.pix_enabled?'open':''}><summary>💳 Sinal Pix — valor fixo ou porcentagem</summary><div style="margin-top:10px">
+  <label>Pedido de sinal Pix nas respostas prontas<select name="pix_enabled" onchange="updatePixDepositPreview()"><option value="nao" ${m.pix_enabled?'':'selected'}>Desativado</option><option value="sim" ${m.pix_enabled?'selected':''}>Ativado — pedir sinal quando eu escolher</option></select></label>
+  <label>Chave Pix<input name="pix_key" value="${esc(m.pix_key||'')}" placeholder="CPF, CNPJ, e-mail, telefone ou chave aleatória"></label>
+  <label>Formato do sinal<select name="pix_deposit_type" onchange="updatePixDepositPreview()"><option value="fixed" ${m.pix_deposit_type==='percent'?'':'selected'}>Valor fixo (R$)</option><option value="percent" ${m.pix_deposit_type==='percent'?'selected':''}>Porcentagem do serviço (%)</option></select></label>
+  <div class="split" style="margin-top:0">
+  <label>Valor fixo do sinal (R$)<input name="pix_amount" inputmode="decimal" placeholder="Ex.: 10,00" value="${Number(m.pix_amount_cents||0)>0?(Number(m.pix_amount_cents)/100).toFixed(2).replace('.',','):''}" oninput="updatePixDepositPreview()"></label>
+  <label>Porcentagem do sinal (%)<input name="pix_percent" inputmode="decimal" placeholder="Ex.: 30" value="${pixDepositPercentValue(m)?String(pixDepositPercentValue(m)).replace('.',','):''}" oninput="updatePixDepositPreview()"></label>
+  </div>
+  <p class="muted" id="pixDepositPreview">${esc(pixDepositPreviewText(m))}</p>
+  <span class="field-error" id="pixSettingsError" role="alert"></span>
+  </div></details>
   <button style="margin-top:14px">Salvar</button></form>${catalogSettingsHtml()}`;
 }
 function settingsView(){
@@ -6589,18 +6688,33 @@ function settingsView(){
     <button type="button" class="settings-item" onclick="confirmLogout()"><span class="si-icon">🚪</span><span class="si-main">Sair<small>${esc(state.user?.email||'Encerrar sessão neste aparelho')}</small></span><span class="si-arrow">›</span></button>
   </nav>`;
 }
-async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
+async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);
+  // Sinal Pix nos dois formatos: valida com erro visível junto ao campo.
+  const pixEnabled=f.get('pix_enabled')==='sim';
+  const pixType=f.get('pix_deposit_type')==='percent'?'percent':'fixed';
+  const pixFixedCents=parsePriceInput(f.get('pix_amount'));
+  const pixPercent=Number(String(f.get('pix_percent')||'').trim().replace(',','.'));
+  const pixFail=(msg,field)=>{const err=document.getElementById('pixSettingsError');if(err)err.textContent=msg;e.target.querySelector('[name="'+field+'"]')?.focus();notify(msg);};
+  if(pixEnabled&&!String(f.get('pix_key')||'').trim())return pixFail('Informe a chave Pix do sinal — ou desative o sinal Pix.','pix_key');
+  if(pixEnabled&&pixType==='percent'&&(!Number.isFinite(pixPercent)||pixPercent<=0||pixPercent>100))return pixFail('Porcentagem do sinal inválida: use um valor entre 1 e 100 (ex.: 30).','pix_percent');
+  if(pixEnabled&&pixType==='fixed'&&(!pixFixedCents||pixFixedCents<=0||Number.isNaN(pixFixedCents)))return pixFail('Valor fixo do sinal inválido: informe em R$ (ex.: 10,00).','pix_amount');
+  const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:pixEnabled,pix_key:String(f.get('pix_key')||'').trim(),pix_amount_cents:Number.isFinite(pixFixedCents)&&pixFixedCents>0?pixFixedCents:0,last_activity_at:new Date().toISOString()};
   // Horário estruturado do formulário; texto legado derivado dele e do
   // catálogo. Só grava no banco quando a coluna opcional já existe; antes
   // disso vale a cópia local por negócio.
   const openingHours=readOpeningHoursForm(e.target);
   const catalogNow=merchantCatalog();
   const merchantInfo={
+    pix_deposit_type:pixType,
+    pix_deposit_percent:Number.isFinite(pixPercent)&&pixPercent>0?pixPercent:null,
     opening_hours:openingHours,
     business_hours:formatOpeningHours(openingHours),
     services_prices:catalogNow.length?catalogNow.map(x=>x.priceText?x.name+': '+x.priceText:x.name).join('\n'):merchantReplyInfo().services_prices,
   };
   saveLocalMerchantInfo(merchantInfo);
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'pix_deposit_type'))row.pix_deposit_type=pixType;
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'pix_deposit_percent'))row.pix_deposit_percent=merchantInfo.pix_deposit_percent;
+  state.merchant.pix_deposit_type=pixType; state.merchant.pix_deposit_percent=merchantInfo.pix_deposit_percent;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'opening_hours'))row.opening_hours=openingHours;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'business_hours'))row.business_hours=merchantInfo.business_hours;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'services_prices'))row.services_prices=merchantInfo.services_prices;

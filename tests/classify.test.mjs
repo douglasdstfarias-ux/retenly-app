@@ -315,3 +315,46 @@ assert.match(catalogContext, /tem foto no catálogo/);
 assert.match(catalogContext, /seg a sáb, 9h às 19h · domingo fechado/);
 assert.doesNotMatch(catalogContext, /base64/);
 console.log("classify: catálogo + horário estruturado ok");
+
+// --- Sinal Pix: valor fixo ou porcentagem (Bio 16/12/2026) ---
+import { pixDepositAmountCents, pixDepositText, pixDepositPercent } from "../supabase/functions/_shared/classify.ts";
+
+const sinalPercent = { ...barbearia, pix_enabled: true, pix_key: "chave-exemplo", pix_deposit_type: "percent", pix_deposit_percent: 30, pix_amount_cents: 1000 };
+const sinalFixo = { ...barbearia, pix_enabled: true, pix_key: "chave-exemplo", pix_deposit_type: "fixed", pix_deposit_percent: 30, pix_amount_cents: 1000 };
+
+// Porcentagem calcula sobre o preço do serviço citado.
+assert.equal(pixDepositAmountCents(sinalPercent, 3500), 1050);
+assert.equal(pixDepositAmountCents(sinalPercent, null), null); // sem preço, não inventa
+assert.equal(pixDepositAmountCents(sinalFixo, 3500), 1000); // fixo ignora o preço
+assert.equal(pixDepositPercent({ pix_deposit_percent: "33,5" }), 33.5);
+assert.equal(pixDepositPercent({ pix_deposit_percent: 150 }), null);
+assert.equal(pixDepositPercent({ pix_deposit_percent: 0 }), null);
+assert.match(pixDepositText(sinalPercent, 3500), /sinal Pix de R\$ 10,50 \(30% de R\$ 35,00\) na chave chave-exemplo/);
+assert.match(pixDepositText(sinalPercent), /sinal Pix de 30% do valor do serviço/);
+assert.match(pixDepositText(sinalFixo, 3500), /sinal Pix de R\$ 10,00 na chave chave-exemplo/);
+assert.equal(pixDepositText({ ...sinalPercent, pix_enabled: false }, 3500), "");
+assert.equal(pixDepositText({ ...sinalPercent, pix_key: "" }, 3500), "");
+
+// Resposta sugerida cita o sinal calculado: preço, agendamento e Pix.
+assert.match(
+  suggestedReplyFor({ text: "quanto é o corte?", intent: "preco", merchant: sinalPercent, contact: { name: "Maria" } }),
+  /Corte é R\$ 35,00\..*sinal Pix de R\$ 10,50 \(30% de R\$ 35,00\)/,
+);
+assert.match(
+  suggestedReplyFor({ text: "tem vaga sábado?", intent: "quer_agendar", merchant: sinalPercent, contact: { name: "João", last_service: "Corte" } }),
+  /sinal Pix de R\$ 10,50/,
+);
+assert.match(
+  suggestedReplyFor({ text: "quero marcar corte + barba", intent: "quer_agendar", merchant: sinalPercent, contact: {} }),
+  /sinal Pix de R\$ 15,00 \(30% de R\$ 50,00\)/,
+);
+assert.match(
+  suggestedReplyFor({ text: "aceita pix?", intent: "duvida", merchant: sinalFixo, contact: {} }),
+  /Aceitamos Pix sim.*sinal Pix de R\$ 10,00/,
+);
+// Sem serviço conhecido, porcentagem cita só o % (nunca valor chutado).
+assert.match(
+  suggestedReplyFor({ text: "tem vaga?", intent: "quer_agendar", merchant: sinalPercent, contact: {} }),
+  /sinal Pix de 30% do valor do serviço/,
+);
+console.log("classify: sinal Pix fixo/porcentagem ok");

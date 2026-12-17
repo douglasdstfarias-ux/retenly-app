@@ -156,3 +156,11 @@ assert.match(index, /replyListState\.filter='novo'/, "cartão sai da vista para 
 assert.match(index, /Saiu da fila: resposta em Já tratadas e cliente em acompanhamento/, "retorno diz o destino");
 assert.ok((index.match(/handleReplyButtonHtml\(/g) || []).length >= 3, "lista e janela usam o mesmo botão");
 console.log("ja-tratei-sai-da-fila: ok");
+
+// Perdido duplicado + comanda fechada prioridade (Bio 17/12)
+assert.match(index, /function phoneTailOf/, "telefone sem DDD liga pelos últimos 8 dígitos");
+assert.match(index, /\.in\('id',ids\)\.eq\('merchant_id',state\.merchant\.id\)\.select\('id'\)/, "limpa selo em todos os duplicados");
+assert.match(index, /completed_at:stamp,sale_confirmed_at:valueCents>0\?stamp:null/, "registro de serviço nasce carimbado");
+assert.match(index, /value="fechado" checked/, "comanda fechada pré-marcada como prioridade (Bio)");
+assert.doesNotMatch(index, /value="agendado" checked/, "confirmou horário não vem pré-marcado");
+console.log("perdido-duplicado-fechado-prioridade: ok");

@@ -1177,6 +1177,111 @@
     return out;
   }
 
+
+  // ---- P4: oportunidades automáticas com aprovação humana ---------------
+  // Junta cliente quente, orçamento vencendo e retorno vencido/vencendo
+  // numa fila só, por prioridade. NADA é enviado daqui: a fila só sugere;
+  // o comerciante aprova (abre o WhatsApp/resposta) ou descarta. SAIR e
+  // autorização pendente ficam fora de tudo; elegibilidade anti-ban
+  // (intervalo, já na fila) bloqueia a aprovação com o motivo visível.
+  var OPPORTUNITY_RANK = { cliente_quente: 0, orcamento: 1, vencido: 2, vencendo: 3 };
+  function buildOpportunities(input) {
+    var opts = input || {};
+    var contacts = opts.contacts || [];
+    var byId = {};
+    contacts.forEach(function (c) { if (c && c.id) byId[String(c.id)] = c; });
+    var dismissed = {};
+    (opts.dismissedKeys || []).forEach(function (k) { dismissed[String(k)] = true; });
+    var todayKey = String(opts.todayKey || '').slice(0, 10);
+    var tomorrowKey = '';
+    if (/^\d{4}-\d{2}-\d{2}$/.test(todayKey)) {
+      var d = new Date(todayKey + 'T12:00:00Z');
+      d.setUTCDate(d.getUTCDate() + 1);
+      tomorrowKey = d.toISOString().slice(0, 10);
+    }
+    var rows = [];
+    function authorized(contact) {
+      return contact && String(contact.consent_status || '').toLowerCase() === 'autorizado';
+    }
+    function push(row) {
+      if (!authorized(row.contact)) return;
+      if (dismissed[row.key]) return;
+      if (typeof opts.eligibility === 'function') {
+        var check = opts.eligibility(row.contact, row) || {};
+        if (!check.ok) {
+          if (check.reason === 'sair' || check.reason === 'pendente') return;
+          row.blockedReason = check.reason || 'bloqueado';
+          row.blockedMessage = check.message || 'Bloqueado pela proteção do número.';
+        }
+      }
+      rows.push(row);
+    }
+    // Cliente quente: resposta quer_agendar ainda esperando o comerciante.
+    (opts.replies || []).forEach(function (r) {
+      if (!r || !isWaitingReply(r, opts.intentOf)) return;
+      if (replyIntentOf(r, opts.intentOf) !== 'quer_agendar') return;
+      var contact = byId[String(r.contact_id)];
+      push({
+        key: 'quente:' + String(r.id || r.contact_id),
+        type: 'cliente_quente', rank: OPPORTUNITY_RANK.cliente_quente,
+        contact: contact, replyId: r.id || null,
+        title: '🔥 Cliente quente esperando',
+        detail: 'Quer agendar e ainda não foi respondido — responder rápido fecha a venda.',
+        at: r.created_at || ''
+      });
+    });
+    // Orçamento: chamada programada pendente com validade hoje/amanhã/vencida.
+    (opts.scheduledCalls || []).forEach(function (item) {
+      if (!item || String(item.status || 'pendente') !== 'pendente') return;
+      var validUntil = String(item.budget_valid_until || '').slice(0, 10);
+      if (!validUntil || !todayKey || validUntil > tomorrowKey) return;
+      var contact = byId[String(item.contact_id)];
+      var when = validUntil < todayKey ? 'venceu' : validUntil === todayKey ? 'vence hoje' : 'vence amanhã';
+      push({
+        key: 'orcamento:' + String(item.id),
+        type: 'orcamento', rank: OPPORTUNITY_RANK.orcamento,
+        contact: contact, scheduledId: item.id,
+        budgetCents: Number(item.budget_cents || 0), budgetValidUntil: validUntil,
+        subject: item.subject || '',
+        title: '💰 Orçamento ' + when,
+        detail: (item.subject ? item.subject + ' · ' : '') + 'chamar antes de perder a validade.',
+        at: validUntil
+      });
+    });
+    // Retorno vencido/vencendo pelo ritmo pessoal ou ciclo do segmento.
+    (opts.returns || []).forEach(function (row) {
+      if (!row || !row.ret) return;
+      var status = row.ret.status;
+      if (status !== 'vencido' && status !== 'vencendo') return;
+      push({
+        key: 'retorno:' + String(row.contact && row.contact.id) + ':' + String(row.ret.serviceName || '') + ':' + String(row.ret.lastDate || ''),
+        type: status, rank: OPPORTUNITY_RANK[status],
+        contact: row.contact, ret: row.ret,
+        title: status === 'vencido' ? '⏰ Passou da época de voltar' : '🗓️ Chegando na época de voltar',
+        detail: row.ret.serviceName + (row.ret.source === 'ritmo_pessoal'
+          ? ' · ritmo dele a cada ' + row.ret.cycleDays + ' dias'
+          : ' · ciclo de ' + row.ret.cycleDays + ' dias')
+          + (status === 'vencido' ? ' · há ' + row.ret.overdueDays + ' dia(s) além da janela' : ''),
+        at: row.ret.lastDate || ''
+      });
+    });
+    // Uma oportunidade por pessoa: vale a mais urgente; as outras viram
+    // aviso "também" no mesmo cartão, sem chamar duas vezes.
+    rows.sort(function (a, b) {
+      return a.rank - b.rank || String(a.at).localeCompare(String(b.at))
+        || String(a.contact.name || '').localeCompare(String(b.contact.name || ''), 'pt-BR');
+    });
+    var seen = {}, out = [];
+    rows.forEach(function (row) {
+      var person = phonePersonKey(row.contact.phone) || ('id:' + row.contact.id);
+      if (seen[person]) { seen[person].also.push(row.type); return; }
+      row.also = [];
+      seen[person] = row;
+      out.push(row);
+    });
+    return out;
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1218,7 +1323,8 @@
     isBannerReply: isBannerReply,
     waitingReplyMetrics: waitingReplyMetrics,
     clientProfile: clientProfile,
-    extractConversationSuggestion: extractConversationSuggestion
+    extractConversationSuggestion: extractConversationSuggestion,
+    buildOpportunities: buildOpportunities
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

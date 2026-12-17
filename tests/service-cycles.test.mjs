@@ -14,6 +14,7 @@ const {
   resolveServiceClient,
   parseServiceValueCents,
   extractConversationSuggestion,
+  buildOpportunities,
   validateServiceRegistration,
   isServiceRegistrationAppointment,
   serviceRevenueMetrics,
@@ -708,6 +709,61 @@ assert.deepEqual(
   // Número solto não vira valor nem hora.
   const loose=extractConversationSuggestion("meu numero novo termina em 1234",{segment:"Barbearia",now});
   assert.equal(loose.valueCents,0);
+}
+
+
+// P4 — oportunidades automáticas: fila por prioridade, aprovação humana,
+// SAIR/pendente fora, anti-ban bloqueia com motivo, descartada some.
+{
+  const contacts=[
+    {id:"o1",name:"Quente",phone:"5581991110001",consent_status:"autorizado"},
+    {id:"o2",name:"Orcamento",phone:"5581991110002",consent_status:"autorizado"},
+    {id:"o3",name:"Vencido",phone:"5581991110003",consent_status:"autorizado"},
+    {id:"o4",name:"Saiu",phone:"5581991110004",consent_status:"optout"},
+    {id:"o5",name:"Pendente",phone:"5581991110005",consent_status:"pendente"},
+    {id:"o6",name:"Recente",phone:"5581991110006",consent_status:"autorizado"},
+  ];
+  const input={
+    contacts, todayKey:"2026-12-17",
+    replies:[
+      {id:"r1",contact_id:"o1",intent:"quer_agendar",status:"novo",created_at:"2026-12-17T09:00:00"},
+      {id:"r2",contact_id:"o4",intent:"quer_agendar",status:"novo",created_at:"2026-12-17T09:00:00"},
+      {id:"r3",contact_id:"o1",intent:"preco",status:"novo",created_at:"2026-12-17T09:30:00"},
+      {id:"r4",contact_id:"o1",intent:"quer_agendar",status:"novo",handled_at:"2026-12-17T10:00:00",created_at:"2026-12-17T08:00:00"},
+    ],
+    scheduledCalls:[
+      {id:"s1",contact_id:"o2",status:"pendente",subject:"o Corolla 2022",budget_cents:5000000,budget_valid_until:"2026-12-18"},
+      {id:"s2",contact_id:"o2",status:"pendente",subject:"longe",budget_valid_until:"2026-12-25"},
+      {id:"s3",contact_id:"o5",status:"pendente",budget_valid_until:"2026-12-17"},
+    ],
+    returns:[
+      {contact:contacts[2],ret:{status:"vencido",serviceName:"Corte",cycleDays:21,source:"ritmo_pessoal",overdueDays:4,lastDate:"2026-11-20"}},
+      {contact:contacts[0],ret:{status:"vencendo",serviceName:"Barba",cycleDays:14,source:"ciclo_segmento",lastDate:"2026-12-05"}},
+      {contact:contacts[5],ret:{status:"vencido",serviceName:"Corte",cycleDays:21,source:"ritmo_pessoal",overdueDays:2,lastDate:"2026-11-22"}},
+      {contact:contacts[3],ret:{status:"vencido",serviceName:"Corte",cycleDays:21,source:"ritmo_pessoal",overdueDays:9,lastDate:"2026-11-10"}},
+    ],
+    eligibility:(c)=>c.id==="o6"
+      ? {ok:false,reason:"recente",message:"Chamado há 3 dia(s) — espera 12 dia(s)."}
+      : {ok:true},
+  };
+  const rows=buildOpportunities(input);
+  // Prioridade: quente, orçamento, vencidos. SAIR/pendente fora.
+  assert.deepEqual(rows.map(r=>r.type),["cliente_quente","orcamento","vencido","vencido"]);
+  assert.deepEqual(rows.map(r=>r.contact.id),["o1","o2","o3","o6"]);
+  // Mesma pessoa não repete: vencendo do quente vira "também".
+  assert.deepEqual(rows[0].also,["vencendo"]);
+  // Orçamento vence amanhã, com valor e assunto.
+  assert.match(rows[1].title,/vence amanhã/);
+  assert.equal(rows[1].budgetCents,5000000);
+  // Anti-ban: recente aparece bloqueado com motivo, sem aprovar.
+  assert.equal(rows[3].blockedReason,"recente");
+  assert.match(rows[3].blockedMessage,/espera 12/);
+  assert.equal(rows[0].blockedReason,undefined);
+  // Descartada some da fila.
+  const after=buildOpportunities({...input,dismissedKeys:[rows[1].key]});
+  assert.equal(after.some(r=>r.type==="orcamento"),false);
+  // Sem nada: fila vazia, sem inventar oportunidade.
+  assert.deepEqual(buildOpportunities({contacts,todayKey:"2026-12-17"}),[]);
 }
 
 console.log("service-cycles: todos os testes passaram");

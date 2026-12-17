@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.20">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.21">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.20"></script>
-<script src="assets/service-cycles.js?v=20261217.20"></script>
-<script src="assets/version-check.js?v=20261217.20"></script>
-<script src="assets/anti-ban.js?v=20261217.20"></script>
+<script src="assets/supabase.js?v=20261217.21"></script>
+<script src="assets/service-cycles.js?v=20261217.21"></script>
+<script src="assets/version-check.js?v=20261217.21"></script>
+<script src="assets/anti-ban.js?v=20261217.21"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.20";
+window.RETENLY_VERSION = "20261217.21";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1728,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.20');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.21');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -3284,6 +3284,92 @@ function serviceReturnsHtml(){
   <p class="muted">${esc(profile.label)} · ${vencidos} vencido(s) · ${vencendo} vencendo. Ritmo pessoal manda antes do ciclo do segmento. Só autorizados.</p>
   ${rows.length?`<div class="return-list">${list}</div>${rows.length>visible.length?`<p class="muted">Mostrando os ${visible.length} mais urgentes de ${rows.length}.</p>`:''}`:'<p class="muted">Nenhum retorno calculado ainda. Registre um serviço abaixo.</p>'}
   ${registerServiceFormHtml()}
+  </div>`;
+}
+
+// ---------- P4: oportunidades automáticas com aprovação humana ----------
+// O Retenly monta a fila (cliente quente, orçamento vencendo, retorno
+// vencido/vencendo), mas NADA sai sozinho: o comerciante aprova tocando
+// (abre WhatsApp/resposta com as proteções anti-ban) ou descarta.
+// SAIR/pendente fora de tudo; descartada some neste aparelho.
+function opportunitiesDismissedKey(){ return 'retenlyOpportunitiesDismissed:'+String(state.merchant?.id||''); }
+function loadDismissedOpportunities(){
+  try{
+    const raw=JSON.parse(localStorage.getItem(opportunitiesDismissedKey())||'{}');
+    const cutoff=Date.now()-30*86400000;
+    const clean={};
+    Object.entries(raw&&typeof raw==='object'?raw:{}).forEach(([k,v])=>{ if(new Date(v).getTime()>cutoff) clean[k]=v; });
+    return clean;
+  }catch(e){ return {}; }
+}
+function dismissOpportunity(key){
+  if(previewWriteBlocked()) return;
+  const dismissed=loadDismissedOpportunities();
+  dismissed[String(key)]=new Date().toISOString();
+  try{ localStorage.setItem(opportunitiesDismissedKey(),JSON.stringify(dismissed)); }catch(e){}
+  render();
+  notify('Oportunidade descartada. Se ela voltar a acontecer, aparece de novo.');
+}
+function opportunitiesData(){
+  const lib=window.RetenlyServiceCycles;
+  if(!lib||!lib.buildOpportunities) return [];
+  const anti=antiBanLib();
+  const sends=merchantSends();
+  const lastContact=anti?anti.lastContactById(sends):new Map();
+  const pendingIds=anti?anti.pendingContactIds(sends):new Set();
+  return lib.buildOpportunities({
+    contacts:state.contacts,
+    replies:state.replies,
+    intentOf:r=>effectiveReplyIntent(r),
+    scheduledCalls:typeof scheduledPendingCalls==='function'?scheduledPendingCalls():[],
+    returns:serviceReturnsData(),
+    todayKey:scheduledTodayKey(),
+    dismissedKeys:Object.keys(loadDismissedOpportunities()),
+    // Intervalo anti-ban vale para chamada de retorno. Cliente quente
+    // chamou você e orçamento é negociação combinada: sem intervalo,
+    // mas consentimento/pausa/limite seguem nos guardas do toque.
+    eligibility:(contact,row)=>{
+      if(!anti||row.type!=='vencido'&&row.type!=='vencendo') return {ok:true};
+      return anti.contactEligibility(contact,{now:Date.now(),cooldownDays:antiBanLimits().cooldownDays,pendingIds,lastContact});
+    }
+  });
+}
+function opportunityApproveHtml(row){
+  const c=row.contact;
+  if(row.blockedReason) return `<span class="badge warn-badge">🛡️ ${esc(row.blockedMessage)}</span>`;
+  if(row.type==='cliente_quente')
+    return `<button type="button" onclick="openHotReply('${esc(row.replyId||'')}')">✅ Aprovar e responder</button>`;
+  if(row.type==='orcamento'){
+    const item=scheduledPendingCalls().find(x=>String(x.id)===String(row.scheduledId));
+    if(!item) return '';
+    return `<a class="btn" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(item.message))}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">✅ Aprovar e abrir WhatsApp</a>`;
+  }
+  const lib=window.RetenlyServiceCycles;
+  return `<a class="btn" ${waAttrs()} href="${waLink(c.phone,lib.serviceReturnMessage(c,row.ret,state.merchant))}" onclick="return guardDirectWhatsApp('${c.id}',event)">✅ Aprovar e abrir WhatsApp</a>`;
+}
+function opportunitiesHtml(){
+  const rows=opportunitiesData();
+  if(!rows.length) return '';
+  const visible=rows.slice(0,20);
+  const alsoLabel={cliente_quente:'também está quente',orcamento:'também tem orçamento vencendo',vencido:'também passou da época',vencendo:'também chegando na época'};
+  const list=visible.map(row=>`<div class="return-row">
+    <div class="return-main">
+      <div class="return-name" title="${esc(contactDisplayName(row.contact))}">${esc(contactDisplayName(row.contact))}</div>
+      <div class="return-meta">
+        <span class="badge${row.type==='cliente_quente'||row.type==='vencido'?' hot':' warn-badge'}">${esc(row.title)}</span>
+        <span>${esc(row.detail)}${row.budgetCents?' · '+esc(money(row.budgetCents)):''}</span>
+        ${row.also.length?`<span>${esc(row.also.map(t=>alsoLabel[t]||t).join(' · '))}</span>`:''}
+        <span>${esc(formatPhoneBR(row.contact.phone))}</span>
+      </div>
+    </div>
+    <div class="return-actions">${opportunityApproveHtml(row)}
+      <button type="button" class="secondary" data-key="${esc(row.key)}" onclick="dismissOpportunity(this.dataset.key)">Descartar</button>
+    </div>
+  </div>`).join('');
+  return `<div class="card" id="opportunitiesCard" style="margin-top:16px"><h2>🎯 Oportunidades de hoje (${rows.length})</h2>
+  <p class="muted">O Retenly juntou quem vale chamar agora — cliente quente, orçamento vencendo e quem passou da época de voltar. <strong>Nada é enviado sozinho:</strong> você aprova tocando, ou descarta. Só autorizados; quem pediu SAIR nunca entra.</p>
+  <div class="return-list">${list}</div>
+  ${rows.length>visible.length?`<p class="muted">Mostrando as ${visible.length} mais urgentes de ${rows.length}.</p>`:''}
   </div>`;
 }
 async function registerService(e){
@@ -5179,6 +5265,7 @@ function contactsView(){
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
   ${editContactHtml()}
   ${clientProfileHtml()}
+  ${opportunitiesHtml()}
   ${scheduledCallsHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">20 por vez, quem precisa voltar primeiro.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
@@ -6449,6 +6536,7 @@ function tutorialHtml(){
     <li>Toque em <strong>“Ativar aviso com o app fechado”</strong> e permita as notificações quando o aparelho perguntar.</li>
     <li>Toque em <strong>“Testar aviso”</strong>, feche o app e confira se o aviso chega. Se não chegar, confira se as notificações do Retenly estão ligadas nas configurações do aparelho e se o modo Não Perturbe está desligado.</li></ol>
   <p>Com isso, <strong>cliente quente apita mesmo com o Retenly fechado</strong> e o celular no bolso. Tocando no aviso, o app abre direto na janela de responder daquele cliente. Ative em cada aparelho que você usa no dia a dia.</p>`)}
+  ${topic('🎯 Oportunidades de hoje',`<p>Em <strong>Clientes</strong>, o Retenly junta numa fila só quem vale chamar agora: cliente quente esperando resposta, orçamento vencendo e quem passou da época de voltar pelo ritmo dele. <strong>Nada é enviado sozinho</strong> — você toca em <strong>Aprovar</strong> para abrir o WhatsApp com a mensagem pronta, ou em <strong>Descartar</strong>. Só entra quem autorizou; quem pediu SAIR nunca aparece, e a proteção do número continua valendo.</p>`)}
   ${topic('🧠 Leitura inteligente das conversas',`<p>Em <strong>⚙️ → Leitura inteligente</strong> você pode ligar a leitura das respostas: o Retenly sugere serviço, profissional, data e valor a partir do que o cliente escreveu, já preenchidos para você conferir e editar. <strong>Nada vira comanda ou venda sozinho</strong> — só entra quando você confirmar e salvar. Vem desligada; ligue só se quiser.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>

@@ -15,6 +15,7 @@ const {
   parseServiceValueCents,
   extractConversationSuggestion,
   buildOpportunities,
+  commercialReport,
   validateServiceRegistration,
   isServiceRegistrationAppointment,
   serviceRevenueMetrics,
@@ -764,6 +765,42 @@ assert.deepEqual(
   assert.equal(after.some(r=>r.type==="orcamento"),false);
   // Sem nada: fila vazia, sem inventar oportunidade.
   assert.deepEqual(buildOpportunities({contacts,todayKey:"2026-12-17"}),[]);
+}
+
+
+// P5 — relatórios: período, três gavetas de receita, retorno pelo ritmo.
+{
+  const contacts=[
+    {id:"p1",name:"Atribuido",phone:"5581992220001",consent_status:"autorizado"},
+    {id:"p2",name:"Servico",phone:"5581992220002",consent_status:"autorizado"},
+    {id:"p3",name:"Pendente",phone:"5581992220003",consent_status:"autorizado"},
+    {id:"p1b",name:"Atribuido dup",phone:"5581992220001",consent_status:"autorizado"},
+  ];
+  const appts=[
+    {id:"a1",contact_id:"p1",reply_id:"r1",status:"atendido",service_name:"Corte",revenue_cents:5000,origin:"resposta",attribution_status:"atribuida",completed_at:"2026-12-15T10:00:00",created_at:"2026-12-15T09:00:00"},
+    {id:"a2",contact_id:"p2",status:"realizado",service_name:"Barba",revenue_cents:3000,origin:"registro_servico",attribution_status:"nao_atribuida",completed_at:"2026-12-16T10:00:00",created_at:"2026-12-16T09:00:00"},
+    {id:"a3",contact_id:"p3",reply_id:"r3",status:"atendido",service_name:"Corte",revenue_cents:7000,origin:"resposta",attribution_status:"pendente",completed_at:"2026-12-16T11:00:00",created_at:"2026-12-16T09:00:00"},
+    {id:"a4",contact_id:"p1",reply_id:"r0",status:"atendido",service_name:"Corte",revenue_cents:9000,origin:"resposta",attribution_status:"atribuida",completed_at:"2026-10-01T10:00:00",created_at:"2026-10-01T09:00:00"},
+    {id:"a5",contact_id:"p1",status:"realizado",service_name:"Corte",revenue_cents:5000,completed_at:"2026-11-24T10:00:00",created_at:"2026-11-24T09:00:00"},
+  ];
+  const input={contacts,appointments:appts,sends:[{id:"s1",contact_id:"p1",status:"enviado",created_at:"2026-12-14T09:00:00"}],replies:[{id:"r1",contact_id:"p1",intent:"quer_agendar",created_at:"2026-12-14T10:00:00"}],serviceHistory:[],now:"2026-12-17T12:00:00"};
+  const r30=commercialReport({...input,days:30});
+  assert.equal(r30.periodLabel,"Últimos 30 dias");
+  assert.equal(r30.attributedRevenue,5000); // fora do período não entra
+  assert.equal(r30.serviceRevenue,8000); // barba + corte serviço 24/11
+  assert.equal(r30.pendingRevenue,7000);
+  assert.equal(r30.totalRevenue,20000);
+  assert.equal(r30.responseRate,100);
+  assert.equal(r30.topService,"Corte");
+  const all=commercialReport({...input,days:0});
+  assert.equal(all.attributedRevenue,14000);
+  assert.equal(all.periodLabel,"Todo o período");
+  // Ritmo: p1 visitas 01/10,24/11,15/12 -> mediana ~37d, em dia; duplicado não repete.
+  const rhythmTotal=Object.values(r30.rhythm).reduce((a,b)=>a+b,0);
+  assert.equal(rhythmTotal,3);
+  const empty=commercialReport({contacts:[],days:7,now:"2026-12-17T12:00:00"});
+  assert.equal(empty.totalRevenue,0);
+  assert.equal(empty.averageTicketCents,0);
 }
 
 console.log("service-cycles: todos os testes passaram");

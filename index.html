@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.21">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.22">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.21"></script>
-<script src="assets/service-cycles.js?v=20261217.21"></script>
-<script src="assets/version-check.js?v=20261217.21"></script>
-<script src="assets/anti-ban.js?v=20261217.21"></script>
+<script src="assets/supabase.js?v=20261217.22"></script>
+<script src="assets/service-cycles.js?v=20261217.22"></script>
+<script src="assets/version-check.js?v=20261217.22"></script>
+<script src="assets/anti-ban.js?v=20261217.22"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.21";
+window.RETENLY_VERSION = "20261217.22";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1728,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.21');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.22');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -6420,12 +6420,44 @@ function funnelHtml(m){
   <div class="funnel">${rows.map(([label,value,text,rate])=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}${rate?`<span class="funnel-rate">${esc(rate)}</span>`:''}</div></div>`).join('')}</div>
 </div>`;
 }
+
+// P5 relatórios: período selecionável, três gavetas de receita e retorno
+// pelo ritmo. Resumo para copiar sai do mesmo período da tela.
+let reportPeriodDays=30;
+function commercialReportNow(){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.commercialReport) return lib.commercialReport({days:reportPeriodDays,appointments:state.appointments||[],sends:state.sends||[],replies:state.replies||[],serviceHistory:state.serviceHistory||[],contacts:state.contacts||[]});
+  return null;
+}
+function reportHtml(){
+  const r=commercialReportNow(); if(!r) return '';
+  const chips=[[7,'7 dias'],[30,'30 dias'],[90,'90 dias'],[0,'Tudo']].map(([d,label])=>`<button type="button" class="${reportPeriodDays===d?'active':''}" onclick="reportPeriodDays=${d};render()">${label}</button>`).join('');
+  const row=(label,value,text)=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}</div></div>`;
+  return `<div class="card" style="margin-top:16px"><h2>📊 Relatórios — ${esc(r.periodLabel.toLowerCase())}</h2>
+  <p class="muted">Período único para todas as linhas abaixo. Receita em três gavetas, sem mistura: atribuída é quem voltou pela chamada com evidência na janela de 30 dias${r.legacyRevenue?` (inclui ${money(r.legacyRevenue)} de legado histórico sem evidência congelada)`:''}; pendente é comanda fechada sem evidência — não entra na recuperada.</p>
+  <div class="chip-row">${chips}</div>
+  <div class="funnel">
+  ${row('Receita atribuída à chamada',money(r.attributedRevenue),r.attributedCount+' venda(s) confirmada(s) no período')}
+  ${row('Receita de serviços',money(r.serviceRevenue),r.serviceCount+' serviço(s) realizado(s) com valor')}
+  ${row('Receita pendente de evidência',money(r.pendingRevenue),r.pendingCount+' comanda(s) fechada(s) sem envio na janela de 30 dias')}
+  ${row('Total registrado',money(r.totalRevenue),r.closedCount+' comanda(s) fechada(s) · ticket médio '+money(r.averageTicketCents))}
+  ${row('Chamadas e respostas',r.sent+' envio(s)',r.sentClients+' cliente(s) chamado(s) · '+r.replies+' resposta(s) de '+r.repliesClients+' cliente(s) · taxa '+r.responseRate+'%')}
+  ${row('Retorno pelo ritmo dele',(r.rhythm.vencido+r.rhythm.vencendo)+' para chamar',r.rhythm.vencido+' vencido(s) · '+r.rhythm.vencendo+' vencendo · '+r.rhythm.em_dia+' em dia · '+r.rhythm.sem_padrao+' sem padrão ainda · '+r.rhythm.sem_historico+' sem histórico')}
+  ${r.topService?row('Serviço que mais voltou',r.topService,r.topServiceCount+' comanda(s) fechada(s) no período'):''}
+  </div></div>`;
+}
+function reportSummaryText(r){
+  if(!r) return '';
+  return `\nRelatório (${r.periodLabel.toLowerCase()}):\nReceita atribuída à chamada: ${money(r.attributedRevenue)} (${r.attributedCount} venda(s))\nReceita de serviços: ${money(r.serviceRevenue)} (${r.serviceCount} serviço(s))\nReceita pendente de evidência: ${money(r.pendingRevenue)} (${r.pendingCount} comanda(s))\nTotal registrado: ${money(r.totalRevenue)} · ticket médio ${money(r.averageTicketCents)}\nRetorno pelo ritmo: ${r.rhythm.vencido} vencido(s), ${r.rhythm.vencendo} vencendo, ${r.rhythm.em_dia} em dia`;
+}
+
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
-  const summary=`Retenly — ${state.merchant.business_name}\n${f.periodLabel||''}\nSelecionados (clientes únicos): ${f.selected}\nEnviados (eventos): ${f.sent} (${f.sentClients||0} cliente(s) único(s))\nRespostas (eventos): ${f.replies} (${f.repliesClients||0} cliente(s) único(s), ${f.linkedReplyClients||0} ligado(s) a envio${f.unlinkedReplies?`, ${f.unlinkedReplies} sem envio ligado fora da taxa`:''}) · taxa ${f.responseRate||0}% dos clientes que receberam\nInteressados (clientes únicos): ${f.interested}\nObjeções/motivos (clientes únicos, sem repetir interessado): ${f.objections}\nOutras respostas (clientes únicos): ${f.otherReplyClients||0}\nAgendamentos em aberto (comandas): ${f.appointments}\nAtendimentos concluídos (comandas): ${f.attended} (${f.closedRecoveredValue||0} com valor na recuperada + ${f.closedServiceValue||0} serviço com valor + ${f.closedZeroValue||0} sem valor)\nVendas confirmadas (comandas): ${f.sales}\nReceita recuperada (gaveta da campanha): ${money(f.revenue)}\nReceita de serviços realizados (gaveta separada): ${money(f.serviceRevenue||0)}\nSAIR (clientes únicos): ${f.optout}`;
+  const summary=`Retenly — ${state.merchant.business_name}\n${f.periodLabel||''}\nSelecionados (clientes únicos): ${f.selected}\nEnviados (eventos): ${f.sent} (${f.sentClients||0} cliente(s) único(s))\nRespostas (eventos): ${f.replies} (${f.repliesClients||0} cliente(s) único(s), ${f.linkedReplyClients||0} ligado(s) a envio${f.unlinkedReplies?`, ${f.unlinkedReplies} sem envio ligado fora da taxa`:''}) · taxa ${f.responseRate||0}% dos clientes que receberam\nInteressados (clientes únicos): ${f.interested}\nObjeções/motivos (clientes únicos, sem repetir interessado): ${f.objections}\nOutras respostas (clientes únicos): ${f.otherReplyClients||0}\nAgendamentos em aberto (comandas): ${f.appointments}\nAtendimentos concluídos (comandas): ${f.attended} (${f.closedRecoveredValue||0} com valor na recuperada + ${f.closedServiceValue||0} serviço com valor + ${f.closedZeroValue||0} sem valor)\nVendas confirmadas (comandas): ${f.sales}\nReceita recuperada (gaveta da campanha): ${money(f.revenue)}\nReceita de serviços realizados (gaveta separada): ${money(f.serviceRevenue||0)}\nSAIR (clientes únicos): ${f.optout}`+reportSummaryText(commercialReportNow());
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
   return `<div class="grid">${metricCard('Taxa de resposta (clientes)',(f.responseRate||0)+'%')}${metricCard('Agendamentos em aberto',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
+  ${reportHtml()}
   ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
   <div class="card" style="margin-top:16px"><h2>Agendamentos e comandas</h2><p class="muted">Em aberto e concluídas separados: comanda fechada não volta para pedidos. Horário confirmado ainda é valor previsto. Ao concluir, toque em <strong>Fechar comanda</strong>, confira o valor final e salve — a receita entra no Painel e aqui na hora.</p>
@@ -6537,6 +6569,7 @@ function tutorialHtml(){
     <li>Toque em <strong>“Testar aviso”</strong>, feche o app e confira se o aviso chega. Se não chegar, confira se as notificações do Retenly estão ligadas nas configurações do aparelho e se o modo Não Perturbe está desligado.</li></ol>
   <p>Com isso, <strong>cliente quente apita mesmo com o Retenly fechado</strong> e o celular no bolso. Tocando no aviso, o app abre direto na janela de responder daquele cliente. Ative em cada aparelho que você usa no dia a dia.</p>`)}
   ${topic('🎯 Oportunidades de hoje',`<p>Em <strong>Clientes</strong>, o Retenly junta numa fila só quem vale chamar agora: cliente quente esperando resposta, orçamento vencendo e quem passou da época de voltar pelo ritmo dele. <strong>Nada é enviado sozinho</strong> — você toca em <strong>Aprovar</strong> para abrir o WhatsApp com a mensagem pronta, ou em <strong>Descartar</strong>. Só entra quem autorizou; quem pediu SAIR nunca aparece, e a proteção do número continua valendo.</p>`)}
+  ${topic('📊 Relatórios',`<p>Em <strong>Resultados</strong>, escolha o período (7, 30, 90 dias ou Tudo) e veja a receita em três gavetas sem mistura: <strong>atribuída</strong> (quem voltou pela chamada, com evidência na janela de 30 dias), <strong>serviços</strong> realizados e <strong>pendente</strong> (comanda fechada sem evidência, fora da recuperada). O cartão também mostra quantos clientes estão vencidos/vencendo pelo ritmo deles. O <strong>Resumo para copiar</strong> sai do mesmo período escolhido.</p>`)}
   ${topic('🧠 Leitura inteligente das conversas',`<p>Em <strong>⚙️ → Leitura inteligente</strong> você pode ligar a leitura das respostas: o Retenly sugere serviço, profissional, data e valor a partir do que o cliente escreveu, já preenchidos para você conferir e editar. <strong>Nada vira comanda ou venda sozinho</strong> — só entra quando você confirmar e salvar. Vem desligada; ligue só se quiser.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>

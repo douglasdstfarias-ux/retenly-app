@@ -1282,6 +1282,92 @@
     return out;
   }
 
+  // ---- P5: relatórios / inteligência comercial ------------------------
+  // Período único dito na tela (7/30/90 dias ou tudo): receita em três
+  // gavetas sem mistura — atribuída (evidência na janela de 30 dias ou
+  // legado histórico), serviço (registro de serviço) e pendente (fechada
+  // sem evidência, fora da recuperada). Retorno pelo ritmo pessoal da
+  // ficha 1B: em dia / vencendo / vencido / sem padrão. Nada inventado:
+  // sem registro no período, número é zero e a tela diz o período.
+  function commercialReport(input) {
+    var opts = input || {};
+    var days = Number(opts.days || 0); // 0 = tudo
+    var now = opts.now ? new Date(opts.now).getTime() : Date.now();
+    var from = days > 0 ? now - days * 86400000 : 0;
+    var inPeriod = function (t) { return t > 0 && t >= from && t <= now + 86400000; };
+    var stamp = function (x, fields) {
+      for (var i = 0; i < fields.length; i++) {
+        var t = new Date(x && x[fields[i]] || 0).getTime();
+        if (t > 0) return t;
+      }
+      return 0;
+    };
+    var contacts = opts.contacts || [];
+    var appts = (opts.appointments || []).filter(function (a) {
+      return isClosedAppointment(a) && inPeriod(closedAppointmentAt(a) || stamp(a, ['created_at']));
+    });
+    var history = (opts.serviceHistory || []).filter(function (h) {
+      return inPeriod(stamp(h, ['performed_at', 'created_at']));
+    });
+    var sends = (opts.sends || []).filter(function (x) {
+      return ['enviado', 'respondido'].indexOf(String((x && x.status) || '').toLowerCase()) >= 0
+        && inPeriod(stamp(x, ['sent_at', 'created_at']));
+    });
+    var replies = (opts.replies || []).filter(function (r) {
+      return inPeriod(stamp(r, ['created_at']));
+    });
+    var legacySends = (opts.sends || []).filter(function (x) { return x && x.returned_at && inPeriod(stamp(x, ['returned_at'])); });
+    var rev = revenueMetrics(appts, legacySends, history, contacts);
+    var act = activityMetrics(opts.appointments || [], sends, replies, contacts);
+    var legacyRevenue = appts.filter(function (a) {
+      return !isServiceRegistrationAppointment(a) && Number(a.revenue_cents || 0) > 0
+        && attributionStatus(a) === 'legado';
+    }).reduce(function (sum, a) { return sum + Number(a.revenue_cents || 0); }, 0);
+    var paidClosed = appts.filter(function (a) { return Number(a.revenue_cents || 0) > 0; });
+    var totalRevenue = rev.recoveredRevenue + rev.serviceRevenue + rev.unassignedRevenue;
+    // Retorno pelo ritmo: uma pessoa, uma contagem (duplicado não repete).
+    var rhythm = { em_dia: 0, vencendo: 0, vencido: 0, sem_padrao: 0, sem_historico: 0 };
+    var seenPerson = {};
+    contacts.forEach(function (c) {
+      if (!c) return;
+      var person = phonePersonKey(c.phone) || ('id:' + c.id);
+      if (seenPerson[person]) return;
+      seenPerson[person] = true;
+      var profile = clientProfile(c, opts.appointments || [], opts.serviceHistory || [], contacts, { today: new Date(now).toISOString() });
+      var status = profile ? profile.returnStatus : 'sem_historico';
+      if (Object.prototype.hasOwnProperty.call(rhythm, status)) rhythm[status]++;
+    });
+    var serviceCounts = {};
+    appts.forEach(function (a) {
+      var name = splitServiceAndProfessional(a.service_name || '').service;
+      if (name && name.toLowerCase() !== 'retorno retenly') serviceCounts[name] = (serviceCounts[name] || 0) + 1;
+    });
+    var topService = Object.keys(serviceCounts).sort(function (a, b) { return serviceCounts[b] - serviceCounts[a]; })[0] || '';
+    return {
+      days: days,
+      periodLabel: days > 0 ? 'Últimos ' + days + ' dias' : 'Todo o período',
+      from: from ? new Date(from).toISOString() : null,
+      to: new Date(now).toISOString(),
+      attributedRevenue: rev.recoveredRevenue,
+      attributedCount: rev.recoveredCount,
+      legacyRevenue: legacyRevenue,
+      serviceRevenue: rev.serviceRevenue,
+      serviceCount: rev.serviceCount,
+      pendingRevenue: rev.unassignedRevenue,
+      pendingCount: rev.unassignedCount,
+      totalRevenue: totalRevenue,
+      closedCount: appts.length,
+      averageTicketCents: paidClosed.length ? Math.round(totalRevenue / paidClosed.length) : 0,
+      sent: act.sent, sentClients: act.sentClients,
+      replies: act.replies, repliesClients: act.repliesClients,
+      responseRate: act.responseRate,
+      rhythm: rhythm,
+      topService: topService,
+      topServiceCount: topService ? serviceCounts[topService] : 0
+    };
+  }
+
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1324,7 +1410,8 @@
     waitingReplyMetrics: waitingReplyMetrics,
     clientProfile: clientProfile,
     extractConversationSuggestion: extractConversationSuggestion,
-    buildOpportunities: buildOpportunities
+    buildOpportunities: buildOpportunities,
+    commercialReport: commercialReport
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

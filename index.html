@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.16">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.17">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.16"></script>
-<script src="assets/service-cycles.js?v=20261217.16"></script>
-<script src="assets/version-check.js?v=20261217.16"></script>
-<script src="assets/anti-ban.js?v=20261217.16"></script>
+<script src="assets/supabase.js?v=20261217.17"></script>
+<script src="assets/service-cycles.js?v=20261217.17"></script>
+<script src="assets/version-check.js?v=20261217.17"></script>
+<script src="assets/anti-ban.js?v=20261217.17"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.16";
+window.RETENLY_VERSION = "20261217.17";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1727,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.16');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.17');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2268,7 +2268,7 @@ async function saveRecoveredValue(contactId,appointmentId){
   const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
   const reviewSourceKey=appointment?'appointment:'+appointment.id:'recovered:'+contactId+':'+scheduledTodayKey();
   if(appointment&&String(appointment.id).startsWith('local-')){
-    appointment.revenue_cents=parsed.cents;
+    appointment.revenue_cents=parsed.cents;Object.assign(appointment,attributionFields(appointment.origin||(appointment.reply_id?'resposta':'registro_manual'),contactId,null));
     if(!isClosedAppointment(appointment)){appointment.status='atendido';appointment.sale_confirmed_at=new Date().toISOString();appointment.completed_at=new Date().toISOString();}
     await markContactRecovered(contactId);
     const review=scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:reviewSourceKey});
@@ -2279,12 +2279,13 @@ async function saveRecoveredValue(contactId,appointmentId){
   if(appointment){
     // Registrar o valor fecha a comanda: sem virar atendido/com carimbo,
     // um "confirmado" continuava fora das receitas mesmo com valor.
-    const patch={revenue_cents:parsed.cents,status:'atendido',sale_confirmed_at:new Date().toISOString(),completed_at:appointment.completed_at||new Date().toISOString()};
+    const patch={revenue_cents:parsed.cents,status:'atendido',sale_confirmed_at:new Date().toISOString(),completed_at:appointment.completed_at||new Date().toISOString(),...attributionFields(appointment.origin||(appointment.reply_id?'resposta':'registro_manual'),contactId,null)};
     ({error}=await sb.from('appointments').update(patch).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
     if(error&&isMissingColumnError(error))({error}=await sb.from('appointments').update({revenue_cents:parsed.cents,status:'atendido'}).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
   }else{
-    const row={merchant_id:state.merchant.id,contact_id:contactId,service_name:'Retorno Retenly',status:'atendido',revenue_cents:parsed.cents};
+    const row={merchant_id:state.merchant.id,contact_id:contactId,service_name:'Retorno Retenly',status:'atendido',revenue_cents:parsed.cents,completed_at:new Date().toISOString(),sale_confirmed_at:new Date().toISOString(),...attributionFields('registro_manual',contactId,null)};
     ({error}=await sb.from('appointments').insert(row));
+    if(error&&isMissingColumnError(error))({error}=await sb.from('appointments').insert(stripAttributionFields({...row,completed_at:undefined,sale_confirmed_at:undefined})));
   }
   if(error)return notify(error.message);
   const mark=await markContactRecovered(contactId);
@@ -2852,7 +2853,16 @@ async function markContactRecovered(contactId,whenIso,visitDate){
 function recoveredMarkWarning(result){
   return result&&!result.ok?' Atenção: a comanda fechou, mas não consegui limpar o selo antigo do cliente no servidor ('+(result.error?.message||'erro desconhecido')+'). Na tela ele já aparece como recuperado.':'';
 }
-function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|pet_name|schema cache|column/i.test(String(error?.message||''));}
+function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|attribution_status|attribution_send_id|attribution_evidence|attribution_window_days|attribution_decided_at|origin|pet_name|schema cache|column/i.test(String(error?.message||''));}
+// Fonte única 1A: origem + atribuição com evidência e janela de 30 dias
+// (assets/service-cycles.js). Banco sem a migração 019: o fallback de
+// coluna ausente grava sem os campos novos e nada quebra.
+function attributionFields(origin,contactId,reply,at){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.attributionDecision)return lib.attributionDecision({origin,contactId,reply:reply||null,replyId:reply?.id||null,sends:state.sends||[],at:at||new Date().toISOString()});
+  return {origin,attribution_status:origin==='registro_servico'?'nao_atribuida':'pendente',attribution_window_days:30,attribution_decided_at:at||new Date().toISOString(),attribution_send_id:null,attribution_evidence:null};
+}
+function stripAttributionFields(row){const clean={...row};['origin','attribution_status','attribution_send_id','attribution_evidence','attribution_window_days','attribution_decided_at'].forEach(k=>delete clean[k]);return clean;}
 async function upsertContactsWithFallback(rows){
   let result=await sb.from('contacts').upsert(rows,{onConflict:'merchant_id,phone'});
   if(result.error&&isMissingColumnError(result.error)){
@@ -3242,7 +3252,7 @@ function applyServiceRegistrationLocally(contact,service,professional,performedA
   }
   const serviceLabel=professional?`${service} — com ${professional}`:service;
   const stamp=new Date(String(performedAt).slice(0,10)+'T12:00:00').toISOString();
-  state.appointments.unshift({id:'local-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,service_name:serviceLabel,professional_name:professional||null,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null,created_at:new Date().toISOString()});
+  state.appointments.unshift({id:'local-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,service_name:serviceLabel,professional_name:professional||null,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null,...attributionFields('registro_servico',contact.id,null,stamp),created_at:new Date().toISOString()});
   state.serviceHistory.unshift({id:'local-hist-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,professional_name:professional||null,service_name:service,performed_at:performedAt,value_cents:valueCents});
 }
 function serviceReturnsHtml(){
@@ -3363,12 +3373,12 @@ async function registerService(e){
     // registro nascia fechado sem carimbo e o selo "perdido" antigo não
     // saía. Retroativo carimba a data antiga e não ressuscita ninguém.
     const stamp=new Date(String(performedAt).slice(0,10)+'T12:00:00').toISOString();
-    const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null};
+    const apptRow={merchant_id:state.merchant.id,contact_id:contact.id,service_name:serviceLabel,status:'realizado',revenue_cents:valueCents,completed_at:stamp,sale_confirmed_at:valueCents>0?stamp:null,...attributionFields('registro_servico',contact.id,null,stamp)};
     if(state.appointments.some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name'))) apptRow.professional_name=professional||null;
     let appt=await sb.from('appointments').insert(apptRow);
     if(appt.error){
       const retry={...apptRow,status:'atendido',revenue_cents:valueCents};
-      delete retry.professional_name;delete retry.completed_at;delete retry.sale_confirmed_at;
+      delete retry.professional_name;delete retry.completed_at;delete retry.sale_confirmed_at;Object.keys(retry).forEach(k=>{if(k.startsWith('attribution_')||k==='origin')delete retry[k];});
       appt=await sb.from('appointments').insert(retry);
     }
     if(appt.error&&!historySaved) throw appt.error;
@@ -6163,7 +6173,8 @@ async function confirmAppointment(e){
   const now=new Date().toISOString();
   // Comanda fechada nasce atendida com carimbo: é isso que faz o valor
   // entrar na Receita recuperada do Painel e de Resultados na hora.
-  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:'Retorno Retenly',status:closed?'atendido':'agendado',revenue_cents:parsed.cents};
+  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:'Retorno Retenly',status:closed?'atendido':'agendado',revenue_cents:parsed.cents,...attributionFields('resposta',reply.contact_id,reply,now)};
+  if(!closed)row.attribution_status='pendente';
   if(closed){row.completed_at=now;row.sale_confirmed_at=parsed.cents>0?now:null;row.attribution_source='resposta_registrada';}
   let {data,error}=await sb.from('appointments').insert(row).select().single();
   if(error&&isMissingColumnError(error)){
@@ -6249,7 +6260,7 @@ async function closeAppointment(e,id){
   if(errEl)errEl.textContent='';
   const now=new Date().toISOString();
   const destination=isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
-  const patch={status:'atendido',revenue_cents:parsed.cents,completed_at:now,sale_confirmed_at:parsed.cents>0?now:null,attribution_source:appointment.reply_id?'resposta_registrada':'registro_manual'};
+  const patch={status:'atendido',revenue_cents:parsed.cents,completed_at:now,sale_confirmed_at:parsed.cents>0?now:null,attribution_source:appointment.reply_id?'resposta_registrada':'registro_manual',...attributionFields(appointment.origin||(appointment.reply_id?'resposta':(isServiceRegistrationAppointment({...appointment,status:'atendido'})?'registro_servico':'registro_manual')),appointment.contact_id,(state.replies||[]).find(r=>String(r.id)===String(appointment.reply_id||''))||null,now)};
   let {data,error}=await sb.from('appointments').update(patch).eq('id',id).eq('merchant_id',state.merchant.id).select();
   if(error&&isMissingColumnError(error)){
     ({data,error}=await sb.from('appointments').update({status:'atendido',revenue_cents:parsed.cents}).eq('id',id).eq('merchant_id',state.merchant.id).select());

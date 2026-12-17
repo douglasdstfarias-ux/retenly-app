@@ -750,8 +750,79 @@
     });
   }
 
+  var ATTRIBUTION_WINDOW_DAYS = 30;
+  function appointmentOrigin(a) {
+    if (!a) return '';
+    var origin = String(a.origin || '').toLowerCase().trim();
+    if (origin) return origin;
+    if (a.reply_id) return 'resposta';
+    return '';
+  }
+  function attributionStatus(a) {
+    return String((a && a.attribution_status) || '').toLowerCase().trim();
+  }
+  // Decisão de atribuição (1A): receita recuperada só com evidência —
+  // envio ao mesmo cliente dentro da janela de 30 dias antes da
+  // resposta/fechamento. Sem evidência fica 'pendente' (não infla a
+  // recuperada); registro de serviço é 'nao_atribuida' por origem.
+  function attributionDecision(input) {
+    input = input || {};
+    var origin = String(input.origin || '').toLowerCase().trim() || 'registro_manual';
+    var at = input.at ? new Date(input.at).getTime() : Date.now();
+    if (!at || isNaN(at)) at = Date.now();
+    var windowDays = Number(input.windowDays || ATTRIBUTION_WINDOW_DAYS) || ATTRIBUTION_WINDOW_DAYS;
+    var base = {
+      origin: origin,
+      attribution_window_days: windowDays,
+      attribution_decided_at: new Date(at).toISOString(),
+      attribution_send_id: null,
+      attribution_evidence: null
+    };
+    if (origin === 'registro_servico') {
+      base.attribution_status = 'nao_atribuida';
+      base.attribution_evidence = { type: 'registro_servico' };
+      return base;
+    }
+    var reply = input.reply || null;
+    var replyAt = reply && reply.created_at ? new Date(reply.created_at).getTime() : 0;
+    var anchor = replyAt && !isNaN(replyAt) ? replyAt : at;
+    var cutoff = anchor - windowDays * 86400000;
+    var contactId = String(input.contactId || (reply && reply.contact_id) || '');
+    var send = (input.sends || []).filter(function (x) {
+      if (!x || String(x.contact_id || '') !== contactId) return false;
+      var st = String(x.status || '').toLowerCase();
+      if (st && ['enviado', 'respondido'].indexOf(st) < 0) return false;
+      var t = x.created_at ? new Date(x.created_at).getTime() : 0;
+      return t && !isNaN(t) && t <= anchor && t >= cutoff;
+    }).sort(function (a, b) {
+      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
+    })[0] || null;
+    if (send) {
+      base.attribution_status = 'atribuida';
+      base.attribution_send_id = send.id || null;
+      base.attribution_evidence = {
+        type: reply ? 'envio_e_resposta' : 'envio',
+        send_id: send.id || null,
+        reply_id: reply ? reply.id || null : (input.replyId || null),
+        sent_at: send.created_at || null,
+        replied_at: reply ? reply.created_at || null : null,
+        window_days: windowDays
+      };
+    } else {
+      base.attribution_status = 'pendente';
+      base.attribution_evidence = {
+        type: 'sem_evidencia_na_janela',
+        reply_id: reply ? reply.id || null : (input.replyId || null),
+        window_days: windowDays
+      };
+    }
+    return base;
+  }
+
   function isServiceRegistrationAppointment(a) {
-    if (!a || a.reply_id) return false;
+    if (!a) return false;
+    if (appointmentOrigin(a) === 'registro_servico') return isClosedAppointment(a);
+    if (a.reply_id) return false;
     if (!isClosedAppointment(a)) return false;
     var service = String(a.service_name || '').split(' — com ')[0]
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
@@ -798,7 +869,18 @@
     var closed = appts.filter(function (a) {
       return isClosedAppointment(a) && !isServiceRegistrationAppointment(a);
     });
-    var sales = closed.filter(function (a) { return Number(a.revenue_cents || 0) > 0; });
+    // Fonte única (1A): com status novo, só 'atribuida' é receita
+    // recuperada; 'pendente'/'nao_atribuida' fica fora (sem evidência
+    // na janela de 30 dias). Legado sem status mantém a conta antiga.
+    var sales = closed.filter(function (a) {
+      if (Number(a.revenue_cents || 0) <= 0) return false;
+      var st = attributionStatus(a);
+      return !st || st === 'atribuida' || st === 'legado';
+    });
+    var unassigned = closed.filter(function (a) {
+      var st = attributionStatus(a);
+      return Number(a.revenue_cents || 0) > 0 && (st === 'pendente' || st === 'nao_atribuida');
+    });
     var closedPeople = new Set(sales.map(function (a) { return personKeyOf(a.contact_id, contacts); }));
     var legacySeen = new Set();
     var legacy = (sends || []).filter(function (x) {
@@ -816,7 +898,9 @@
       recoveredCount: recovered.length,
       attendedCount: closed.length,
       serviceRevenue: service.revenue,
-      serviceCount: service.count
+      serviceCount: service.count,
+      unassignedRevenue: unassigned.reduce(function (sum, a) { return sum + Number(a.revenue_cents || 0); }, 0),
+      unassignedCount: unassigned.length
     };
   }
 
@@ -931,6 +1015,10 @@
     hasRecentActiveAppointment: hasRecentActiveAppointment,
     hasRecentReplyEngagement: hasRecentReplyEngagement,
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
+    appointmentOrigin: appointmentOrigin,
+    attributionStatus: attributionStatus,
+    attributionDecision: attributionDecision,
+    ATTRIBUTION_WINDOW_DAYS: ATTRIBUTION_WINDOW_DAYS,
     serviceRevenueMetrics: serviceRevenueMetrics,
     revenueMetrics: revenueMetrics,
     activityMetrics: activityMetrics,

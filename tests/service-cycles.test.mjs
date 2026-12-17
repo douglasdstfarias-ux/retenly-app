@@ -25,6 +25,8 @@ const {
   hasRecentClosedAppointment,
   hasRecentActiveAppointment,
   hasRecentReplyEngagement,
+  attributionDecision,
+  appointmentOrigin,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -357,13 +359,13 @@ assert.equal(isClosedAppointment({ status: "confirmado", revenue_cents: 3000 }),
 assert.equal(isClosedAppointment({ status: "agendado", revenue_cents: 3000 }), false);
 assert.deepEqual(
   revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000, reply_id: "r1" }], [], []),
-  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 0, serviceCount: 0 },
+  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 0, serviceCount: 0, unassignedRevenue: 0, unassignedCount: 0 },
 );
 // Confirmado COM carimbo de fechamento já é comanda fechada: conta.
 assert.equal(isClosedAppointment({ status: "confirmado", sale_confirmed_at: "2026-12-17T10:00:00Z" }), true);
 assert.deepEqual(
   revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000, reply_id: "r1", sale_confirmed_at: "2026-12-17T10:00:00Z" }], [], []),
-  { recoveredRevenue: 3000, recoveredCount: 1, attendedCount: 1, serviceRevenue: 0, serviceCount: 0 },
+  { recoveredRevenue: 3000, recoveredCount: 1, attendedCount: 1, serviceRevenue: 0, serviceCount: 0, unassignedRevenue: 0, unassignedCount: 0 },
 );
 // Atendido e realizado de campanha contam como recuperada (realizado com
 // reply_id antes não caía em receita nenhuma).
@@ -376,7 +378,7 @@ assert.deepEqual(
     [],
     [{ contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 }],
   ),
-  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 3000, serviceCount: 1 },
+  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 3000, serviceCount: 1, unassignedRevenue: 0, unassignedCount: 0 },
 );
 // Painel × Resultados, mesma conta: recuperada + serviços, legado sem duplicar.
 assert.deepEqual(
@@ -392,7 +394,7 @@ assert.deepEqual(
     ],
     [{ contact_id: "c2", service_name: "Corte", value_cents: 3000 }],
   ),
-  { recoveredRevenue: 16500, recoveredCount: 2, attendedCount: 1, serviceRevenue: 3000, serviceCount: 1 },
+  { recoveredRevenue: 16500, recoveredCount: 2, attendedCount: 1, serviceRevenue: 3000, serviceCount: 1, unassignedRevenue: 0, unassignedCount: 0 },
 );
 
 // ---- Métricas do print do Bio (17/12): registros reais -------------------
@@ -555,6 +557,39 @@ assert.deepEqual(
   assert.equal(hasRecentActiveAppointment([{ contact_id: "c1", status: "agendado", created_at: now }], ["c-original", "c1"], now), true);
   assert.equal(hasRecentReplyEngagement([{ contact_id: "c1", intent: "preco", created_at: now }], ["c-original", "c1"], now), true);
   assert.equal(hasRecentClosedAppointment([fechadaSemCarimbo], ["c-original", "c2"], now), false);
+}
+
+// ---- 1A fonte única: origem/atribuição janela 30 dias -------------------
+{
+  const reply = { id: "r1", contact_id: "c1", created_at: "2026-12-17T10:00:00Z" };
+  const dentro = attributionDecision({ origin: "resposta", contactId: "c1", reply, at: "2026-12-17T11:00:00Z",
+    sends: [{ id: "s1", contact_id: "c1", status: "enviado", created_at: "2026-11-17T10:00:00Z" }] });
+  assert.equal(dentro.attribution_status, "atribuida");
+  assert.equal(dentro.attribution_send_id, "s1");
+  assert.equal(dentro.attribution_window_days, 30);
+  assert.equal(dentro.attribution_evidence.reply_id, "r1");
+  const fora = attributionDecision({ origin: "resposta", contactId: "c1", reply, at: "2026-12-17T11:00:00Z",
+    sends: [{ id: "s0", contact_id: "c1", status: "enviado", created_at: "2026-11-16T09:59:59Z" }] });
+  assert.equal(fora.attribution_status, "pendente");
+  assert.equal(fora.attribution_send_id, null);
+  const outroCliente = attributionDecision({ origin: "registro_manual", contactId: "c1", at: "2026-12-17T11:00:00Z",
+    sends: [{ id: "s2", contact_id: "c2", status: "enviado", created_at: "2026-12-16T10:00:00Z" }] });
+  assert.equal(outroCliente.attribution_status, "pendente");
+  const servico = attributionDecision({ origin: "registro_servico", contactId: "c1", at: "2026-12-17T11:00:00Z", sends: [] });
+  assert.equal(servico.attribution_status, "nao_atribuida");
+  assert.equal(appointmentOrigin({ reply_id: "r1" }), "resposta");
+  // Receita: atribuída entra, pendente fica fora, legado mantém conta.
+  const base = { contact_id: "c1", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 3000, reply_id: "r1", origin: "resposta" };
+  assert.equal(revenueMetrics([{ ...base, attribution_status: "atribuida" }], [], []).recoveredRevenue, 3000);
+  const pend = revenueMetrics([{ ...base, attribution_status: "pendente" }], [], []);
+  assert.equal(pend.recoveredRevenue, 0);
+  assert.equal(pend.unassignedRevenue, 3000);
+  assert.equal(revenueMetrics([{ ...base, attribution_status: "legado" }], [], []).recoveredRevenue, 3000);
+  assert.equal(revenueMetrics([{ ...base }], [], []).recoveredRevenue, 3000);
+  // Serviço por origem mesmo com nome Retorno Retenly: gaveta de serviços.
+  const svc = revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "realizado", revenue_cents: 4500, origin: "registro_servico", attribution_status: "nao_atribuida" }], [], []);
+  assert.equal(svc.serviceRevenue, 4500);
+  assert.equal(svc.recoveredRevenue, 0);
 }
 
 console.log("service-cycles: todos os testes passaram");

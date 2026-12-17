@@ -987,6 +987,70 @@
       banner: banner.length, bannerRows: banner, optout: optout.length, optoutRows: optout };
   }
 
+
+  // ---- 1B ficha individual: histórico real do cliente -------------------
+  // Fonte: appointments fechados + service_history, deduplicando o espelho
+  // (mesma pessoa/dia/serviço/valor ou appointment_id). Snapshot do contato
+  // não entra como visita — só fato registrado conta.
+  function clientProfile(contact, appointments, serviceHistory, contacts, options) {
+    options = options || {};
+    if (!contact) return null;
+    var key = phonePersonKey(contact.phone) || ('id:' + String(contact.id || ''));
+    var ids = {};
+    (contacts || []).forEach(function (c) {
+      if (c && (String(c.id) === String(contact.id) || (key.indexOf('tel:') === 0 && phonePersonKey(c.phone) === key))) ids[String(c.id)] = true;
+    });
+    ids[String(contact.id)] = true;
+    function norm(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');}
+    function day(t){var d=new Date(t);return isNaN(d)?'':d.toISOString().slice(0,10);}
+    var events=[]; var seen={}; var apptIds={};
+    (appointments||[]).forEach(function(a){
+      if(!a||!ids[String(a.contact_id)]||!isClosedAppointment(a))return;
+      var at=closedAppointmentAt(a)||new Date(a.created_at||0).getTime();
+      if(!at||isNaN(at))return;
+      var parts=splitServiceAndProfessional(a.service_name||'');
+      var ev={id:a.id||null,source:'appointment',at:at,date:day(at),service:parts.service||'Atendimento',professional:a.professional_name||parts.professional||'',valueCents:Number(a.revenue_cents||0),origin:appointmentOrigin(a)||'',attributionStatus:attributionStatus(a)};
+      events.push(ev); if(a.id)apptIds[String(a.id)]=true;
+      seen[[day(at),norm(ev.service),ev.valueCents].join('|')]=true;
+    });
+    (serviceHistory||[]).forEach(function(h){
+      if(!h||!ids[String(h.contact_id)])return;
+      if(h.appointment_id&&apptIds[String(h.appointment_id)])return;
+      var at=new Date(h.performed_at||h.created_at||0).getTime();
+      if(!at||isNaN(at))return;
+      var parts=splitServiceAndProfessional(h.service_name||'');
+      var ev={id:h.id||null,source:'service_history',at:at,date:day(at),service:parts.service||'Atendimento',professional:h.professional_name||parts.professional||'',valueCents:Number(h.value_cents||0),origin:'registro_servico',attributionStatus:'nao_atribuida'};
+      var k=[day(at),norm(ev.service),ev.valueCents].join('|');
+      if(seen[k])return; seen[k]=true; events.push(ev);
+    });
+    events.sort(function(a,b){return b.at-a.at;});
+    var visitDays=[]; var seenDay={};
+    events.forEach(function(e){if(!seenDay[e.date]){seenDay[e.date]=true;visitDays.push(e.date);}});
+    visitDays.sort();
+    var intervals=[];
+    for(var i=1;i<visitDays.length;i++)intervals.push(Math.round((new Date(visitDays[i]+'T12:00:00Z')-new Date(visitDays[i-1]+'T12:00:00Z'))/86400000));
+    var sorted=intervals.slice().sort(function(a,b){return a-b;});
+    var median=null;
+    if(sorted.length){var mid=Math.floor(sorted.length/2);median=sorted.length%2?sorted[mid]:Math.round((sorted[mid-1]+sorted[mid])/2);}
+    var total=events.reduce(function(sum,e){return sum+e.valueCents;},0);
+    var paid=events.filter(function(e){return e.valueCents>0;});
+    function top(field){var counts={},best='';events.forEach(function(e){var v=String(e[field]||'').trim();if(!v)return;counts[v]=(counts[v]||0)+1;if(!best||counts[v]>counts[best])best=v;});return best;}
+    var last=events[0]||null;
+    var today=options.today?new Date(String(options.today).slice(0,10)+'T12:00:00Z').getTime():Date.now();
+    var daysSince=last?Math.max(0,Math.floor((today-last.at)/86400000)):null;
+    var margin=median?Math.max(3,Math.round(median*0.2)):null;
+    var status=!last?'sem_historico':!median?'sem_padrao':daysSince>median+margin?'vencido':daysSince>=median-margin?'vencendo':'em_dia';
+    return {
+      contactId:contact.id,events:events,visitCount:visitDays.length,eventCount:events.length,
+      lastVisitAt:last?last.at:null,lastVisitDate:last?last.date:null,lastService:last?last.service:'',lastProfessional:last?last.professional:'',lastValueCents:last?last.valueCents:0,
+      totalCents:total,averageTicketCents:paid.length?Math.round(total/paid.length):0,
+      intervals:intervals,intervalDays:median,intervalCount:intervals.length,
+      intervalConfidence:intervals.length>=3?'consolidado':intervals.length>=1?'inicial':'sem_padrao',
+      nextExpectedDate:last&&median?day(last.at+median*86400000):null,daysSinceLastVisit:daysSince,returnStatus:status,
+      topService:top('service'),topProfessional:top('professional')
+    };
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1026,7 +1090,8 @@
     phonePersonKey: phonePersonKey,
     isWaitingReply: isWaitingReply,
     isBannerReply: isBannerReply,
-    waitingReplyMetrics: waitingReplyMetrics
+    waitingReplyMetrics: waitingReplyMetrics,
+    clientProfile: clientProfile
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

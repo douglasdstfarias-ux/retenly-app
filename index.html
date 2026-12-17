@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.17">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.18">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -131,6 +131,7 @@ th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.
 @media(max-width:760px){.capture-link{flex-direction:column}.capture-link button{width:100%}}
 .list-tools{display:grid;gap:10px;margin:12px 0}.list-tools label{margin:0}.chip-row{display:flex;flex-wrap:wrap;gap:6px}.chip-row button{min-height:36px;padding:6px 11px;margin:0;border-radius:999px;background:var(--bg);border-color:var(--line);color:var(--ink);font-size:.88rem}.chip-row button.active{background:var(--brand);border-color:var(--brand);color:#fff}.compact-list{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--surface)}.compact-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line)}.compact-row:last-child{border-bottom:0}.compact-row:nth-child(even){background:var(--surface2)}.compact-main{min-width:0}.compact-title{font-weight:800;line-height:1.25;overflow-wrap:anywhere}.compact-meta{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;color:var(--muted);font-size:.86rem;line-height:1.3;margin-top:3px}.compact-meta .badge{font-size:.72rem;padding:1px 7px}.compact-actions{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}.compact-actions .btn,.compact-actions button{min-height:38px;padding:7px 11px;margin:0;font-size:.9rem}.list-more{width:100%;margin:12px 0 0}.list-empty{padding:16px;color:var(--muted)}details.fold{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:var(--surface);margin-top:14px}details.fold>summary{cursor:pointer;font-weight:800;min-height:40px;display:flex;align-items:center}details.fold .card{box-shadow:none}details.inline-fold summary{cursor:pointer;color:var(--brand);font-weight:700;font-size:.9rem}
 @media(max-width:760px){.compact-row{grid-template-columns:minmax(0,1fr);gap:8px;padding:10px}.compact-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}.compact-actions .btn,.compact-actions button{width:100%}}
+.client-profile{margin-top:16px}.profile-head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.profile-head h2{margin:0;overflow-wrap:anywhere}.profile-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.profile-stat{border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--surface2);min-width:0}.profile-stat small{display:block;color:var(--muted);font-weight:700}.profile-stat strong{display:block;font-size:1.05rem;overflow-wrap:anywhere}.profile-history{display:grid;gap:0;border:1px solid var(--line);border-radius:12px;overflow:hidden}.profile-event{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:9px 11px;border-bottom:1px solid var(--line);align-items:center}.profile-event:last-child{border-bottom:0}.profile-event small{color:var(--muted);display:block}@media(min-width:761px){.profile-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}@media(max-width:760px){.return-actions{grid-template-columns:1fr auto auto}}
 @media print{body>*{display:none!important}main{display:block!important}.topbar,.foot,.tabs,.hero,.no-print{display:none!important}.card{box-shadow:none}}
 .toast{position:fixed;left:50%;bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));transform:translate(-50%,calc(100% + 32px));opacity:0;visibility:hidden;pointer-events:none;background:var(--ink);color:var(--bg);padding:13px 48px 13px 20px;border-radius:16px;font-weight:700;font-size:.95rem;z-index:99;transition:transform .25s ease,opacity .25s ease,visibility 0s linear .25s;max-width:min(92vw,560px);text-align:center;box-shadow:var(--shadow)}
 .toast.show{transform:translate(-50%,0);opacity:1;visibility:visible;transition:transform .25s ease,opacity .25s ease}
@@ -282,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.17"></script>
-<script src="assets/service-cycles.js?v=20261217.17"></script>
-<script src="assets/version-check.js?v=20261217.17"></script>
-<script src="assets/anti-ban.js?v=20261217.17"></script>
+<script src="assets/supabase.js?v=20261217.18"></script>
+<script src="assets/service-cycles.js?v=20261217.18"></script>
+<script src="assets/version-check.js?v=20261217.18"></script>
+<script src="assets/anti-ban.js?v=20261217.18"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.17";
+window.RETENLY_VERSION = "20261217.18";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -365,7 +366,7 @@ const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, previewMerchant:false };
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1727,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.17');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.18');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2923,7 +2924,7 @@ function returnListResultsHtml(){
     </div>
     <div class="return-actions">
       <a class="btn" ${waAttrs()} href="${waLink(c.phone,defaultMessage(c))}" onclick="return guardDirectWhatsApp('${c.id}',event)">WhatsApp</a>
-      <button type="button" class="secondary" onclick="editContact('${c.id}')">Editar</button>
+      <button type="button" class="secondary" onclick="openClientProfile('${c.id}')">Ficha</button><button type="button" class="secondary" onclick="editContact('${c.id}')">Editar</button>
       <button type="button" class="secondary" onclick="setConsent('${c.id}','optout')">SAIR</button>
     </div>
   </div>`).join('');
@@ -5175,6 +5176,7 @@ function contactsView(){
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
   ${editContactHtml()}
+  ${clientProfileHtml()}
   ${scheduledCallsHtml()}
   ${serviceReturnsHtml()}
   <div class="card" style="margin-top:16px"><div class="campaign-head"><div><h2>Clientes e situação de retorno (${state.contacts.length})</h2><p class="muted" style="margin:4px 0 0">20 por vez, quem precisa voltar primeiro.</p></div><button type="button" class="secondary" onclick="exportContactsCsv()" ${state.contacts.length?'':'disabled'}>Exportar contatos CSV</button></div>${state.contacts.length?returnListHtml():'<p class="muted">Nenhum cliente cadastrado ainda.</p>'}</div>`;
@@ -5217,6 +5219,33 @@ async function addContact(e){
   if(error)return notify(error.message);
   if('pet_name' in built.row) saveLocalPetName(built.row.phone,built.row.pet_name||'');
   await loadMerchantData(state.merchant.id);render();notify('Cliente salvo com origem e qualidade da data registradas.');
+}
+
+function openClientProfile(id){state.profileContactId=id;state.tab='contatos';render();setTimeout(()=>document.getElementById('clientProfileCard')?.scrollIntoView({behavior:'smooth',block:'start'}),50);}
+function closeClientProfile(){state.profileContactId='';render();}
+function clientProfileHtml(){
+  const c=state.contacts.find(x=>x.id===state.profileContactId);
+  if(!c)return '';
+  const lib=window.RetenlyServiceCycles;
+  const prof=lib&&lib.clientProfile?lib.clientProfile(c,state.appointments||[],state.serviceHistory||[],state.contacts||[]):null;
+  if(!prof)return '';
+  const statusLabel={vencido:'⏰ Passou do ritmo dele',vencendo:'🟡 Chegando no ritmo dele',em_dia:'✅ Dentro do ritmo dele',sem_padrao:'Ritmo ainda sem padrão',sem_historico:'Sem visita registrada'}[prof.returnStatus]||'';
+  const interval=prof.intervalDays?`a cada ~${prof.intervalDays} dia(s)`:'ainda sem padrão';
+  const confidence=prof.intervalConfidence==='consolidado'?'ritmo confirmado pelo histórico':prof.intervalConfidence==='inicial'?'ritmo inicial — confirma com mais visitas':'precisa de pelo menos 2 visitas registradas';
+  const events=prof.events.slice(0,12).map(e=>`<div class="profile-event"><div><strong>${esc(e.service)}</strong><small>${fmtDate(e.date)}${e.professional?' · com '+esc(e.professional):''}</small></div><strong>${e.valueCents?money(e.valueCents):'sem valor'}</strong></div>`).join('');
+  return `<section id="clientProfileCard" class="card client-profile" aria-label="Ficha do cliente">
+    <div class="profile-head"><div><h2>${esc(contactDisplayName(c))}</h2><p class="muted" style="margin:3px 0 0">${esc(formatPhoneBR(c.phone))} · ${esc(statusLabel)}</p></div><button type="button" class="secondary" onclick="closeClientProfile()" aria-label="Fechar ficha">✕</button></div>
+    <div class="profile-grid">
+      <div class="profile-stat"><small>Última visita</small><strong>${prof.lastVisitDate?fmtDate(prof.lastVisitDate):'—'}</strong><small>${prof.daysSinceLastVisit!==null?'há '+prof.daysSinceLastVisit+' dia(s)':''}</small></div>
+      <div class="profile-stat"><small>Último valor</small><strong>${prof.lastValueCents?money(prof.lastValueCents):'—'}</strong><small>${esc(prof.lastService||'')}</small></div>
+      <div class="profile-stat"><small>Ritmo dele</small><strong>${esc(interval)}</strong><small>${esc(confidence)}</small></div>
+      <div class="profile-stat"><small>Próxima volta esperada</small><strong>${prof.nextExpectedDate?fmtDate(prof.nextExpectedDate):'—'}</strong><small>${prof.visitCount} visita(s) registrada(s)</small></div>
+      <div class="profile-stat"><small>Total registrado</small><strong>${money(prof.totalCents)}</strong><small>ticket médio ${prof.averageTicketCents?money(prof.averageTicketCents):'—'}</small></div>
+      <div class="profile-stat"><small>Serviço que mais faz</small><strong>${esc(prof.topService||'—')}</strong><small>${prof.topProfessional?'com '+esc(prof.topProfessional):''}</small></div>
+    </div>
+    <h3 style="margin:10px 0 8px">Histórico real</h3>
+    ${events?`<div class="profile-history">${events}</div>${prof.events.length>12?`<p class="muted">Mostrando as 12 mais recentes de ${prof.events.length}.</p>`:''}`:'<p class="muted">Nenhuma visita registrada ainda. Registre um serviço e a ficha começa a montar o ritmo dele.</p>'}
+  </section>`;
 }
 function editContact(id){state.editingContactId=id;state.tab='contatos';render();setTimeout(()=>document.getElementById('editContactCard')?.scrollIntoView({behavior:'smooth',block:'start'}),50);}
 function cancelEditContact(){state.editingContactId='';render();}

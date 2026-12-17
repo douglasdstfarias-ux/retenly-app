@@ -27,6 +27,7 @@ const {
   hasRecentReplyEngagement,
   attributionDecision,
   appointmentOrigin,
+  clientProfile,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -590,6 +591,46 @@ assert.deepEqual(
   const svc = revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "realizado", revenue_cents: 4500, origin: "registro_servico", attribution_status: "nao_atribuida" }], [], []);
   assert.equal(svc.serviceRevenue, 4500);
   assert.equal(svc.recoveredRevenue, 0);
+}
+
+
+// ---- 1B ficha individual: histórico real + intervalo pessoal ----------
+{
+  const contact={id:"c1",name:"João",phone:"5581999998888"};
+  const dup={id:"c1-dup",name:"João",phone:"81999998888"};
+  const appts=[
+    {id:"a1",contact_id:"c1",status:"realizado",service_name:"Corte — com Douglas",revenue_cents:3000,completed_at:"2026-10-20T12:00:00Z",origin:"registro_servico"},
+    {id:"a2",contact_id:"c1-dup",status:"atendido",service_name:"Corte",professional_name:"Douglas",revenue_cents:3500,completed_at:"2026-11-10T12:00:00Z"},
+    {id:"a3",contact_id:"c1",status:"atendido",service_name:"Barba",revenue_cents:2000,completed_at:"2026-12-01T12:00:00Z"},
+    {id:"a4",contact_id:"c1",status:"agendado",service_name:"Corte",revenue_cents:9999,created_at:"2026-12-16T12:00:00Z"},
+    {id:"a5",contact_id:"c2",status:"atendido",service_name:"Corte",revenue_cents:9999,completed_at:"2026-12-15T12:00:00Z"},
+  ];
+  const history=[
+    // espelho de a1: não duplica
+    {id:"h1",contact_id:"c1",service_name:"Corte",professional_name:"Douglas",value_cents:3000,performed_at:"2026-10-20T12:00:00Z"},
+    {id:"h2",contact_id:"c1",service_name:"Sobrancelha",value_cents:1500,performed_at:"2026-09-29T12:00:00Z"},
+  ];
+  const prof=clientProfile(contact,appts,history,[contact,dup],{today:"2026-12-17"});
+  assert.equal(prof.eventCount,4);
+  assert.equal(prof.visitCount,4);
+  assert.equal(prof.lastVisitDate,"2026-12-01");
+  assert.equal(prof.lastValueCents,2000);
+  assert.equal(prof.lastService,"Barba");
+  assert.equal(prof.totalCents,10000);
+  assert.deepEqual(prof.intervals,[21,21,21]);
+  assert.equal(prof.intervalDays,21);
+  assert.equal(prof.intervalConfidence,"consolidado");
+  assert.equal(prof.nextExpectedDate,"2026-12-22");
+  assert.equal(prof.topService,"Corte");
+  assert.equal(prof.topProfessional,"Douglas");
+  // Uma visita só: sem padrão inventado.
+  const one=clientProfile(contact,[appts[0]],[],[contact],{today:"2026-12-17"});
+  assert.equal(one.intervalDays,null);
+  assert.equal(one.returnStatus,"sem_padrao");
+  // Sem histórico: ficha vazia honesta.
+  const none=clientProfile(contact,[],[],[contact],{today:"2026-12-17"});
+  assert.equal(none.visitCount,0);
+  assert.equal(none.returnStatus,"sem_historico");
 }
 
 console.log("service-cycles: todos os testes passaram");

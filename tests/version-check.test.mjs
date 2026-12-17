@@ -217,3 +217,24 @@ assert.match(index, /already_registered/, "retry já registrado não soma linha 
 assert.match(index, /if\(!isMissingRegisterServiceRpc\(rpc\.error\)\) throw rpc\.error;/, "fallback só sem a RPC; outro erro mostra");
 assert.match(index, /delete retry\.idempotency_key;/, "banco sem coluna cai no caminho antigo");
 console.log("register-service-rpc: ok");
+
+// Dados locais -> banco (021): merchants.settings jsonb, fallback local.
+const migration021 = readFileSync(new URL("../supabase/migrations/021_merchants_settings_locais.sql", import.meta.url), "utf8");
+assert.match(migration021, /add column if not exists settings jsonb not null default '\{\}'::jsonb/, "settings jsonb idempotente");
+assert.match(migration021, /jsonb_typeof\(settings\) = 'object'/, "settings sempre objeto");
+for (const key of ["logo_data_url","catalog","opening_hours","pix_deposit_type","scheduled_calls","pet_names","referrals"])
+  assert.ok(migration021.includes(key), "chave documentada: " + key);
+assert.match(index, /function syncMerchantSettings\(patch\)/, "sync para o banco");
+assert.match(index, /if\(!sb\|\|!hasSettingsColumn\(m\)\) return;/, "sem 021 vale o aparelho, nada quebra");
+assert.match(index, /function hydrateMerchantSettings\(\)/, "banco espelha no aparelho ao abrir");
+assert.match(index, /hydrateMerchantSettings\(\);/, "hydrate no loadMerchantData");
+assert.match(index, /syncMerchantSettings\(\{logo_data_url:dataUrl\|\|null\}\)/, "logo sincroniza");
+assert.match(index, /syncMerchantSettings\(\{catalog,opening_hours:opening,\.\.\.legacy\}\)/, "catálogo/horário sincronizam");
+assert.match(index, /syncMerchantSettings\(merchantInfo\)/, "sinal sincroniza");
+assert.match(index, /syncMerchantSettings\(\{scheduled_calls:clean\}\)/, "chamadas sincronizam");
+assert.match(index, /syncMerchantSettings\(\{pet_names:local\}\)/, "pet sincroniza");
+assert.match(index, /syncMerchantSettings\(\{referrals:reg\}\)/, "indicações sincronizam");
+assert.match(index, /merchantSettings\(merchant\)\.logo_data_url/, "logo lê do banco");
+assert.match(index, /settings\.catalog/, "catálogo lê do banco");
+assert.match(index, /if\(Object\.keys\(snap\)\.length\) syncMerchantSettings\(snap\);/, "aparelho com dados sobe uma vez");
+console.log("dados-locais-banco-021: ok");

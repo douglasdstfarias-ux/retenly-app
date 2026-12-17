@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.24">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.25">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.24"></script>
-<script src="assets/service-cycles.js?v=20261217.24"></script>
-<script src="assets/version-check.js?v=20261217.24"></script>
-<script src="assets/anti-ban.js?v=20261217.24"></script>
+<script src="assets/supabase.js?v=20261217.25"></script>
+<script src="assets/service-cycles.js?v=20261217.25"></script>
+<script src="assets/version-check.js?v=20261217.25"></script>
+<script src="assets/anti-ban.js?v=20261217.25"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.24";
+window.RETENLY_VERSION = "20261217.25";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -619,8 +619,8 @@ function petNameOf(c){
   if(!c) return '';
   const fromDb=String(c.pet_name||'').trim();
   if(fromDb) return fromDb;
-  const local=localPetNames();
-  return String(local[digits(c.phone)]||local[String(c.id||'')]||'').trim();
+  const local=localPetNames(); const fromSettings=merchantSettings().pet_names||{};
+  return String(fromSettings[digits(c.phone)]||local[digits(c.phone)]||local[String(c.id||'')]||'').trim();
 }
 function saveLocalPetName(phone,petName){
   try{
@@ -628,6 +628,7 @@ function saveLocalPetName(phone,petName){
     if(!key) return;
     if(String(petName||'').trim()) local[key]=String(petName).trim(); else delete local[key];
     localStorage.setItem(petNamesKey(),JSON.stringify(local));
+    syncMerchantSettings({pet_names:local});
   }catch(e){/* localStorage indisponível: vale a coluna do banco, se houver */}
 }
 function applyLocalPetNames(contacts){
@@ -718,17 +719,81 @@ function safeFirstName(name){
   if(!first||/^\d+$/.test(first)||['cliente','contato'].includes(searchNorm(first))) return '';
   return first.charAt(0).toUpperCase()+first.slice(1);
 }
+
+// --- Dados locais -> banco (021): merchants.settings jsonb ---
+// Logo/catálogo/horário/sinal/chamadas/pet/indicações seguem o
+// comerciante entre aparelhos. Banco é a fonte quando a coluna existe;
+// cópia local continua como cache e fallback (sem 021, nada quebra).
+function merchantSettings(merchant){
+  const raw=(merchant||state.merchant)?.settings;
+  return (raw&&typeof raw==='object'&&!Array.isArray(raw))?raw:{};
+}
+function hasSettingsColumn(merchant){
+  return Boolean(merchant&&Object.prototype.hasOwnProperty.call(merchant,'settings'));
+}
+let settingsSyncTimer=null;
+function syncMerchantSettings(patch){
+  const m=state.merchant; if(!m||isPreviewing()) return;
+  m.settings={...merchantSettings(m),...(patch||{}),settings_updated_at:new Date().toISOString()};
+  if(!sb||!hasSettingsColumn(m)) return;
+  clearTimeout(settingsSyncTimer);
+  settingsSyncTimer=setTimeout(async()=>{
+    try{ await sb.from('merchants').update({settings:m.settings}).eq('id',m.id); }catch(e){/* vale a cópia local; próxima gravação tenta de novo */}
+  },400);
+}
+function localSettingsSnapshot(){
+  const info=(()=>{try{return JSON.parse(localStorage.getItem('retenlyMerchantInfo:'+(state.merchant?.id||'sem-negocio'))||'{}')||{};}catch(e){return {};}})();
+  const snap={};
+  try{ const logo=localStorage.getItem(merchantLogoKey(state.merchant)); if(logo) snap.logo_data_url=logo; }catch(e){}
+  for(const k of ['catalog','opening_hours','business_hours','services_prices','pix_deposit_type','pix_deposit_percent'])
+    if(info[k]!==undefined&&info[k]!==null&&info[k]!=='') snap[k]=info[k];
+  try{ const calls=JSON.parse(localStorage.getItem(scheduledCallsKey())||'[]'); if(Array.isArray(calls)&&calls.length) snap.scheduled_calls=calls; }catch(e){}
+  const pets=localPetNames(); if(Object.keys(pets).length) snap.pet_names=pets;
+  return snap;
+}
+// Ao abrir o negócio: banco -> aparelho (espelha nas chaves locais que
+// as telas já leem); banco vazio + aparelho com dados -> sobe uma vez.
+function hydrateMerchantSettings(){
+  const m=state.merchant; if(!m||isPreviewing()) return;
+  const fromDb=merchantSettings(m);
+  if(!Object.keys(fromDb).length){
+    const snap=localSettingsSnapshot();
+    if(Object.keys(snap).length) syncMerchantSettings(snap);
+    return;
+  }
+  try{
+    if(fromDb.logo_data_url) localStorage.setItem(merchantLogoKey(m),String(fromDb.logo_data_url));
+    const info={};
+    for(const k of ['catalog','opening_hours','business_hours','services_prices','pix_deposit_type','pix_deposit_percent'])
+      if(fromDb[k]!==undefined) info[k]=fromDb[k];
+    if(Object.keys(info).length) saveLocalMerchantInfo(info);
+    if(Array.isArray(fromDb.scheduled_calls)) localStorage.setItem(scheduledCallsKey(),JSON.stringify(fromDb.scheduled_calls));
+    if(fromDb.pet_names&&typeof fromDb.pet_names==='object') localStorage.setItem(petNamesKey(),JSON.stringify(fromDb.pet_names));
+    if(fromDb.referrals&&typeof fromDb.referrals==='object'){
+      const reg=referralRegistry();
+      const merged={referrers:{...reg.referrers,...(fromDb.referrals.referrers||{})},
+        attributions:[...reg.attributions],credits:[...reg.credits]};
+      for(const a of (fromDb.referrals.attributions||[]))
+        if(!merged.attributions.some(x=>x.referred_merchant_id===a.referred_merchant_id)) merged.attributions.push(a);
+      for(const c of (fromDb.referrals.credits||[]))
+        if(!merged.credits.some(x=>x.id===c.id)) merged.credits.push(c);
+      localStorage.setItem(REFERRAL_REGISTRY_KEY,JSON.stringify(merged));
+    }
+  }catch(e){/* aparelho sem storage: telas leem do banco via settings */}
+}
+
 function merchantReplyInfo(){
   const m=state.merchant||{};
   let local={};
   try{ local=JSON.parse(localStorage.getItem('retenlyMerchantInfo:'+(m.id||'sem-negocio'))||'{}')||{}; }catch(e){}
-  const catalog=(Array.isArray(m.catalog)&&m.catalog.length)?m.catalog:(local.catalog||[]);
-  const opening=(Array.isArray(m.opening_hours)&&m.opening_hours.length)?m.opening_hours:(local.opening_hours||[]);
+  const settings=merchantSettings(m);
+  const catalog=(Array.isArray(m.catalog)&&m.catalog.length)?m.catalog:(Array.isArray(settings.catalog)&&settings.catalog.length?settings.catalog:(local.catalog||[]));
+  const opening=(Array.isArray(m.opening_hours)&&m.opening_hours.length)?m.opening_hours:(Array.isArray(settings.opening_hours)&&settings.opening_hours.length?settings.opening_hours:(local.opening_hours||[]));
   return {...m,
-    business_hours:String(m.business_hours||local.business_hours||'').trim(),
-    services_prices:String(m.services_prices||local.services_prices||'').trim(),
-    pix_deposit_type:(m.pix_deposit_type==='percent'||m.pix_deposit_type==='fixed')?m.pix_deposit_type:(local.pix_deposit_type==='percent'?'percent':'fixed'),
-    pix_deposit_percent:(m.pix_deposit_percent!==null&&m.pix_deposit_percent!==undefined)?m.pix_deposit_percent:(local.pix_deposit_percent??null),
+    business_hours:String(m.business_hours||settings.business_hours||local.business_hours||'').trim(),
+    services_prices:String(m.services_prices||settings.services_prices||local.services_prices||'').trim(),
+    pix_deposit_type:(m.pix_deposit_type==='percent'||m.pix_deposit_type==='fixed')?m.pix_deposit_type:(settings.pix_deposit_type==='percent'||local.pix_deposit_type==='percent'?'percent':'fixed'),
+    pix_deposit_percent:(m.pix_deposit_percent!==null&&m.pix_deposit_percent!==undefined)?m.pix_deposit_percent:(settings.pix_deposit_percent??local.pix_deposit_percent??null),
     catalog,opening_hours:opening};
 }
 // --- Catálogo com foto + horário estruturado (Bio 16/12/2026) ---
@@ -814,6 +879,7 @@ async function persistCatalogAndHours(patch){
     services_prices:catalog.length?catalog.map(x=>x.priceText?x.name+': '+x.priceText:x.name).join('\n'):(info.services_prices||''),
   };
   saveLocalMerchantInfo({catalog,opening_hours:opening,...legacy});
+  syncMerchantSettings({catalog,opening_hours:opening,...legacy});
   if(Object.prototype.hasOwnProperty.call(m,'catalog')) m.catalog=catalog;
   if(Object.prototype.hasOwnProperty.call(m,'opening_hours')) m.opening_hours=opening;
   m.business_hours=legacy.business_hours; m.services_prices=legacy.services_prices;
@@ -1728,7 +1794,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.24');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.25');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2079,6 +2145,7 @@ async function loadBillingData(){
   }
 }
 async function loadMerchantData(mid,opts){
+  hydrateMerchantSettings();
   const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
     sb.from('contacts').select('*').eq('merchant_id',mid).order('last_visit_date',{ascending:true}),
     sb.from('campaigns').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}),
@@ -2544,7 +2611,7 @@ async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.f
 // em qualquer aparelho (localStorage fica só neste navegador).
 function merchantLogoKey(merchant){ return 'retenlyMerchantLogo:'+String(merchant?.id||''); }
 function merchantLogo(merchant){
-  const fromDb=merchant?.logo_url||merchant?.logo_data_url||'';
+  const fromDb=merchant?.logo_url||merchant?.logo_data_url||merchantSettings(merchant).logo_data_url||'';
   if(fromDb) return String(fromDb);
   try{ return localStorage.getItem(merchantLogoKey(merchant))||''; }catch(e){ return ''; }
 }
@@ -2605,6 +2672,7 @@ async function persistMerchantLogo(dataUrl){
     if(dataUrl) localStorage.setItem(merchantLogoKey(m),dataUrl);
     else localStorage.removeItem(merchantLogoKey(m));
   }catch(e){ /* armazenamento cheio/bloqueado: tenta o banco abaixo */ }
+  syncMerchantSettings({logo_data_url:dataUrl||null});
   // Só grava no banco quando a coluna opcional já existe no registro;
   // sem coluna, nada quebra e vale a cópia local deste aparelho.
   const column=Object.prototype.hasOwnProperty.call(m,'logo_url')?'logo_url'
@@ -3603,7 +3671,8 @@ function loadScheduledCalls(){
   if(!state.merchant) return [];
   try{
     const raw=JSON.parse(localStorage.getItem(scheduledCallsKey())||'[]');
-    return Array.isArray(raw)?raw.filter(x=>x&&x.id&&x.contact_id&&x.date):[];
+    const list=Array.isArray(raw)&&raw.length?raw:(merchantSettings().scheduled_calls||[]);
+    return Array.isArray(list)?list.filter(x=>x&&x.id&&x.contact_id&&x.date):[];
   }catch(e){ return []; }
 }
 function saveScheduledCalls(list){
@@ -3611,6 +3680,7 @@ function saveScheduledCalls(list){
   const cutoff=addDaysToKey(scheduledTodayKey(),-30);
   const clean=(list||[]).filter(x=>String(x.status||'pendente')==='pendente'||String(x.date||'')>=cutoff);
   try{ localStorage.setItem(scheduledCallsKey(),JSON.stringify(clean)); }catch(e){}
+  syncMerchantSettings({scheduled_calls:clean});
   return clean;
 }
 function scheduledPendingCalls(){
@@ -6801,6 +6871,7 @@ function referralRegistry(){
 }
 function saveReferralRegistry(reg){
   try{localStorage.setItem(REFERRAL_REGISTRY_KEY,JSON.stringify(reg));}catch(e){}
+  syncMerchantSettings({referrals:reg});
 }
 function snapshotReferrerIdentity(){
   if(!state.merchant||isPreviewing()) return;
@@ -7592,6 +7663,7 @@ async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())retur
     services_prices:catalogNow.length?catalogNow.map(x=>x.priceText?x.name+': '+x.priceText:x.name).join('\n'):merchantReplyInfo().services_prices,
   };
   saveLocalMerchantInfo(merchantInfo);
+  syncMerchantSettings(merchantInfo);
   if(Object.prototype.hasOwnProperty.call(state.merchant,'pix_deposit_type'))row.pix_deposit_type=pixType;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'pix_deposit_percent'))row.pix_deposit_percent=merchantInfo.pix_deposit_percent;
   state.merchant.pix_deposit_type=pixType; state.merchant.pix_deposit_percent=merchantInfo.pix_deposit_percent;

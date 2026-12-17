@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261217.2"></script>
+<script src="assets/service-cycles.js?v=20261217.3"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.2";
+window.RETENLY_VERSION = "20261217.3";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1439,11 +1439,19 @@ function dismissHotAlert(event){
   document.querySelectorAll('.home-hot').forEach(el=>el.remove());
   refreshHotAlert();
 }
+function waitingReplies(){
+  // Conta única Painel x Respostas: toda resposta nova não tratada espera
+  // resposta (preço, dúvida, saudação, áudio pendente...), não só cliente
+  // quente. Antes o card só contava quer_agendar e "parou de contabilizar"
+  // quando as mensagens novas eram de outro tipo. SAIR fica fora.
+  const lib=window.RetenlyServiceCycles;
+  const rows=(lib&&lib.waitingReplyMetrics)
+    ? lib.waitingReplyMetrics(state.replies||[],r=>effectiveReplyIntent(r)).waitingRows
+    : (state.replies||[]).filter(r=>!r.handled_at&&['novo','nova','new','pendente','aguardando',''].includes(String(r.status||'').toLowerCase().trim())&&effectiveReplyIntent(r)!=='sair');
+  return rows.slice().sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+}
 function hotWaitingReplies(){
-  return (state.replies||[])
-    .filter(r=>effectiveReplyIntent(r)==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')
-    .slice()
-    .sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
+  return waitingReplies().filter(r=>effectiveReplyIntent(r)==='quer_agendar');
 }
 function hotWaitingMinutes(reply,nowMs){
   const t=new Date(reply?.created_at||0).getTime();
@@ -1534,7 +1542,7 @@ function openHotReply(replyId){
   // Clique no alerta vermelho abre DIRETO a janela de resposta daquele
   // cliente (mensagem visível + campo/botões), sem caçar na lista.
   const hot=hotWaitingReplies();
-  const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||null;
+  const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||waitingReplies()[0]||null;
   focusReplyId=target?String(target.id):'';
   if(focusReplyVariationFor!==focusReplyId){focusReplyVariation=0;focusReplyVariationFor=focusReplyId;}
   if(typeof replyListState!=='undefined'){replyListState.query='';replyListState.filter='todas';replyListState.limit=10;}
@@ -2808,6 +2816,8 @@ function homeReturnRows(){
 }
 function homeNextStep(hot,needReturn){
   if(hot.length) return {label:'🔥 Responder cliente quente',action:'goHotReplies()'};
+  const waiting=waitingReplies();
+  if(waiting.length) return {label:`💬 Responder respostas esperando (${waiting.length})`,action:'goHotReplies()'};
   const dueScheduled=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];
   if(dueScheduled.length) return {label:`📅 Chamada programada para hoje (${dueScheduled.length})`,action:'goScheduledCalls()'};
   const pending=pendingQueue().length;
@@ -2820,12 +2830,13 @@ function homeNextStep(hot,needReturn){
 }
 function dashboardView(m){
   const hot=hotWaitingReplies();
+  const waiting=waitingReplies();
   const needReturn=homeReturnRows();
   const next=homeNextStep(hot,needReturn);
   const visible=needReturn.slice(0,5);
   return `<div class="home-head"><h2>Olá! 👋</h2><button type="button" class="home-next" onclick="${next.action}">${next.label}</button></div>
   <div class="home-metrics">
-    ${metricCard('🔥 Esperando resposta',hot.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
+    ${metricCard('🔥 Esperando resposta',waiting.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
   </div>
   ${visibleHotWaitingReplies(hot).length?`<div class="home-hot"><span>🔥 ${hot.length} cliente(s) quente(s) esperando</span><div class="hot-actions"><button type="button" onclick="goHotReplies()">Responder agora</button><button type="button" class="hot-close" onclick="dismissHotAlert(event)" aria-label="Fechar aviso de cliente quente por agora" title="Fechar por agora">×</button></div></div>`:''}
   ${(()=>{const due=typeof scheduledDueCalls==='function'?scheduledDueCalls():[];return due.length?`<div class="home-scheduled"><span>📅 ${due.length} chamada(s) programada(s) para hoje${due.some(x=>scheduledCallStatus(x)==='vencida')?' (tem vencida!)':''}: ${esc(due.slice(0,3).map(x=>String(x.contact_name||'Cliente').split(' ')[0]).join(', '))}</span><button type="button" onclick="goScheduledCalls()">Ver chamadas</button></div>`:'';})()}
@@ -5700,13 +5711,13 @@ function replyResultsHtml(){
   const q=replyListState.query;
   const filtered=state.replies.filter(r=>{
     const c=byId[r.contact_id]||{}; const f=replyListState.filter; const intent=effectiveReplyIntent(r);
-    const matchesFilter=f==='todas'||r.status===f||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
+    const matchesFilter=f==='todas'||(f==='novo'?waitingReplies().some(w=>String(w.id)===String(r.id)):r.status===f)||intent===f||(f==='motivo'&&hasReplyMotivo(r.raw_text));
     return matchesFilter&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),r.raw_text,intent,replyIntentLabel(intent),replyKindBadge(r),r.status].join(' '));
   });
   const visible=filtered.slice(0,replyListState.limit);
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
-    const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
+    const waitingBadge=waitingReplies().some(w=>String(w.id)===String(r.id))?`<span class="badge waiting${intent==='quer_agendar'&&hotWaitingMinutes(r)>=15?' urgent':''}">${intent==='quer_agendar'?'🔥 ':''}${esc(hotWaitingLabel(r))}</span>`:'';
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}<button class="secondary" onclick="createAppointment('${r.id}')">Confirmado</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
@@ -5834,7 +5845,7 @@ function repliesView(){
   const pendingValueCents=pendingService?.price_cents||0;
   const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" checked style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
-  const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
+  const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';

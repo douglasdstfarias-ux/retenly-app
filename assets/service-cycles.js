@@ -753,6 +753,32 @@
     };
   }
 
+  // Conta única de "Esperando resposta" (Painel) x "Novas" (Respostas):
+  // toda resposta ainda não tratada espera o comerciante, não só quem
+  // quer agendar. Antes o card do Painel usava só cliente quente
+  // (quer_agendar + novo): preço, dúvida, saudação e áudio pendente
+  // chegavam, apareciam em Respostas e o card não mexia ("parou de
+  // contabilizar", Bio 17/12). Cliente quente segue sendo o subconjunto
+  // quer_agendar, para banner/alerta. SAIR não espera resposta (não
+  // chamar) e já tratado/confirmado sai da conta pelo status/carimbo.
+  function isWaitingReply(reply, intentOf) {
+    if (!reply || reply.handled_at) return false;
+    var status = String(reply.status || '').toLowerCase().trim();
+    if (['novo', 'nova', 'new', 'pendente', 'aguardando', ''].indexOf(status) < 0) return false;
+    var intent = '';
+    try { intent = String((intentOf ? intentOf(reply) : reply.intent) || '').toLowerCase().trim(); } catch (e) { intent = ''; }
+    return intent !== 'sair' && intent !== 'optout';
+  }
+  function waitingReplyMetrics(replies, intentOf) {
+    var rows = (replies || []).filter(function (r) { return isWaitingReply(r, intentOf); });
+    var hot = rows.filter(function (r) {
+      var intent = '';
+      try { intent = String((intentOf ? intentOf(r) : r.intent) || '').toLowerCase().trim(); } catch (e) {}
+      return intent === 'quer_agendar';
+    });
+    return { waiting: rows.length, hot: hot.length, waitingRows: rows, hotRows: hot };
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -779,7 +805,9 @@
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
     serviceRevenueMetrics: serviceRevenueMetrics,
     revenueMetrics: revenueMetrics,
-    activityMetrics: activityMetrics
+    activityMetrics: activityMetrics,
+    isWaitingReply: isWaitingReply,
+    waitingReplyMetrics: waitingReplyMetrics
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

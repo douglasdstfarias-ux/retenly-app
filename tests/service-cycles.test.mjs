@@ -19,6 +19,8 @@ const {
   isClosedAppointment,
   revenueMetrics,
   activityMetrics,
+  isWaitingReply,
+  waitingReplyMetrics,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -414,6 +416,33 @@ assert.deepEqual(
   assert.equal(activityMetrics([], Array.from({length:10},(_,i)=>({contact_id:"c"+i,status:"respondido"})), [{contact_id:"c1"},{contact_id:"c1"},{contact_id:"c2"}]).responseRate, 30);
   // Sem envio, taxa zero (sem dividir por zero).
   assert.equal(activityMetrics([], [], [{ contact_id: "c1" }]).responseRate, 0);
+}
+
+// ---- Esperando resposta (Bio 17/12): não só cliente quente -------------
+// Antes o card do Painel só contava quer_agendar+novo: preço/dúvida/
+// saudação/áudio pendente chegavam e o card não mexia.
+{
+  const replies = [
+    { id: "1", status: "novo", intent: "quer_agendar" },
+    { id: "2", status: "novo", intent: "preco" },
+    { id: "3", status: "nova", intent: "duvida" },
+    { id: "4", status: "pendente", intent: "pendente_transcricao" },
+    { id: "5", status: "novo", intent: "saudacao" },
+    { id: "6", status: "novo", intent: "sair" },
+    { id: "7", status: "respondido", intent: "quer_agendar", handled_at: "2026-12-17T09:00:00Z" },
+    { id: "8", status: "agendado", intent: "quer_agendar" },
+    { id: "9", status: "novo", intent: "quer_agendar", handled_at: "2026-12-17T09:00:00Z" },
+  ];
+  const m = waitingReplyMetrics(replies);
+  assert.equal(m.waiting, 5); // quente + preço + dúvida + áudio + saudação
+  assert.equal(m.hot, 1);
+  assert.equal(isWaitingReply({ status: "novo", intent: "preco" }), true);
+  assert.equal(isWaitingReply({ status: "respondido", intent: "preco" }), false);
+  // Intent efetiva manda: texto "tem vaga" gravado como dúvida é quente.
+  const eff = waitingReplyMetrics([{ id: "x", status: "novo", intent: "duvida" }], () => "quer_agendar");
+  assert.deepEqual([eff.waiting, eff.hot], [1, 1]);
+  // Polling: resposta nova de preço sobe a conta na hora.
+  assert.equal(waitingReplyMetrics([...replies, { id: "10", status: "novo", intent: "preco" }]).waiting, 6);
 }
 
 console.log("service-cycles: todos os testes passaram");

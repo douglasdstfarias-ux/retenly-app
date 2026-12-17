@@ -15,7 +15,7 @@
 // SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY já existem nas Edge Functions.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { classifyWithAI, phoneVariants } from "../_shared/classify.ts";
+import { classifyWithAI, generateSuggestedReply, phoneVariants, safeFirstName } from "../_shared/classify.ts";
 import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 
 const supabase = createClient(
@@ -56,16 +56,35 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
 // Segmento do negócio para a IA classificar no contexto certo (barbearia,
 // salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
 // nunca bloqueia a resposta.
-async function merchantSegment(merchantId: string): Promise<string | null> {
+// Contexto completo do comerciante (segmento, horário, endereço,
+// serviços/preços) para classificar e sugerir resposta sem inventar.
+// select("*") para não quebrar antes da migração 012.
+async function merchantContext(merchantId: string) {
   try {
     const { data } = await supabase
       .from("merchants")
-      .select("segment")
+      .select("*")
       .eq("id", merchantId)
       .maybeSingle();
-    return data?.segment || null;
+    return data || null;
   } catch {
     return null;
+  }
+}
+
+// Histórico curto do cliente para a resposta sugerida ter contexto.
+async function recentHistory(merchantId: string, contactId: string): Promise<string[]> {
+  try {
+    const { data } = await supabase
+      .from("replies")
+      .select("raw_text, transcription")
+      .eq("merchant_id", merchantId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(3);
+    return (data || []).map((r) => String(r.transcription || r.raw_text || "")).filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
@@ -73,7 +92,7 @@ async function findContact(merchantId: string, fromPhone: string) {
   const variants = phoneVariants(fromPhone);
   const { data } = await supabase
     .from("contacts")
-    .select("id, merchant_id, name, phone, consent_status")
+    .select("*")
     .eq("merchant_id", merchantId)
     .in("phone", variants)
     .limit(1);
@@ -199,13 +218,21 @@ async function handleMessage(
     classifyText = "";
   }
 
+  const merchant = await merchantContext(merchantId);
   const audioPending = type === "audio" && !transcription;
   const intent = audioPending
     ? "pendente_transcricao"
     : (await classifyWithAI(
         classifyText ?? transcription ?? rawText,
-        await merchantSegment(merchantId),
+        merchant?.segment,
       )).intent;
+  const suggestedReply = audioPending ? null : (await generateSuggestedReply({
+    text: transcription || classifyText || rawText,
+    intent,
+    merchant,
+    contact,
+    history: await recentHistory(merchantId, contact.id),
+  })).text;
 
   // Liga a resposta ao envio mais recente deste contato, se houver.
   const { data: lastSend } = await supabase
@@ -228,6 +255,7 @@ async function handleMessage(
     message_type: type,
     transcription,
     transcription_status: type === "audio" ? (transcription ? "concluida" : "pendente") : null,
+    suggested_reply: suggestedReply,
     source: "whatsapp",
   };
   let { data: insertedReply, error: replyError } = await supabase
@@ -247,7 +275,7 @@ async function handleMessage(
       await sendPushToMerchant(
         supabase,
         merchantId,
-        hotReplyPush(contact.name || "Cliente", insertedReply?.id || null),
+        hotReplyPush(safeFirstName(contact.name) || "Cliente", insertedReply?.id || null),
       );
     } catch (pushError) {
       console.warn("push cliente quente falhou", String(pushError).slice(0, 200));

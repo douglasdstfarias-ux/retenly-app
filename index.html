@@ -269,7 +269,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.46";
+window.RETENLY_VERSION = "20261216.47";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -531,8 +531,13 @@ function replyDisplayText(reply){
 function replySuggestion(reply,contact){
   if(audioAwaitingTranscription(reply)) return '';
   const intent=effectiveReplyIntent(reply);
-  if(isAudioReply(reply)) return suggestedReply(intent,contact);
-  return reply?.suggested_reply||suggestedReply(intent,contact);
+  const text=replyTranscription(reply)||String(reply?.raw_text||'');
+  const local=suggestedReply(intent,contact,text);
+  const stored=String(reply?.suggested_reply||'').trim();
+  // Sugestão antiga genérica ou chamando pelo número nunca volta à tela:
+  // tema forte (horário/preço/endereço) recalcula com o cadastro atual.
+  if(!stored||replyTopic(text,intent)||/te ajudo sim/i.test(stored)||/^\d{8,}[,\s]/.test(stored)) return local;
+  return stored;
 }
 function effectiveReplyIntent(reply){
   if(audioAwaitingTranscription(reply)) return 'pendente_transcricao';
@@ -601,7 +606,9 @@ function applyLocalPetNames(contacts){
 }
 function contactDisplayName(c){
   const pet=isPetShopMerchant()?petNameOf(c):'';
-  return pet?`${c.name} · ${pet} 🐾`:String(c.name||'');
+  const raw=String(c?.name||'').trim();
+  const name=safeFirstName(raw)?raw:'Cliente';
+  return pet?`${name} · ${pet} 🐾`:name;
 }
 function petNameFieldHtml(value){
   if(!isPetShopMerchant()) return '';
@@ -642,23 +649,102 @@ function defaultCampaignTemplate(){
     return `Oi, {nome}! Aqui é do {negocio}. Faz um tempo que o {pet} não aparece por aqui. Quer que eu reserve um horário de banho/tosa pro {pet} essa semana? Responde QUERO que eu te passo os horários, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
   return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
 }
-function suggestedReply(intent, contact){
-  const m = state.merchant || {}; const name = (contact?.name||'').split(' ')[0] || 'tudo bem';
-  const copy = segmentCopy(contact);
-  const link = m.booking_url ? ` ${copy.linkLabel}: ${m.booking_url}` : '';
-  const pix = m.pix_enabled && m.pix_key ? ` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.` : '';
+// Resposta sugerida responde à pergunta REAL com o cadastro do comerciante
+// (horário, endereço, serviços/preços, segmento, último serviço). Sem
+// cadastro, pede confirmação visível e nunca inventa. Paridade com
+// supabase/functions/_shared/classify.ts (suggestedReplyFor).
+function safeFirstName(name){
+  const raw=String(name||'').trim(); if(!raw) return '';
+  const d=digits(raw);
+  if(d.length>=8&&d.length>=raw.replace(/[\s()+.-]/g,'').length-1) return '';
+  const first=raw.split(/\s+/)[0].replace(/[^\p{L}'-]/gu,'');
+  if(!first||/^\d+$/.test(first)||['cliente','contato'].includes(searchNorm(first))) return '';
+  return first.charAt(0).toUpperCase()+first.slice(1);
+}
+function merchantReplyInfo(){
+  const m=state.merchant||{};
+  let local={};
+  try{ local=JSON.parse(localStorage.getItem('retenlyMerchantInfo:'+(m.id||'sem-negocio'))||'{}')||{}; }catch(e){}
+  return {...m,
+    business_hours:String(m.business_hours||local.business_hours||'').trim(),
+    services_prices:String(m.services_prices||local.services_prices||'').trim()};
+}
+function saveLocalMerchantInfo(info){
+  try{ localStorage.setItem('retenlyMerchantInfo:'+(state.merchant?.id||'sem-negocio'),JSON.stringify(info||{})); }catch(e){}
+}
+function parseServicePrices(raw){
+  return String(raw||'').split(/\n|;/).map(l=>l.trim()).filter(Boolean).map(line=>{
+    const money=line.match(/R\$\s*[\d.,]+|\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i);
+    const priceText=money?(money[0].toUpperCase().startsWith('R$')?money[0].replace(/\s+/,' '):'R$ '+money[0].replace(/\s*reais$/i,'').trim()):null;
+    const name=line.replace(/R\$\s*[\d.,]+/i,'').replace(/\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i,'').replace(/[:\-–—=]+\s*$/,'').trim();
+    return {name:name||line,priceText};
+  }).filter(x=>x.name);
+}
+const SERVICE_STOP=new Set('quanto custa fica sai cobra valor preco precos qual quais voces voce vc faz fazem tem ai o a os as de do da dos das pra para por um uma e ou que se me passa manda diz fala tabela desconto promocao orcamento servico servicos'.split(' '));
+function serviceTokens(v){return searchNorm(v).split(' ').filter(w=>w.length>=3&&!SERVICE_STOP.has(w));}
+function findServicePrice(question,services){
+  const q=new Set(serviceTokens(question)); if(!q.size) return null;
+  let best=null,bestScore=0;
+  for(const service of services){
+    const tokens=serviceTokens(service.name); if(!tokens.length) continue;
+    const score=tokens.filter(tok=>q.has(tok)||[...q].some(x=>x.startsWith(tok)||tok.startsWith(x))).length;
+    if(score>bestScore&&score>=Math.ceil(tokens.length/2)){best=service;bestScore=score;}
+  }
+  return best;
+}
+function replyTopic(text,intent){
+  const t=searchNorm(text);
+  if(/\b(abre|abrem|fecha|fecham|funciona|funcionam|atende|atendem|trabalha|trabalham)\b|\bhorario de funcionamento\b|\bque horas\b|\b(ta|esta|vai estar|fica) aberto\b|\baberto\b/.test(t)) return 'horario';
+  if(/\bonde (fica|e)\b|\bfica onde\b|\bendereco\b|\blocalizacao\b|\bcomo chego\b/.test(t)) return 'endereco';
+  if(/\baceita(m)?\b.*\b(pix|cartao|dinheiro|debito|credito)\b|\bformas? de pagamento\b|\bparcela(m|mento)?\b/.test(t)) return 'pagamento';
+  if(intent==='preco'||PRECO_FORTE.test(t)) return 'preco';
+  if(/\b(voces|voce|vc) (faz|fazem|tem|trabalha|trabalham|atende|atendem)\b/.test(t)) return 'servico';
+  return null;
+}
+function suggestedReply(intent, contact, questionText){
+  const m=merchantReplyInfo();
+  const name=safeFirstName(contact?.name);
+  const oi=name?`Oi, ${name}!`:'Oi!';
+  const voc=name?`, ${name}`:'';
+  const copy=segmentCopy(contact);
+  const link=m.booking_url?` ${copy.linkLabel}: ${m.booking_url}`:'';
+  const text=String(questionText||'');
+  const topic=text?replyTopic(text,intent):(intent==='preco'?'preco':null);
+  const services=parseServicePrices(m.services_prices);
+  const confirmFirst=what=>`⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
+  if(topic==='horario'){
+    if(!m.business_hours) return confirmFirst('o horário de funcionamento');
+    return `${oi} Nosso horário de funcionamento é: ${m.business_hours}. ${copy.cta}${link}`;
+  }
+  if(topic==='endereco'){
+    if(!String(m.address||'').trim()) return confirmFirst('o endereço');
+    return `${oi} A gente fica em: ${m.address}. ${copy.cta}${link}`;
+  }
+  if(topic==='pagamento'){
+    if(/\bpix\b/.test(searchNorm(text))&&m.pix_enabled&&m.pix_key) return `${oi} Aceitamos Pix sim, na chave ${m.pix_key}. ${copy.cta}${link}`;
+    return confirmFirst('as formas de pagamento aceitas');
+  }
+  if(topic==='preco'||topic==='servico'){
+    const found=text?findServicePrice(text,services):null;
+    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}. ${copy.cta}${link}`;
+    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}. ${copy.cta}${link}`;
+    if(services.length&&topic==='preco') return `${oi} Te passo os valores certinhos: ${services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ')}. ${copy.cta}${link}`;
+    return confirmFirst(topic==='preco'?'os serviços e preços':'a lista de serviços');
+  }
+  const pix=m.pix_enabled&&m.pix_key?` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.`:'';
+  const lastService=String(contact?.last_service||'').trim();
   return {
-    quer_agendar:`Boa, ${name}! ${copy.hot}${link}${pix}`,
-    preco:`${name}, te passo os valores certinhos e ${copy.price}${link}`,
-    saudacao:`Oi, ${name}! Tudo bem? ${copy.cta}${link}`,
-    duvida:`${name}, te ajudo sim. Me diz o que você precisa que eu já te passo a melhor opção.${link}`,
-    nao_agora:`Sem problema, ${name}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
-    agradecimento:`Eu que agradeço o retorno, ${name}. Sem problema nenhum. Precisando de qualquer coisa, estou por aqui.`,
-    motivo:`Entendi, ${name}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
-    sair:`Entendido, ${name}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
-    outra:`Recebi sua mensagem, ${name}. Obrigado pelo retorno. Já te respondo por aqui.`,
-    outro:`Recebi sua mensagem, ${name}. Obrigado pelo retorno. Já te respondo por aqui.`
-  }[intent] || `Recebi sua mensagem, ${name}.`;
+    quer_agendar:`${name?`Boa${voc}!`:'Boa!'} ${copy.hot}${lastService?` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?`:''}${link}${pix}`,
+    preco:confirmFirst('os serviços e preços'),
+    saudacao:`${oi} Tudo bem? ${copy.cta}${link}`,
+    duvida:`${oi} Recebi sua pergunta e já te confirmo certinho por aqui.${link}`,
+    nao_agora:`Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
+    agradecimento:`Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`,
+    motivo:`Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
+    sair:`Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
+    outra:`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`,
+    outro:`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`
+  }[intent]||`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.`;
 }
 
 let toastTimer=null;
@@ -4964,7 +5050,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=(intent==='quer_agendar'&&String(r.status||'').toLowerCase()==='novo')?`<span class="badge waiting${hotWaitingMinutes(r)>=15?' urgent':''}">🔥 ${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>`}<button class="secondary" onclick="createAppointment('${r.id}')">Agendou/pediu</button><button class="secondary" onclick="handleReply('${r.id}')">Já tratei</button></div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -5093,7 +5179,7 @@ function repliesView(){
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(c.name||'Cliente')}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -5122,7 +5208,7 @@ async function addReply(e){
   const rawText=String(f.get('raw_text')||'').trim();
   if(!rawText){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify('Cole ou digite a resposta do cliente.');}
   const intent=classify(rawText);
-  const row={merchant_id:state.merchant.id,contact_id:contact.id,send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact)};
+  const row={merchant_id:state.merchant.id,contact_id:contact.id,send_id:f.get('send_id')||null,raw_text:rawText,intent,status:'novo',suggested_reply:suggestedReply(intent,contact,rawText)};
   let {error}=await sb.from('replies').insert(row);
   // Bancos antigos ainda limitam intent; salva como outro sem perder texto/intenção exibida.
   if(error && ['agradecimento','motivo','outra','saudacao'].includes(intent)){
@@ -6138,6 +6224,10 @@ function businessSettingsHtml(){
   <label>Pedido automático de avaliação<select name="google_review_auto"><option value="sim" ${googleReviewAutoEnabled()?'selected':''}>Ativado — programar para o dia seguinte à venda/serviço confirmado</option><option value="nao" ${googleReviewAutoEnabled()?'':'selected'}>Desativado — não programar sozinho</option></select></label>
   <label>Link de avaliação do Google<input name="google_review_url" type="url" inputmode="url" placeholder="Ex.: https://g.page/r/.../review" value="${esc(m.google_review_url||'')}"></label>
   <p class="muted">Ao confirmar serviço/venda com valor, o Retenly programa a chamada ⭐ para amanhã, com mensagem pronta editável em Clientes → Chamadas programadas. Sem o link, a mensagem pede a avaliação sem levar direto à página do Google.</p></div></details>
+  <details class="fold" open><summary>🕐 Horário e preços (a resposta sugerida usa daqui)</summary><div style="margin-top:10px">
+  <label>Horário de funcionamento<input name="business_hours" placeholder="Ex.: Seg a sáb, 9h às 19h · domingo fechado" value="${esc(merchantReplyInfo().business_hours)}"></label>
+  <label>Serviços e preços (um por linha)<textarea name="services_prices" rows="4" placeholder="Ex.:&#10;Corte: R$ 35,00&#10;Barba: R$ 25,00&#10;Corte + barba: R$ 50,00">${esc(merchantReplyInfo().services_prices)}</textarea></label>
+  <p class="muted">Quando o cliente perguntar “abre amanhã?” ou “quanto é o corte?”, a resposta sugerida usa exatamente o que estiver aqui. Sem cadastro, o Retenly pede sua confirmação em vez de inventar.</p></div></details>
   <details class="fold"><summary>Links e endereço</summary><div style="margin-top:10px"><label>Link de agendamento/cardápio<input name="booking_url" value="${esc(m.booking_url||'')}"></label>
   <label>Endereço<input name="address" value="${esc(m.address||'')}"></label></div></details>
   <details class="fold"><summary>Palavras QUERO e SAIR</summary><div style="margin-top:10px"><label>Palavra de interesse<input name="booking_keyword" value="${esc(m.booking_keyword||'QUERO')}"></label><label>Palavra de saída<input name="optout_keyword" value="${esc(m.optout_keyword||'SAIR')}"></label></div></details>
@@ -6174,6 +6264,10 @@ function settingsView(){
 }
 async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())return;const f=new FormData(e.target);const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:f.get('pix_enabled')==='sim',pix_key:f.get('pix_key'),pix_amount_cents:Math.round(Number(f.get('pix_amount')||0)*100),last_activity_at:new Date().toISOString()};
   // Só grava no banco quando a coluna opcional já existe; antes disso vale a preferência local por negócio.
+  const merchantInfo={business_hours:String(f.get('business_hours')||'').trim(),services_prices:String(f.get('services_prices')||'').trim()};
+  saveLocalMerchantInfo(merchantInfo);
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'business_hours'))row.business_hours=merchantInfo.business_hours;
+  if(Object.prototype.hasOwnProperty.call(state.merchant,'services_prices'))row.services_prices=merchantInfo.services_prices;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'whatsapp_app'))row.whatsapp_app=whatsappApp;
   if(Object.prototype.hasOwnProperty.call(state.merchant,'google_review_auto'))row.google_review_auto=googleReviewAuto;
   Object.assign(state.merchant,row);

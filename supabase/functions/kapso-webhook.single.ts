@@ -408,6 +408,297 @@ async function classifyWithAI(
   }
 }
 
+// --- Resposta sugerida que responde à pergunta real -------------------------
+// Bio (16/12/2026): "Abre amanhã?" ganhava "te ajudo sim, me diz o que você
+// precisa" chamando o cliente pelo número. Regra: horário/preço/endereço/
+// pagamento/serviço respondem com o dado CADASTRADO do comerciante; sem
+// cadastro, a sugestão pede confirmação visível e nunca inventa. IA só
+// elabora o ambíguo, com o contexto do negócio, e a saída é validada
+// contra preço/horário/telefone que não estejam no contexto.
+
+interface MerchantReplyContext {
+  business_name?: string | null;
+  segment?: string | null;
+  address?: string | null;
+  booking_url?: string | null;
+  business_hours?: string | null;
+  services_prices?: string | null;
+  pix_enabled?: boolean | null;
+  pix_key?: string | null;
+  pix_amount_cents?: number | null;
+}
+
+interface ContactReplyContext {
+  name?: string | null;
+  phone?: string | null;
+  last_service?: string | null;
+  last_visit_date?: string | null;
+  pet_name?: string | null;
+}
+
+interface SuggestedReplyInput {
+  text: string;
+  intent?: string | null;
+  merchant?: MerchantReplyContext | null;
+  contact?: ContactReplyContext | null;
+  history?: string[] | null;
+}
+
+// Nome que é só telefone (contato criado pelo webhook) nunca vira vocativo.
+function safeFirstName(name?: string | null): string {
+  const raw = String(name || "").trim();
+  if (!raw) return "";
+  const d = digits(raw);
+  if (d.length >= 8 && d.length >= raw.replace(/[\s()+.-]/g, "").length - 1) return "";
+  const first = raw.split(/\s+/)[0].replace(/[^\p{L}'-]/gu, "");
+  if (!first || /^\d+$/.test(first)) return "";
+  if (["cliente", "contato"].includes(normalizeText(first))) return "";
+  return first.charAt(0).toUpperCase() + first.slice(1);
+}
+
+function greet(contact?: ContactReplyContext | null): string {
+  const name = safeFirstName(contact?.name);
+  return name ? `Oi, ${name}!` : "Oi!";
+}
+
+interface ServicePrice { name: string; priceText: string | null; line: string }
+
+// "Corte: R$ 35,00" / "Barba - 25" / "Progressiva" (sem preço) por linha.
+function parseServicePrices(raw?: string | null): ServicePrice[] {
+  return String(raw || "")
+    .split(/\n|;/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const money = line.match(/R\$\s*[\d.,]+|\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i);
+      const priceText = money
+        ? (money[0].toUpperCase().startsWith("R$") ? money[0].replace(/\s+/, " ") : `R$ ${money[0].replace(/\s*reais$/i, "").trim()}`)
+        : null;
+      const name = line
+        .replace(/R\$\s*[\d.,]+/i, "")
+        .replace(/\b\d{1,4}(?:[.,]\d{2})?\s*(?:reais)?\s*$/i, "")
+        .replace(/[:\-–—=]+\s*$/, "")
+        .trim();
+      return { name: name || line, priceText, line };
+    })
+    .filter((s) => s.name);
+}
+
+const SERVICE_STOP = new Set(
+  "quanto custa fica sai cobra valor preco precos qual quais voces voce vc faz fazem tem ai o a os as de do da dos das pra para por um uma e ou que se me passa manda diz fala tabela desconto promocao orcamento servico servicos".split(" "),
+);
+
+function serviceTokens(value: string): string[] {
+  return normalizeText(value).replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/)
+    .filter((w) => w.length >= 3 && !SERVICE_STOP.has(w));
+}
+
+function findServicePrice(
+  question: string,
+  services: ServicePrice[],
+): ServicePrice | null {
+  const qTokens = new Set(serviceTokens(question));
+  if (!qTokens.size) return null;
+  let best: ServicePrice | null = null;
+  let bestScore = 0;
+  for (const service of services) {
+    const tokens = serviceTokens(service.name);
+    if (!tokens.length) continue;
+    const score = tokens.filter((tok) =>
+      qTokens.has(tok) || [...qTokens].some((q) => q.startsWith(tok) || tok.startsWith(q))
+    ).length;
+    // Exige bater a maior parte do nome do serviço ("corte" em
+    // "corte + barba" sozinho não decide entre os dois).
+    if (score > bestScore && score >= Math.ceil(tokens.length / 2)) {
+      best = service;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+type ReplyTopic =
+  | "horario" | "endereco" | "preco" | "pagamento" | "servico" | null;
+
+function replyTopic(text: string, intent?: string | null): ReplyTopic {
+  const t = normalizeText(text);
+  if (/\b(abre|abrem|fecha|fecham|funciona|funcionam|atende|atendem|trabalha|trabalham)\b|\bhorario de funcionamento\b|\bque horas\b|\b(ta|esta|vai estar|fica)\s+aberto\b|\baberto\b/.test(t)) return "horario";
+  if (/\bonde (fica|e)\b|\bfica onde\b|\bendereco\b|\blocalizacao\b|\bcomo chego\b/.test(t)) return "endereco";
+  if (/\baceita(m)?\b.*\b(pix|cartao|dinheiro|debito|credito)\b|\bforma(s)? de pagamento\b|\bparcela(m|mento)?\b/.test(t)) return "pagamento";
+  if (intent === "preco" || PRECO_FORTE.test(t)) return "preco";
+  if (/\b(voces|voce|vc)\s+(faz|fazem|tem|trabalha|trabalham|atende|atendem)\b/.test(t)) return "servico";
+  return null;
+}
+
+function segmentCta(segment?: string | null): string {
+  const seg = normalizeText(segment || "");
+  if (/pet|veterin/.test(seg)) return "Quer que eu reserve um horário pro seu pet?";
+  if (/oficina|mecanico|lava/.test(seg)) return "Quer que eu agende uma avaliação pra você?";
+  if (/loja|vendedor|varejo/.test(seg)) return "Quer que eu separe pra você?";
+  if (/restaurante|lanchonete|pizzaria/.test(seg)) return "Quer fazer seu pedido ou reservar uma mesa?";
+  return "Quer que eu reserve um horário pra você?";
+}
+
+function confirmFirst(what: string): string {
+  return `⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
+}
+
+// Determinística: tema forte com dado cadastrado responde na hora, sem IA.
+function suggestedReplyFor(input: SuggestedReplyInput): string {
+  const merchant = input.merchant || {};
+  const contact = input.contact || {};
+  const intent = String(input.intent || classifyReply(input.text));
+  const topic = replyTopic(input.text, intent);
+  const oi = greet(contact);
+  const link = merchant.booking_url ? ` Agenda aqui: ${merchant.booking_url}` : "";
+  const services = parseServicePrices(merchant.services_prices);
+
+  if (topic === "horario") {
+    const hours = String(merchant.business_hours || "").trim();
+    if (!hours) return confirmFirst("o horário de funcionamento");
+    return `${oi} Nosso horário de funcionamento é: ${hours}. ${segmentCta(merchant.segment)}${link}`;
+  }
+  if (topic === "endereco") {
+    const address = String(merchant.address || "").trim();
+    if (!address) return confirmFirst("o endereço");
+    return `${oi} A gente fica em: ${address}. ${segmentCta(merchant.segment)}${link}`;
+  }
+  if (topic === "pagamento") {
+    const t = normalizeText(input.text);
+    if (/\bpix\b/.test(t) && merchant.pix_enabled && merchant.pix_key) {
+      return `${oi} Aceitamos Pix sim, na chave ${merchant.pix_key}. ${segmentCta(merchant.segment)}${link}`;
+    }
+    return confirmFirst("as formas de pagamento aceitas");
+  }
+  if (topic === "preco" || topic === "servico") {
+    const found = findServicePrice(input.text, services);
+    if (found && topic === "servico") {
+      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}. ${segmentCta(merchant.segment)}${link}`;
+    }
+    if (found?.priceText) {
+      return `${oi} ${found.name} é ${found.priceText}. ${segmentCta(merchant.segment)}${link}`;
+    }
+    if (services.length && topic === "preco") {
+      const list = services.map((s) => s.priceText ? `${s.name}: ${s.priceText}` : s.name).join("; ");
+      return `${oi} Te passo os valores certinhos: ${list}. ${segmentCta(merchant.segment)}${link}`;
+    }
+    return confirmFirst(topic === "preco" ? "os serviços e preços" : "a lista de serviços");
+  }
+
+  const name = safeFirstName(contact.name);
+  const voc = name ? `, ${name}` : "";
+  const lastService = String(contact.last_service || "").trim();
+  switch (intent) {
+    case "quer_agendar":
+      return `${name ? `Boa${voc}!` : "Boa!"} ${segmentCta(merchant.segment)} Me diz o melhor dia e horário.${lastService ? ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?` : ""}${link}`;
+    case "saudacao":
+      return `${oi} Tudo bem? ${segmentCta(merchant.segment)}${link}`;
+    case "nao_agora":
+      return `Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`;
+    case "agradecimento":
+      return `Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`;
+    case "motivo":
+      return `Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`;
+    case "sair":
+      return `Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`;
+    default:
+      return `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`;
+  }
+}
+
+interface SuggestedReplyResult {
+  text: string;
+  source: "rules" | "ai";
+}
+
+// IA elabora só o ambíguo, com contexto do comerciante e histórico.
+// Saída com preço/horário/telefone fora do contexto é descartada.
+async function generateSuggestedReply(
+  input: SuggestedReplyInput,
+  options: ClassifyAIOptions = {},
+): Promise<SuggestedReplyResult> {
+  const deterministic = suggestedReplyFor(input);
+  const intent = String(input.intent || classifyReply(input.text));
+  // Tema forte, SAIR e intenções fechadas: regra decide, IA não inventa.
+  if (
+    replyTopic(input.text, intent) ||
+    ["sair", "nao_agora", "agradecimento", "motivo", "saudacao"].includes(intent)
+  ) return { text: deterministic, source: "rules" };
+
+  const apiKey = options.apiKey !== undefined ? options.apiKey : envValue("OPENAI_API_KEY");
+  if (!apiKey) return { text: deterministic, source: "rules" };
+
+  const merchant = input.merchant || {};
+  const context = [
+    merchant.business_name ? `Negócio: ${merchant.business_name}` : "",
+    merchant.segment ? `Segmento: ${merchant.segment}` : "",
+    merchant.business_hours ? `Horário de funcionamento cadastrado: ${merchant.business_hours}` : "Horário de funcionamento: NÃO cadastrado",
+    merchant.address ? `Endereço cadastrado: ${merchant.address}` : "Endereço: NÃO cadastrado",
+    merchant.services_prices ? `Serviços e preços cadastrados:\n${merchant.services_prices}` : "Serviços e preços: NÃO cadastrados",
+    merchant.booking_url ? `Link de agendamento: ${merchant.booking_url}` : "",
+    input.contact?.last_service ? `Último serviço do cliente: ${input.contact.last_service}` : "",
+    ...(input.history || []).slice(0, 3).map((h) => `Mensagem anterior do cliente: ${h}`),
+  ].filter(Boolean).join("\n");
+  const name = safeFirstName(input.contact?.name);
+
+  const system = [
+    "Você escreve a resposta sugerida que um comércio local brasileiro vai enviar no WhatsApp ao cliente. Responda SÓ com o texto da mensagem, curto e humano, em português.",
+    "Responda à pergunta REAL do cliente usando apenas as informações cadastradas abaixo.",
+    "NUNCA invente horário, preço, endereço, serviço ou disponibilidade. Se a informação não estiver cadastrada, diga que já confirma e retorna — sem chutar.",
+    name ? `Chame o cliente de ${name}.` : "Não chame o cliente pelo número de telefone nem invente um nome.",
+    "Não prometa vaga/horário específico que não foi confirmado.",
+    "",
+    context,
+  ].join("\n");
+
+  const model = options.model || envValue("OPENAI_CLASSIFY_MODEL") || "gpt-4o-mini";
+  const fetchFn = options.fetchFn || fetch;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? 5000);
+  try {
+    const res = await fetchFn("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.3,
+        max_tokens: 180,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: String(input.text || "").slice(0, 500) },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    if (!res.ok) return { text: deterministic, source: "rules" };
+    const json = await res.json();
+    const out = String(json?.choices?.[0]?.message?.content || "").trim();
+    if (!out || out.length > 600) return { text: deterministic, source: "rules" };
+    // Validação anti-invenção: preço, horário ou telefone fora do contexto.
+    const contextNorm = normalizeText(context);
+    const prices = out.match(/R\$\s*[\d.,]+/g) || [];
+    if (prices.some((p) => !contextNorm.includes(normalizeText(p).replace(/\s+/g, " ")))) {
+      return { text: deterministic, source: "rules" };
+    }
+    const times = out.match(/\b\d{1,2}(?::\d{2}|h(?:\d{2})?)\b/g) || [];
+    if (times.some((t) => !contextNorm.includes(normalizeText(t)))) {
+      return { text: deterministic, source: "rules" };
+    }
+    const phoneDigits = digits(input.contact?.phone || "");
+    if (phoneDigits.length >= 8 && digits(out).includes(phoneDigits.slice(-8))) {
+      return { text: deterministic, source: "rules" };
+    }
+    return { text: out, source: "ai" };
+  } catch {
+    return { text: deterministic, source: "rules" };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ===== _shared/push.ts (embutido) =====
 // Retenly — envio de notificação push (Web Push / VAPID)
 //
@@ -827,23 +1118,42 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
 // Segmento do negócio para a IA classificar no contexto certo (barbearia,
 // salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
 // nunca bloqueia a resposta.
-async function merchantSegment(merchantId: string): Promise<string | null> {
+// Contexto completo do comerciante (segmento, horário, endereço,
+// serviços/preços) para classificar e sugerir resposta sem inventar.
+// select("*") para não quebrar antes da migração 012.
+async function merchantContext(merchantId: string) {
   try {
     const { data } = await supabase
       .from("merchants")
-      .select("segment")
+      .select("*")
       .eq("id", merchantId)
       .maybeSingle();
-    return data?.segment || null;
+    return data || null;
   } catch {
     return null;
+  }
+}
+
+// Histórico curto do cliente para a resposta sugerida ter contexto.
+async function recentHistory(merchantId: string, contactId: string): Promise<string[]> {
+  try {
+    const { data } = await supabase
+      .from("replies")
+      .select("raw_text, transcription")
+      .eq("merchant_id", merchantId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(3);
+    return (data || []).map((r) => String(r.transcription || r.raw_text || "")).filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
 async function findContact(merchantId: string, fromPhone: string) {
   const { data } = await supabase
     .from("contacts")
-    .select("id, merchant_id, name, phone, consent_status")
+    .select("*")
     .eq("merchant_id", merchantId)
     .in("phone", phoneVariants(fromPhone))
     .limit(1);
@@ -857,10 +1167,10 @@ async function ensureContact(merchantId: string, ev: KapsoInbound) {
   if (existing) return existing;
   const { data, error } = await supabase.from("contacts").insert({
     merchant_id: merchantId,
-    name: ev.contactName || normalizePhoneBR(ev.from),
+    name: ev.contactName || "Cliente",
     phone: normalizePhoneBR(ev.from),
     consent_status: "pendente",
-  }).select("id, merchant_id, name, phone, consent_status").maybeSingle();
+  }).select("*").maybeSingle();
   if (error) {
     console.error("kapso-webhook contact", error.message);
     return await findContact(merchantId, ev.from); // corrida: outro insert criou
@@ -904,10 +1214,20 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await ensureContact(merchantId, ev);
   if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
+  const merchant = await merchantContext(merchantId);
   const audioPending = ev.type === "audio" && !ev.transcription;
   const intent = audioPending
     ? "pendente_transcricao"
-    : (await classifyWithAI(ev.classifyText, await merchantSegment(merchantId))).intent;
+    : (await classifyWithAI(ev.classifyText, merchant?.segment)).intent;
+  // Resposta sugerida responde à pergunta real com o cadastro do
+  // comerciante; áudio sem transcrição nunca ganha sugestão.
+  const suggestedReply = audioPending ? null : (await generateSuggestedReply({
+    text: ev.transcription || ev.classifyText || ev.rawText,
+    intent,
+    merchant,
+    contact,
+    history: await recentHistory(merchantId, contact.id),
+  })).text;
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")
@@ -928,7 +1248,7 @@ async function handleMessage(ev: KapsoInbound) {
     message_type: ev.type,
     transcription: ev.transcription,
     transcription_status: ev.transcriptionStatus,
-    suggested_reply: null,
+    suggested_reply: suggestedReply,
     source: "whatsapp",
   };
   let { data: insertedReply, error: replyError } = await supabase
@@ -948,7 +1268,7 @@ async function handleMessage(ev: KapsoInbound) {
       await sendPushToMerchant(
         supabase,
         merchantId,
-        hotReplyPush(contact.name || "Cliente", insertedReply?.id || null),
+        hotReplyPush(safeFirstName(contact.name) || "Cliente", insertedReply?.id || null),
       );
     } catch (pushError) {
       console.warn("push cliente quente falhou", String(pushError).slice(0, 200));

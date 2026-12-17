@@ -20,7 +20,7 @@
 // Deploy: supabase functions deploy kapso-webhook --no-verify-jwt
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { classifyWithAI, normalizePhoneBR, phoneVariants } from "../_shared/classify.ts";
+import { classifyWithAI, generateSuggestedReply, normalizePhoneBR, phoneVariants, safeFirstName } from "../_shared/classify.ts";
 import { hotReplyPush, sendPushToMerchant } from "../_shared/push.ts";
 import { parseKapsoWebhook, type KapsoInbound, type KapsoStatus } from "../_shared/kapso.ts";
 
@@ -65,23 +65,42 @@ async function merchantForNumber(phoneNumberId: string): Promise<string | null> 
 // Segmento do negócio para a IA classificar no contexto certo (barbearia,
 // salão, pet shop...). Sem segmento, a IA classifica genérico; erro aqui
 // nunca bloqueia a resposta.
-async function merchantSegment(merchantId: string): Promise<string | null> {
+// Contexto completo do comerciante (segmento, horário, endereço,
+// serviços/preços) para classificar e sugerir resposta sem inventar.
+// select("*") para não quebrar antes da migração 012.
+async function merchantContext(merchantId: string) {
   try {
     const { data } = await supabase
       .from("merchants")
-      .select("segment")
+      .select("*")
       .eq("id", merchantId)
       .maybeSingle();
-    return data?.segment || null;
+    return data || null;
   } catch {
     return null;
+  }
+}
+
+// Histórico curto do cliente para a resposta sugerida ter contexto.
+async function recentHistory(merchantId: string, contactId: string): Promise<string[]> {
+  try {
+    const { data } = await supabase
+      .from("replies")
+      .select("raw_text, transcription")
+      .eq("merchant_id", merchantId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(3);
+    return (data || []).map((r) => String(r.transcription || r.raw_text || "")).filter(Boolean);
+  } catch {
+    return [];
   }
 }
 
 async function findContact(merchantId: string, fromPhone: string) {
   const { data } = await supabase
     .from("contacts")
-    .select("id, merchant_id, name, phone, consent_status")
+    .select("*")
     .eq("merchant_id", merchantId)
     .in("phone", phoneVariants(fromPhone))
     .limit(1);
@@ -95,10 +114,10 @@ async function ensureContact(merchantId: string, ev: KapsoInbound) {
   if (existing) return existing;
   const { data, error } = await supabase.from("contacts").insert({
     merchant_id: merchantId,
-    name: ev.contactName || normalizePhoneBR(ev.from),
+    name: ev.contactName || "Cliente",
     phone: normalizePhoneBR(ev.from),
     consent_status: "pendente",
-  }).select("id, merchant_id, name, phone, consent_status").maybeSingle();
+  }).select("*").maybeSingle();
   if (error) {
     console.error("kapso-webhook contact", error.message);
     return await findContact(merchantId, ev.from); // corrida: outro insert criou
@@ -142,10 +161,20 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await ensureContact(merchantId, ev);
   if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
+  const merchant = await merchantContext(merchantId);
   const audioPending = ev.type === "audio" && !ev.transcription;
   const intent = audioPending
     ? "pendente_transcricao"
-    : (await classifyWithAI(ev.classifyText, await merchantSegment(merchantId))).intent;
+    : (await classifyWithAI(ev.classifyText, merchant?.segment)).intent;
+  // Resposta sugerida responde à pergunta real com o cadastro do
+  // comerciante; áudio sem transcrição nunca ganha sugestão.
+  const suggestedReply = audioPending ? null : (await generateSuggestedReply({
+    text: ev.transcription || ev.classifyText || ev.rawText,
+    intent,
+    merchant,
+    contact,
+    history: await recentHistory(merchantId, contact.id),
+  })).text;
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")
@@ -166,7 +195,7 @@ async function handleMessage(ev: KapsoInbound) {
     message_type: ev.type,
     transcription: ev.transcription,
     transcription_status: ev.transcriptionStatus,
-    suggested_reply: null,
+    suggested_reply: suggestedReply,
     source: "whatsapp",
   };
   let { data: insertedReply, error: replyError } = await supabase
@@ -186,7 +215,7 @@ async function handleMessage(ev: KapsoInbound) {
       await sendPushToMerchant(
         supabase,
         merchantId,
-        hotReplyPush(contact.name || "Cliente", insertedReply?.id || null),
+        hotReplyPush(safeFirstName(contact.name) || "Cliente", insertedReply?.id || null),
       );
     } catch (pushError) {
       console.warn("push cliente quente falhou", String(pushError).slice(0, 200));

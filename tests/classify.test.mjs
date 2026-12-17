@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { classifyReply, classifyWithAI, strongReplyIntent, normalizePhoneBR, phoneVariants } from "../supabase/functions/_shared/classify.ts";
+import { classifyReply, classifyWithAI, strongReplyIntent, normalizePhoneBR, phoneVariants, suggestedReplyFor, generateSuggestedReply, safeFirstName, parseServicePrices, findServicePrice } from "../supabase/functions/_shared/classify.ts";
 
 assert.equal(classifyReply("sim"), "quer_agendar");
 assert.equal(classifyReply("Quero marcar pra sábado"), "quer_agendar");
@@ -180,3 +180,76 @@ assert.equal(forteCalls, 0);
 assert.equal(strongReplyIntent("tá livre sábado?"), null); // ambíguo: IA lê
 
 console.log("classify: todos os testes passaram");
+
+
+// --- Resposta sugerida responde à pergunta real (caso Bio 16/12/2026) ---
+const barbearia = {
+  business_name: "Barbearia Douglas Santos", segment: "Barbearia",
+  business_hours: "Seg a sáb, 9h às 19h · domingo fechado",
+  address: "Rua Exemplo, 123 - Recife/PE",
+  services_prices: "Corte: R$ 35,00\nBarba: R$ 25,00\nCorte + barba: R$ 50,00",
+  booking_url: "https://barb.page.link/R5iZn",
+};
+const clienteNumero = { name: "558179050902", phone: "558179050902" };
+assert.equal(safeFirstName("558179050902"), "");
+assert.equal(safeFirstName("Maria Silva"), "Maria");
+
+// "Abre amanhã?" com horário cadastrado: responde o horário, sem número.
+const abre = suggestedReplyFor({ text: "Abre amanha?", intent: "duvida", merchant: barbearia, contact: clienteNumero });
+assert.match(abre, /9h às 19h/);
+assert.match(abre, /domingo fechado/);
+assert.doesNotMatch(abre, /558179050902|te ajudo sim/);
+
+// Sem horário cadastrado: pede confirmação, não inventa abertura.
+const semHorario = suggestedReplyFor({ text: "Abre amanhã?", intent: "duvida", merchant: { segment: "Barbearia" }, contact: clienteNumero });
+assert.match(semHorario, /Confirma antes de enviar/);
+assert.doesNotMatch(semHorario, /\b9h\b|abrimos|abre sim/i);
+
+// Preço do serviço certo; genérico lista a tabela; sem cadastro confirma.
+assert.match(suggestedReplyFor({ text: "quanto é o corte?", intent: "preco", merchant: barbearia, contact: { name: "Maria" } }), /Oi, Maria! Corte é R\$ 35,00/);
+assert.match(suggestedReplyFor({ text: "qual o valor do corte + barba?", intent: "preco", merchant: barbearia, contact: {} }), /Corte \+ barba é R\$ 50,00/);
+assert.match(suggestedReplyFor({ text: "quais os valores?", intent: "preco", merchant: barbearia, contact: {} }), /Barba: R\$ 25,00/);
+assert.match(suggestedReplyFor({ text: "quanto custa?", intent: "preco", merchant: {}, contact: {} }), /Confirma antes de enviar/);
+assert.equal(findServicePrice("quanto tá a barba?", parseServicePrices(barbearia.services_prices)).name, "Barba");
+
+// Endereço e serviço cadastrados; pagamento sem cadastro confirma.
+assert.match(suggestedReplyFor({ text: "onde fica?", intent: "duvida", merchant: barbearia, contact: {} }), /Rua Exemplo, 123/);
+assert.match(suggestedReplyFor({ text: "vocês fazem barba?", intent: "duvida", merchant: barbearia, contact: {} }), /Fazemos Barba sim/);
+assert.match(suggestedReplyFor({ text: "aceita cartão?", intent: "duvida", merchant: barbearia, contact: {} }), /Confirma antes de enviar/);
+
+// Histórico: último serviço entra no quer_agendar.
+assert.match(
+  suggestedReplyFor({ text: "tem vaga sábado?", intent: "quer_agendar", merchant: barbearia, contact: { name: "João", last_service: "Corte" } }),
+  /Da última vez foi corte/,
+);
+
+// IA elabora o ambíguo com contexto; tema forte nem chama a IA.
+let suggestCalls = 0;
+const aiSuggest = async (url, init) => {
+  suggestCalls++;
+  const body = JSON.parse(init.body);
+  assert.match(body.messages[0].content, /Seg a sáb, 9h às 19h/);
+  assert.match(body.messages[0].content, /NUNCA invente/);
+  return { ok: true, json: async () => ({ choices: [{ message: { content: "Oi! Consigo sim, me diz o que você precisa que eu já separo pra você." } }] }) };
+};
+const aiOut = await generateSuggestedReply(
+  { text: "você consegue me ajudar com uma coisa?", intent: "duvida", merchant: barbearia, contact: clienteNumero },
+  { apiKey: "chave-de-teste", fetchFn: aiSuggest },
+);
+assert.equal(aiOut.source, "ai");
+const callsBefore = suggestCalls;
+const ruleOut = await generateSuggestedReply(
+  { text: "Abre amanhã?", intent: "duvida", merchant: barbearia, contact: clienteNumero },
+  { apiKey: "chave-de-teste", fetchFn: aiSuggest },
+);
+assert.equal(ruleOut.source, "rules");
+assert.equal(suggestCalls, callsBefore); // horário cadastrado não chama IA
+
+// IA inventando preço fora do contexto é descartada.
+const aiInventa = async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: "Oi! Sai por R$ 99,00, pode vir às 8h." } }] }) });
+const guarded = await generateSuggestedReply(
+  { text: "consegue fazer um esquema pra mim?", intent: "duvida", merchant: barbearia, contact: {} },
+  { apiKey: "chave-de-teste", fetchFn: aiInventa },
+);
+assert.equal(guarded.source, "rules");
+assert.doesNotMatch(guarded.text, /99|8h/);

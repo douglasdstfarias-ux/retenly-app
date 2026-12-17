@@ -410,9 +410,9 @@ assert.deepEqual(
     { contact_id: "c3", service_name: "Retorno Retenly", status: "cancelado", revenue_cents: 3000 },
   ];
   const act = activityMetrics(appts, sends, replies);
-  assert.equal(act.appointments, 1); // card: só aberta/confirmada por acontecer
-  assert.equal(act.appointmentsTotal, 4); // funil: total sem a cancelada
+  assert.equal(act.appointments, 1); // só aberta/confirmada por acontecer
   assert.equal(act.attended, 3); // comandas fechadas, mesmo sendo 1 cliente
+  assert.equal(act.appointments + act.attended, 4); // uma comanda, um lugar (cancelada fora)
   assert.equal(act.attendedClients, 1);
   assert.equal(act.sent, 20);
   assert.equal(act.replies, 49);
@@ -440,11 +440,11 @@ assert.deepEqual(
   assert.equal(revenueMetrics(
     [{ contact_id: "orig", service_name: "Corte", status: "realizado", revenue_cents: 3000 }],
     [], [{ contact_id: "dup2", service_name: "Corte", value_cents: 3000 }], contacts).serviceRevenue, 3000);
-  // Comanda criada já fechada: card aberto 0, atendidos 1, total funil 1.
+  // Comanda criada já fechada: pedidos em aberto 0, concluídos 1 — nunca os dois.
   const act2 = activityMetrics([{ contact_id: "orig", status: "atendido", revenue_cents: 3000 }], [], []);
   assert.equal(act2.appointments, 0);
   assert.equal(act2.attended, 1);
-  assert.equal(act2.appointmentsTotal, 1);
+  assert.equal("appointmentsTotal" in act2, false);
 }
 
 // ---- Esperando resposta (Bio 17/12): não só cliente quente -------------

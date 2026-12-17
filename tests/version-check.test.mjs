@@ -42,7 +42,7 @@ console.log("version-check: ok");
 
 // Rótulo do botão de confirmação é simples para o comerciante em toda a UI.
 assert.doesNotMatch(index, />Agendou\/pediu</);
-assert.equal((index.match(/createAppointment\([^)]*\)">Confirmado</g) || []).length, 2);
+assert.equal((index.match(/confirmReplyButtonHtml\(/g) || []).length, 3); // helper + lista + janela
 const legacyApp = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 assert.doesNotMatch(legacyApp, />Agendou\/pediu</);
 assert.match(legacyApp, /createAppointment\([^)]*\)">Confirmado</);
@@ -129,7 +129,12 @@ console.log("versao-engrenagem-duplicidade: ok");
 
 // Cards separados + trava toque duplo (Bio 17/12: 11 e 11 de uma só vez)
 assert.match(index, /Agendamentos em aberto/, "card só abertos");
-assert.match(index, /Agendamentos\/pedidos \(total do funil\)/, "funil rotulado como total");
+assert.match(index, /Agendamentos\/pedidos em aberto/, "funil só abertos/confirmados");
+assert.doesNotMatch(index, /total do funil|appointmentsTotal/, "fechada não conta em pedidos também");
+assert.match(index, /só comandas fechadas/, "concluídos só fechadas");
+assert.match(index, /function appointmentForReply/, "uma resposta, uma comanda");
+assert.match(index, /✓ Confirmado<\/button>/, "Confirmado repetido trava desabilitado");
+assert.match(index, /\.eq\('reply_id',reply\.id\)/, "confere no banco antes de inserir outra comanda");
 assert.match(index, /function lockFormSaving/, "trava de salvamento existe");
 assert.ok((index.match(/lockFormSaving\(e\.target\)/g) || []).length >= 2, "confirmar e fechar travam toque duplo");
 console.log("cards-separados-tra-va: ok");

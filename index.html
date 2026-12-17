@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.12">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.13">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.12"></script>
-<script src="assets/service-cycles.js?v=20261217.12"></script>
-<script src="assets/version-check.js?v=20261217.12"></script>
-<script src="assets/anti-ban.js?v=20261217.12"></script>
+<script src="assets/supabase.js?v=20261217.13"></script>
+<script src="assets/service-cycles.js?v=20261217.13"></script>
+<script src="assets/version-check.js?v=20261217.13"></script>
+<script src="assets/anti-ban.js?v=20261217.13"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.12";
+window.RETENLY_VERSION = "20261217.13";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1727,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.12');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.13');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2156,13 +2156,13 @@ function funnelMetrics(){
   const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
   const rev=revenueMetricsAll();
   const service={revenue:rev.serviceRevenue,count:rev.serviceCount};
-  // Cards separados (assets/service-cycles.js): Agendamentos = só abertos/
-  // confirmados por acontecer; Atendidos = fechadas. Funil usa o total.
+  // Uma comanda, um lugar (assets/service-cycles.js): Agendamentos/pedidos
+  // = só abertos/confirmados por acontecer; concluídos = só fechadas.
+  // Cards e funil usam a mesma conta.
   const lib=window.RetenlyServiceCycles;
   const act=lib&&lib.activityMetrics?lib.activityMetrics(state.appointments||[],state.sends||[],state.replies||[]):null;
   const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const appointmentRows=state.appointments.filter(a=>['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a));
-  const appointmentTotalRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado');
   const attendedRows=state.appointments.filter(a=>isClosedAppointment(a));
   return {
     selected,
@@ -2176,8 +2176,6 @@ function funnelMetrics(){
     objections:uniq(objectionRows),
     appointments:act?act.appointments:appointmentRows.length,
     appointmentsClients:act?act.appointmentsClients:uniq(appointmentRows),
-    appointmentsTotal:act?act.appointmentsTotal:appointmentTotalRows.length,
-    appointmentsTotalClients:act?act.appointmentsTotalClients:uniq(appointmentTotalRows),
     attended:act?act.attended:attendedRows.length,
     attendedClients:act?act.attendedClients:uniq(attendedRows),
     attendedTotal:attendedRows.length,
@@ -5842,6 +5840,11 @@ let replyListState={query:'',filter:'todas',limit:10};
 function isHandledReply(r){return String(r?.status||'').toLowerCase()==='respondido'||Boolean(r?.handled_at);}
 function handledReplies(){return (state.replies||[]).filter(isHandledReply);}
 function handleReplyButtonHtml(r){return isHandledReply(r)?'<button type="button" class="secondary" disabled aria-disabled="true">✓ Já tratado</button>':`<button type="button" class="secondary" onclick="handleReply('${r.id}',this)">Já tratei</button>`;}
+// Uma resposta, uma comanda: Confirmado repetido na mesma mensagem criava
+// outra comanda (inclusive zerada). Se já existe appointment desta
+// resposta, o botão trava e o fechamento segue em Resultados.
+function appointmentForReply(replyId){return (state.appointments||[]).find(a=>String(a.reply_id||'')===String(replyId)&&String(a.status||'').toLowerCase()!=='cancelado')||null;}
+function confirmReplyButtonHtml(r){return appointmentForReply(r.id)?'<button type="button" class="secondary" disabled aria-disabled="true" title="Esta resposta já tem comanda. Veja em Resultados.">✓ Confirmado</button>':`<button type="button" class="secondary" onclick="createAppointment('${r.id}')">Confirmado</button>`;}
 let replyContactId='';
 function replyResultsHtml(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
@@ -5855,7 +5858,7 @@ function replyResultsHtml(){
   const rows=visible.map(r=>{
     const c=byId[r.contact_id]||{}; const intent=effectiveReplyIntent(r); const motivo=intent!=='motivo'&&hasReplyMotivo(r.raw_text); const kindBadge=replyKindBadge(r);
     const waitingBadge=waitingReplies().some(w=>String(w.id)===String(r.id))?`<span class="badge waiting${intent==='quer_agendar'&&hotWaitingMinutes(r)>=15?' urgent':''}">${intent==='quer_agendar'?'🔥 ':''}${esc(hotWaitingLabel(r))}</span>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}<button class="secondary" onclick="createAppointment('${r.id}')">Confirmado</button>${handleReplyButtonHtml(r)}</div></div>`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(contactDisplayName(c))}</div><div class="compact-meta"><span class="badge ${intent==='quer_agendar'?'hot':''}">${esc(replyIntentLabel(intent))}</span>${waitingBadge}${kindBadge?`<span class="badge">${esc(kindBadge)}</span>`:''}${motivo?'<span class="badge">com motivo</span>':''}<span class="badge">${esc(replyStatusLabel(r.status))}</span></div><p style="margin:6px 0">${esc(replyDisplayText(r))}</p>${audioAwaitingTranscription(r)?'<p class="muted">Sem resposta sugerida até transcrever — não responda sem saber o que o cliente disse.</p>':`<details class="inline-fold"><summary>Resposta sugerida</summary><p class="muted">${esc(replySuggestion(r,c))}</p></details>`}</div><div class="compact-actions">${String(c.consent_status||'').toLowerCase()==='optout'?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" ${waAttrs()} href="${waLink(c.phone,replySuggestion(r,c))}">Responder</a>${catalogPhotoButtonHtml(r,c)}`}${confirmReplyButtonHtml(r)}${handleReplyButtonHtml(r)}</div></div>`;
   }).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.replies.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma resposta neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="replyListState.limit+=10;refreshReplyResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
@@ -5986,7 +5989,7 @@ function repliesView(){
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout'||intent==='sair'||intent==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Confirmado</button>`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`${confirmReplyButtonHtml(focus)}`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -6058,7 +6061,11 @@ async function handleReply(id,btn){
   await loadMerchantData(state.merchant.id);render();
   notify('Saiu da fila: resposta em Já tratadas e cliente em acompanhamento.');
 }
-function createAppointment(replyId){ state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0); }
+function createAppointment(replyId){
+  const existing=appointmentForReply(replyId);
+  if(existing){state.pendingAppointment=null;state.tab='resultados';render();return notify(isClosedAppointment(existing)?'Esta resposta já tem comanda fechada. Não criei outra.':'Esta resposta já tem agendamento em aberto. Feche a comanda em Resultados — não criei outra.');}
+  state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0);
+}
 function cancelAppointment(){ state.pendingAppointment=null; render(); }
 // Valor digitado pelo comerciante: aceita 30, 30,50, 1.250,00 e 1250.00.
 // A conta antiga (replace(',','.')) zerava "1.250,00" sem avisar.
@@ -6091,6 +6098,19 @@ function unlockFormSaving(form){
 async function confirmAppointment(e){
   e.preventDefault(); if(!lockFormSaving(e.target))return; const f=new FormData(e.target);
   const reply=state.replies.find(r=>r.id===state.pendingAppointment); if(!reply){unlockFormSaving(e.target);return;}
+  // Trava Confirmado repetido: confere na tela e no banco (outro aparelho/
+  // tela velha) antes de inserir — uma resposta gera uma comanda só.
+  let existingAppointment=appointmentForReply(reply.id);
+  if(!existingAppointment){
+    const check=await sb.from('appointments').select('id,status,completed_at,sale_confirmed_at').eq('merchant_id',state.merchant.id).eq('reply_id',reply.id).neq('status','cancelado').limit(1);
+    if(check.error&&!isMissingColumnError(check.error)){unlockFormSaving(e.target);return notify(check.error.message);}
+    if(!check.error&&check.data?.length)existingAppointment=check.data[0];
+  }
+  if(existingAppointment){
+    state.pendingAppointment=null;
+    await loadMerchantData(state.merchant.id);state.tab='resultados';render();
+    return notify(isClosedAppointment(existingAppointment)?'Esta resposta já tem comanda fechada. Não criei outra.':'Esta resposta já tem agendamento em aberto. Feche a comanda em Resultados — não criei outra.');
+  }
   const parsed=parseMoneyCentsInput(f.get('value')||'0');
   const errEl=document.getElementById('appointmentValueError');
   if(parsed.error){unlockFormSaving(e.target);if(errEl)errEl.textContent=parsed.error;document.getElementById('appointmentValue')?.focus();return;}
@@ -6138,8 +6158,8 @@ function funnelHtml(m){
     ['Respostas recebidas',f.replies,(f.repliesClients||0)+' cliente(s) único(s) · respostas reais registradas.',(f.responseRate||0)+'% dos envios'],
     ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.repliesClients)],
     ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.repliesClients)],
-    ['Agendamentos/pedidos (total do funil)',f.appointmentsTotal,(f.appointmentsTotalClients||0)+' cliente(s) único(s) · etapa do funil: abertos, confirmados e já fechados (quem fechou também aparece na etapa seguinte).',pct(f.appointmentsTotalClients,f.interested)],
-    ['Atendimentos concluídos',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · comandas fechadas.',pct(f.attended,f.appointmentsTotal)],
+    ['Agendamentos/pedidos em aberto',f.appointments,(f.appointmentsClients||0)+' cliente(s) único(s) · só abertos/confirmados ainda por acontecer.',pct(f.appointmentsClients,f.interested)],
+    ['Atendimentos concluídos',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · só comandas fechadas.',(f.appointments+f.attended)?Math.min(100,Math.round(f.attended/(f.appointments+f.attended)*100))+'% das comandas':'—'],
     ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
     ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
     ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],

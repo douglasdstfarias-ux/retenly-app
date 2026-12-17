@@ -821,11 +821,9 @@
   }
 
 
-  // Cards separados, sem duplicidade visual (Bio 17/12: comanda criada já
-  // fechada subia Agendamentos e Atendidos de uma só vez, 11 e 11).
-  // Agendamentos/pedidos (card) = só abertos/confirmados ainda por
-  // acontecer; Atendidos = comandas fechadas. O funil mantém a etapa
-  // total (appointmentsTotal, inclui fechadas) com rótulo próprio.
+  // Uma comanda, um lugar (Bio 17/12): Agendamentos/pedidos = só
+  // abertos/confirmados ainda por acontecer; Atendimentos concluídos =
+  // só fechadas. Vale para cards E funil — fechada nunca conta nos dois.
   function isOpenAppointment(a) {
     if (!a || isClosedAppointment(a)) return false;
     var status = String(a.status || '').toLowerCase();
@@ -841,9 +839,6 @@
     });
     var replyRows = replies || [];
     var openRows = appts.filter(isOpenAppointment);
-    var totalRows = appts.filter(function (a) {
-      return String((a && a.status) || '').toLowerCase() !== 'cancelado';
-    });
     var attendedRows = appts.filter(function (a) { return isClosedAppointment(a); });
     var rate = sentRows.length ? Math.round(replyRows.length / sentRows.length * 100) : 0;
     return {
@@ -854,8 +849,6 @@
       responseRate: Math.min(100, rate),
       appointments: openRows.length,
       appointmentsClients: uniqClients(openRows),
-      appointmentsTotal: totalRows.length,
-      appointmentsTotalClients: uniqClients(totalRows),
       attended: attendedRows.length,
       attendedClients: uniqClients(attendedRows)
     };

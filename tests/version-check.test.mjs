@@ -133,7 +133,7 @@ assert.match(index, /Agendamentos\/pedidos em aberto/, "funil só abertos/confir
 assert.doesNotMatch(index, /total do funil|appointmentsTotal/, "fechada não conta em pedidos também");
 assert.match(index, /só comandas fechadas/, "concluídos só fechadas");
 assert.match(index, /function appointmentForReply/, "uma resposta, uma comanda");
-assert.match(index, /✓ Confirmado<\/button>/, "Confirmado repetido trava desabilitado");
+assert.match(index, /✓ Confirmado<\/button>/, "Confirmado em aberto trava desabilitado");
 assert.match(index, /\.eq\('reply_id',reply\.id\)/, "confere no banco antes de inserir outra comanda");
 assert.match(index, /function lockFormSaving/, "trava de salvamento existe");
 assert.ok((index.match(/lockFormSaving\(e\.target\)/g) || []).length >= 2, "confirmar e fechar travam toque duplo");
@@ -153,7 +153,7 @@ console.log("banner-sem-excecao: ok");
 // Já tratei sai da fila de verdade (Bio 17/12: "nada acontece")
 assert.match(index, /function isHandledReply/, "tratada reconhecida por status/carimbo");
 assert.match(index, /\['tratadas',`Já tratadas/, "filtro Já tratadas com contagem");
-assert.match(index, /f==='tratadas'\?isHandledReply\(r\)/, "filtro mostra só tratadas");
+assert.match(index, /f===\'tratadas\'\?\(isHandledReply\(r\)&&!closedAppointmentForReply\(r\)\)/, "filtro Já tratadas exclui comanda fechada");
 assert.match(index, /✓ Já tratado<\/button>/, "botão vira Já tratado desabilitado");
 assert.match(index, /\.select\('id,status,handled_at'\)/, "gravação conferida na linha");
 assert.match(index, /nada gravou\. Tente de novo/, "falha silenciosa vira aviso");
@@ -178,3 +178,15 @@ assert.match(index, /appointments_open_count/, "Admin separa em aberto");
 assert.match(index, /appointments_closed_count/, "Admin separa concluídas");
 assert.doesNotMatch(index, /agend\.\/pedidos/, "Admin sem agend./pedidos");
 console.log("rotulos-pedidos-separados: ok");
+
+// Comanda já fechada fora de Já tratadas (Bio 17/12: decisão aprovada)
+assert.match(index, /function closedAppointmentForReply/, "comanda fechada da resposta reconhecida");
+assert.match(index, /handledReplies\(\)\{return \(state\.replies\|\|\[\]\)\.filter\(r=>isHandledReply\(r\)&&!closedAppointmentForReply\(r\)\)/, "contagem de Já tratadas exclui fechada");
+assert.match(index, /onclick="openReplyAppointment\('\$\{r\.id\}'\)"[^>]*>✓ Comanda fechada<\/button>/, "botão comanda fechada tocável, não travado");
+assert.doesNotMatch(index, /disabled[^>]*>✓ Comanda fechada/, "comanda fechada nunca desabilitada sem motivo");
+assert.match(index, /por isso ela saiu de <strong>Já tratadas<\/strong>/, "motivo visível no cartão");
+assert.match(index, /Resposta com comanda fechada sai daqui e fica em Resultados/, "vazio de Já tratadas explica o destino");
+assert.match(index, /function openReplyAppointment/, "botão leva à comanda em Resultados");
+assert.match(index, /id="appointment-\$\{esc\(a\.id\)\}"/, "linha da comanda tem âncora em Resultados");
+assert.ok((index.match(/replyAppointmentReasonHtml\(/g) || []).length >= 3, "motivo na lista e na janela Responder agora");
+console.log("comanda-fechada-fora-ja-tratadas: ok");

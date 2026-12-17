@@ -175,6 +175,8 @@ async function logPushDelivery(supabase: any, row: {
   logEvent("push_delivery", { ...row, payload: undefined });
   try {
     const { error } = await supabase.from("push_delivery_logs").insert(row);
+    // 23505 = unique parcial (010) reply+merchant+canal: já avisado, ok.
+    if (error?.code === "23505") return;
     if (error) logEvent("push_delivery_log_failed", { detail: error.message });
   } catch (err) {
     logEvent("push_delivery_log_failed", { detail: String(err).slice(0, 200) });
@@ -275,6 +277,19 @@ async function sendKapsoWhatsApp(to: string, text: string): Promise<void> {
 // Tenta o aviso alternativo agora. Retorna o canal que enviou, ou
 // "skipped_no_secret"/"failed". Nunca lança.
 // deno-lint-ignore no-explicit-any
+// Já avisou este reply neste canal? Controle anti-duplicidade da
+// redundância: e-mail primeiro, WhatsApp segundo, nunca os dois iguais.
+// deno-lint-ignore no-explicit-any
+async function alreadyNotified(supabase: any, notice: FallbackNotice, channel: string): Promise<boolean> {
+  if (!notice.replyId) return false;
+  try {
+    const { data } = await supabase.from("push_delivery_logs").select("id")
+      .eq("reply_id", notice.replyId).eq("merchant_id", notice.merchantId)
+      .eq("channel", channel).in("status", ["sent", "fallback_sent"]).limit(1);
+    return Boolean(data?.length);
+  } catch { return false; }
+}
+
 async function attemptFallback(supabase: any, notice: FallbackNotice): Promise<string> {
   const { data: merchant } = await supabase
     .from("merchants")
@@ -284,6 +299,7 @@ async function attemptFallback(supabase: any, notice: FallbackNotice): Promise<s
   const text = `${notice.title}\n${notice.body}\nAbra o Retenly para responder: https://retenly.com.br`;
 
   const emailTo = Deno.env.get("FALLBACK_EMAIL_TO") || merchant?.owner_email || "";
+  if (await alreadyNotified(supabase, notice, "email")) return "email";
   if (Deno.env.get("ZOHO_SMTP_USER") && Deno.env.get("ZOHO_SMTP_PASS") && emailTo) {
     try {
       await sendZohoEmail(emailTo, `[Retenly] ${notice.title}`, text);
@@ -301,6 +317,7 @@ async function attemptFallback(supabase: any, notice: FallbackNotice): Promise<s
     }
   }
 
+  if (await alreadyNotified(supabase, notice, "whatsapp")) return "whatsapp";
   const waTo = Deno.env.get("FALLBACK_WHATSAPP_TO") || merchant?.whatsapp_number || "";
   if (
     Deno.env.get("FALLBACK_WHATSAPP_ENABLED") === "true" &&

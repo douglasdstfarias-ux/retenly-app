@@ -269,7 +269,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.44";
+window.RETENLY_VERSION = "20261216.45";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -413,6 +413,7 @@ const REPLY_INTENTS=[
   ['agradecimento','Agradecimento/recusa'],
   ['motivo','Motivo/objeção'],
   ['sair','SAIR'],
+  ['pendente_transcricao','🎙️ Áudio aguardando transcrição'],
   ['outra','Outra/não classificada']
 ];
 const REPLY_INTENT_LABEL=Object.fromEntries(REPLY_INTENTS);
@@ -517,6 +518,7 @@ function replySuggestion(reply,contact){
   return reply?.suggested_reply||suggestedReply(intent,contact);
 }
 function effectiveReplyIntent(reply){
+  if(audioAwaitingTranscription(reply)) return 'pendente_transcricao';
   const stored=String(reply?.intent||'');
   const text=replyTranscription(reply)||String(reply?.raw_text||'');
   const fromText=classify(text);

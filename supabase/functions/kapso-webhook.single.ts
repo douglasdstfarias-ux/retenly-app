@@ -502,6 +502,8 @@ interface KapsoInbound {
   rawText: string;
   classifyText: string;
   transcription: string | null;
+  // Áudio: pendente (sem texto ainda) | concluida | falha; null = não é áudio.
+  transcriptionStatus: "pendente" | "concluida" | "falha" | null;
   payload: unknown;
 }
 
@@ -529,6 +531,7 @@ function messageText(message: Obj): {
   rawText: string;
   classifyText: string | null;
   transcription: string | null;
+  transcriptionStatus: "pendente" | "concluida" | "falha" | null;
 } {
   const type = str(message.type) || "text";
   const kapso = obj(message.kapso);
@@ -536,17 +539,22 @@ function messageText(message: Obj): {
   const transcript = (typeof transcriptRaw === "string" ? transcriptRaw : str(obj(transcriptRaw).text)).trim() || null;
   if (type === "text") {
     const body = str(obj(message.text).body) || (typeof message.text === "string" ? message.text : "") || str(message.body) || str(kapso.content);
-    return { rawText: body, classifyText: null, transcription: null };
+    return { rawText: body, classifyText: null, transcription: null, transcriptionStatus: null };
   }
   if (type === "audio") {
+    // Sem transcrição NÃO classifica: intent pendente_transcricao no webhook,
+    // IA não inventa intenção sem texto. Erro explícito da Kapso = falha.
+    const failed = Boolean(kapso.transcript_error || kapso.transcription_error ||
+      str(kapso.transcription_status).toLowerCase() === "failed");
     return {
-      rawText: transcript || "[áudio recebido — transcrição indisponível]",
+      rawText: transcript || "[áudio recebido — transcrição pendente]",
       classifyText: transcript,
       transcription: transcript,
+      transcriptionStatus: transcript ? "concluida" : failed ? "falha" : "pendente",
     };
   }
   if (type === "button") {
-    return { rawText: str(obj(message.button).text), classifyText: null, transcription: null };
+    return { rawText: str(obj(message.button).text), classifyText: null, transcription: null, transcriptionStatus: null };
   }
   if (type === "interactive") {
     const i = obj(message.interactive);
@@ -554,11 +562,12 @@ function messageText(message: Obj): {
       rawText: str(obj(i.button_reply).title || obj(i.list_reply).title),
       classifyText: null,
       transcription: null,
+      transcriptionStatus: null,
     };
   }
   if (type === "sticker") {
     const animated = obj(message.sticker).animated === true;
-    return { rawText: animated ? "[figurinha animada]" : "[figurinha]", classifyText: "", transcription: null };
+    return { rawText: animated ? "[figurinha animada]" : "[figurinha]", classifyText: "", transcription: null, transcriptionStatus: null };
   }
   if (type === "image" || type === "video" || type === "document") {
     const media = obj(message[type]);
@@ -569,6 +578,7 @@ function messageText(message: Obj): {
       rawText: caption ? `${label} ${caption}` : label,
       classifyText: caption,
       transcription: null,
+      transcriptionStatus: null,
     };
   }
   if (type === "reaction") {
@@ -577,6 +587,7 @@ function messageText(message: Obj): {
       rawText: emoji ? `[reação ${emoji}]` : "[reação removida]",
       classifyText: emoji,
       transcription: null,
+      transcriptionStatus: null,
     };
   }
   const content = str(kapso.content).trim();
@@ -596,7 +607,7 @@ function inboundFromMessage(
 ): KapsoInbound | null {
   const messageId = str(message.id || message.message_id || message.wamid);
   if (!messageId || !from) return null;
-  const { rawText, classifyText, transcription } = messageText(message);
+  const { rawText, classifyText, transcription, transcriptionStatus } = messageText(message);
   return {
     kind: "message",
     phoneNumberId,
@@ -607,6 +618,7 @@ function inboundFromMessage(
     rawText,
     classifyText: classifyText ?? transcription ?? rawText,
     transcription,
+    transcriptionStatus,
     payload,
   };
 }
@@ -835,7 +847,10 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await ensureContact(merchantId, ev);
   if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
-  const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
+  const audioPending = ev.type === "audio" && !ev.transcription;
+  const intent = audioPending
+    ? "pendente_transcricao"
+    : (await classifyWithAI(ev.classifyText, await merchantSegment(merchantId))).intent;
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")
@@ -855,6 +870,7 @@ async function handleMessage(ev: KapsoInbound) {
     whatsapp_message_id: ev.messageId,
     message_type: ev.type,
     transcription: ev.transcription,
+    transcription_status: ev.transcriptionStatus,
     suggested_reply: null,
     source: "whatsapp",
   }).select("id").maybeSingle();

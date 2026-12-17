@@ -653,10 +653,13 @@ async function handleMessage(
     classifyText = "";
   }
 
-  const { intent } = await classifyWithAI(
-    classifyText ?? transcription ?? rawText,
-    await merchantSegment(merchantId),
-  );
+  const audioPending = type === "audio" && !transcription;
+  const intent = audioPending
+    ? "pendente_transcricao"
+    : (await classifyWithAI(
+        classifyText ?? transcription ?? rawText,
+        await merchantSegment(merchantId),
+      )).intent;
 
   // Liga a resposta ao envio mais recente deste contato, se houver.
   const { data: lastSend } = await supabase
@@ -678,6 +681,7 @@ async function handleMessage(
     whatsapp_message_id: messageId,
     message_type: type,
     transcription,
+    transcription_status: type === "audio" ? (transcription ? "concluida" : "pendente") : null,
     source: "whatsapp",
   }).select("id").maybeSingle();
 

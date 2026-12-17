@@ -116,3 +116,18 @@ assert.equal(variant[0].from, "5581888880000");
 assert.equal(variant[0].rawText, "tem vaga");
 
 console.log("kapso.test.mjs OK");
+
+// Áudio sem transcrição: pendente, nunca outra; erro explícito = falha
+const audioPending = parseKapsoWebhook("whatsapp.message.received", {
+  phone_number_id: "123456",
+  message: { id: "wamid.9", type: "audio", audio: { id: "m9" }, kapso: { has_media: true } },
+  conversation: { phone_number: "5581979050902" },
+});
+assert.equal(audioPending[0].transcription, null);
+assert.equal(audioPending[0].transcriptionStatus, "pendente");
+assert.equal(audio[0].transcriptionStatus, "concluida");
+const audioFailed = parseKapsoWebhook("whatsapp.message.received", {
+  message: { id: "wamid.10", type: "audio", kapso: { transcript_error: "x" } },
+  conversation: { phone_number: "5581979050902" },
+});
+assert.equal(audioFailed[0].transcriptionStatus, "falha");

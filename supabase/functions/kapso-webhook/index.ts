@@ -142,7 +142,10 @@ async function handleMessage(ev: KapsoInbound) {
   const contact = await ensureContact(merchantId, ev);
   if (!contact) { console.error("kapso-webhook sem contato para gravar reply"); return; }
 
-  const { intent } = await classifyWithAI(ev.classifyText, await merchantSegment(merchantId));
+  const audioPending = ev.type === "audio" && !ev.transcription;
+  const intent = audioPending
+    ? "pendente_transcricao"
+    : (await classifyWithAI(ev.classifyText, await merchantSegment(merchantId))).intent;
   const { data: lastSend } = await supabase
     .from("sends")
     .select("id")
@@ -162,6 +165,7 @@ async function handleMessage(ev: KapsoInbound) {
     whatsapp_message_id: ev.messageId,
     message_type: ev.type,
     transcription: ev.transcription,
+    transcription_status: ev.transcriptionStatus,
     suggested_reply: null,
     source: "whatsapp",
   }).select("id").maybeSingle();

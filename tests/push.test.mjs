@@ -80,3 +80,10 @@ const notify = read("supabase/functions/push-notify/index.ts");
 assert.match(notify, /attemptFallback/);
 assert.match(read("supabase/functions/push-notify.single.ts"), /attemptFallback/);
 console.log("push logs/fallback: ok");
+
+// Redundância sem duplicar + áudio pendente (010)
+assert.match(read("supabase/migrations/010_transcricao_redundancia.sql"), /push_delivery_logs_reply_channel_uidx/);
+assert.match(read("supabase/migrations/010_transcricao_redundancia.sql"), /pendente_transcricao/);
+assert.match(read("supabase/functions/_shared/fallback.ts"), /alreadyNotified/);
+assert.match(read("supabase/functions/kapso-webhook/index.ts"), /pendente_transcricao/);
+assert.match(index, /pendente_transcricao/);

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.19">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.20">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.19"></script>
-<script src="assets/service-cycles.js?v=20261217.19"></script>
-<script src="assets/version-check.js?v=20261217.19"></script>
-<script src="assets/anti-ban.js?v=20261217.19"></script>
+<script src="assets/supabase.js?v=20261217.20"></script>
+<script src="assets/service-cycles.js?v=20261217.20"></script>
+<script src="assets/version-check.js?v=20261217.20"></script>
+<script src="assets/anti-ban.js?v=20261217.20"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.19";
+window.RETENLY_VERSION = "20261217.20";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1728,7 +1728,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.19');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.20');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2440,6 +2440,8 @@ function settingsMenuHtml(){
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
+    ${item('conversas','🧠','Leitura inteligente',conversationIntelOn()?'Ligada · você confirma':'Desligada')}
+    ${item('conversas','🧠','Leitura inteligente',conversationIntelOn()?'Ligada · você confirma':'Desligada')}
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('indicacao','🎁','Indique e ganhe','1 mês grátis por indicado pagante')}
     ${item('negocio','🏪','Meu negócio',esc(state.merchant?.business_name||''))}
@@ -6061,18 +6063,91 @@ function pickReplyContact(value){
   replyContactId=resolved.contact?resolved.contact.id:'';
   const hidden=document.getElementById('replyContactId'); if(hidden)hidden.value=replyContactId;
 }
+
+// ---- P3: leitura inteligente das conversas (opt-in) ----
+// Desligado por padrão. Ligado, o Retenly lê a mensagem e SUGERE
+// serviço/profissional/data/valor editáveis — nunca cria comanda sozinho.
+function conversationIntelKey(){ return 'retenlyConversationIntel:'+(state.merchant?.id||'sem-negocio'); }
+function conversationIntelOn(){ try{ return localStorage.getItem(conversationIntelKey())==='1'; }catch(e){ return false; } }
+function setConversationIntel(on){
+  if(previewWriteBlocked())return;
+  try{ localStorage.setItem(conversationIntelKey(),on?'1':'0'); }catch(e){}
+  notify(on?'Leitura inteligente ligada: vou sugerir os dados da conversa para você conferir. Nada é registrado sem você confirmar.':'Leitura inteligente desligada.');
+  render();
+}
+function conversationIntelSettingsHtml(){
+  const on=conversationIntelOn();
+  return `<div class="card"><h2>🧠 Leitura inteligente das conversas</h2>
+  <p class="muted">Com ela ligada, quando o cliente responder, o Retenly lê a mensagem e <strong>sugere</strong> serviço, profissional, data e valor já preenchidos para você <strong>conferir e editar</strong> antes de confirmar. <strong>Nada vira comanda ou venda sozinho</strong> — quem confirma é você. Desligada, nada muda no app.</p>
+  <div class="option-list" role="radiogroup" aria-label="Leitura inteligente das conversas">
+    <button type="button" class="option-item" role="radio" aria-checked="${on}" onclick="setConversationIntel(true)"><span class="oi-main">Ligada<small>Sugerir dados da conversa (você confirma)</small></span>${on?'<span class="oi-check">✓</span>':''}</button>
+    <button type="button" class="option-item" role="radio" aria-checked="${!on}" onclick="setConversationIntel(false)"><span class="oi-main">Desligada<small>Sem leitura automática das mensagens</small></span>${!on?'<span class="oi-check">✓</span>':''}</button>
+  </div></div>`;
+}
+function knownProfessionals(){
+  const set=new Set();
+  [...(state.appointments||[]),...(state.serviceHistory||[])].forEach(x=>{const n=String(x?.professional_name||'').trim(); if(n)set.add(n);});
+  (state.contacts||[]).forEach(c=>{const n=String(c?.professional_name||'').trim(); if(n)set.add(n);});
+  return [...set];
+}
+function conversationSuggestion(reply){
+  if(!conversationIntelOn()||audioAwaitingTranscription(reply)) return null;
+  const lib=window.RetenlyServiceCycles;
+  if(!lib?.extractConversationSuggestion) return null;
+  const text=replyTranscription(reply)||String(reply?.raw_text||'');
+  const sug=lib.extractConversationSuggestion(text,{catalog:merchantServices(),professionals:knownProfessionals(),segment:state.merchant?.segment});
+  return sug&&sug.fields.length?sug:null;
+}
+let dismissedSuggestions=new Set();
+function dismissSuggestion(replyId){ dismissedSuggestions.add(String(replyId)); render(); }
+// Confirmar a sugestão só ABRE a janela Confirmado pré-preenchida e
+// editável — a comanda só nasce quando o comerciante tocar em Salvar.
+let suggestionDraft=null;
+function useSuggestion(replyId){
+  const reply=state.replies.find(r=>String(r.id)===String(replyId)); if(!reply)return;
+  const sug=conversationSuggestion(reply); if(!sug)return;
+  const val=id=>document.getElementById(id)?.value?.trim()||'';
+  suggestionDraft={replyId:String(replyId),
+    service:val('sugService-'+replyId)||sug.service,
+    professional:val('sugProfessional-'+replyId)||sug.professional,
+    date:val('sugDate-'+replyId)||sug.date,
+    time:val('sugTime-'+replyId)||sug.time,
+    valueCents:parseMoneyCentsInput(val('sugValue-'+replyId)).cents||sug.valueCents};
+  createAppointment(replyId);
+}
+function suggestionHtml(reply){
+  if(dismissedSuggestions.has(String(reply.id))||appointmentForReply(reply.id)) return '';
+  const sug=conversationSuggestion(reply); if(!sug)return '';
+  const id=esc(reply.id);
+  const field=(label,input)=>`<label style="flex:1 1 140px">${label}${input}</label>`;
+  return `<div class="card" style="margin:10px 0;background:#f2f8f2" aria-label="Sugestão da conversa">
+    <p style="margin:0 0 8px"><strong>🧠 Entendi da conversa</strong> <span class="muted">— confira e ajuste; nada é registrado sem você confirmar.</span></p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
+      ${field('Serviço',`<input id="sugService-${id}" value="${esc(sug.service)}" placeholder="Ex.: Corte">`)}
+      ${field('Profissional',`<input id="sugProfessional-${id}" value="${esc(sug.professional)}" placeholder="Quem atende">`)}
+      ${field('Data',`<input id="sugDate-${id}" type="date" value="${esc(sug.date)}">`)}
+      ${field('Hora',`<input id="sugTime-${id}" type="time" value="${esc(sug.time)}">`)}
+      ${field('Valor (R$)'+(sug.valueFromCatalog?' · do catálogo':''),`<input id="sugValue-${id}" inputmode="decimal" value="${sug.valueCents?(sug.valueCents/100).toFixed(2).replace('.',','):''}" placeholder="0,00">`)}
+    </div>
+    <div class="compact-actions" style="justify-content:flex-start;margin-top:8px">
+      <button type="button" onclick="useSuggestion('${id}')">Confirmar e abrir comanda</button>
+      <button type="button" class="secondary" onclick="dismissSuggestion('${id}')">Descartar sugestão</button>
+    </div></div>`;
+}
+
 function repliesView(){
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
   const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
-  const pendingValueCents=pendingService?.price_cents||0;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const draft=(suggestionDraft&&pending&&suggestionDraft.replyId===String(pending.id))?suggestionDraft:null;
+  const pendingValueCents=draft?.valueCents||pendingService?.price_cents||0;
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}<label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],['tratadas',`Já tratadas (${handledReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
   const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout'||intent==='sair'||intent==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`${confirmReplyButtonHtml(focus)}`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="${optout?'Aviso de SAIR':'Responder agora'}"><h2>${optout?'🚫 Pediu SAIR — não chamar':'🔥 Responder agora'} — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${optout?'<p class="muted">Aviso informativo: cliente fora das chamadas. Não responder nem chamar; marque Já tratei para sair do banner.</p>':audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}${optout?'':suggestionHtml(focus)}${optout?'':`<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>`}${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}${optout?'':`${confirmReplyButtonHtml(focus)}`}${handleReplyButtonHtml(focus)}<button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -6202,18 +6277,22 @@ async function confirmAppointment(e){
   const now=new Date().toISOString();
   // Comanda fechada nasce atendida com carimbo: é isso que faz o valor
   // entrar na Receita recuperada do Painel e de Resultados na hora.
-  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:'Retorno Retenly',status:closed?'atendido':'agendado',revenue_cents:parsed.cents,...attributionFields('resposta',reply.contact_id,reply,now)};
+  const svcName=String(f.get('service_name')||'').trim()||'Retorno Retenly';
+  const profName=String(f.get('professional_name')||'').trim();
+  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:profName?svcName+' — com '+profName:svcName,status:closed?'atendido':'agendado',revenue_cents:parsed.cents,...attributionFields('resposta',reply.contact_id,reply,now)};
+  if(profName&&(state.appointments||[]).some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name')))row.professional_name=profName;
   if(!closed)row.attribution_status='pendente';
   if(closed){row.completed_at=now;row.sale_confirmed_at=parsed.cents>0?now:null;row.attribution_source='resposta_registrada';}
   let {data,error}=await sb.from('appointments').insert(row).select().single();
   if(error&&isMissingColumnError(error)){
     const clean={merchant_id:row.merchant_id,contact_id:row.contact_id,reply_id:row.reply_id,service_name:row.service_name,status:row.status,revenue_cents:row.revenue_cents};
+    suggestionDraft=null;
     ({data,error}=await sb.from('appointments').insert(clean).select().single());
   }
   if(error){unlockFormSaving(e.target);return notify(error.message);}
   await sb.from('replies').update({status:closed?'respondido':'agendado',handled_at:now}).eq('id',reply.id);
   const mark=closed?await markContactRecovered(reply.contact_id,now):null;
-  state.pendingAppointment=null;
+  state.pendingAppointment=null;suggestionDraft=null;
   await loadMerchantData(state.merchant.id);state.tab='resultados';render();
   notify((closed
     ?(parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na Receita recuperada.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')
@@ -6370,6 +6449,7 @@ function tutorialHtml(){
     <li>Toque em <strong>“Ativar aviso com o app fechado”</strong> e permita as notificações quando o aparelho perguntar.</li>
     <li>Toque em <strong>“Testar aviso”</strong>, feche o app e confira se o aviso chega. Se não chegar, confira se as notificações do Retenly estão ligadas nas configurações do aparelho e se o modo Não Perturbe está desligado.</li></ol>
   <p>Com isso, <strong>cliente quente apita mesmo com o Retenly fechado</strong> e o celular no bolso. Tocando no aviso, o app abre direto na janela de responder daquele cliente. Ative em cada aparelho que você usa no dia a dia.</p>`)}
+  ${topic('🧠 Leitura inteligente das conversas',`<p>Em <strong>⚙️ → Leitura inteligente</strong> você pode ligar a leitura das respostas: o Retenly sugere serviço, profissional, data e valor a partir do que o cliente escreveu, já preenchidos para você conferir e editar. <strong>Nada vira comanda ou venda sozinho</strong> — só entra quando você confirmar e salvar. Vem desligada; ligue só se quiser.</p>`)}
   ${topic('🔥 Respostas e cliente quente',`<p>Registre a resposta do cliente na aba Respostas, colando o texto. O Retenly classifica sozinho:</p><ul>
     <li><strong>Cliente quente:</strong> QUERO, “sim”, ou só um emoji positivo (👍 ❤️ 😍). Figurinha/GIF sem legenda fica registrado como engajamento.</li>
     <li>Preço, dúvida, “não agora”, agradecimento e motivo têm classificação própria — não viram quente nem SAIR.</li>
@@ -7265,6 +7345,7 @@ function settingsView(){
   if(settingsSection==='idioma') return head('🌐 Idioma')+languageSettingsHtml();
   if(settingsSection==='suporte') return head('🛟 Suporte')+supportSettingsHtml();
   if(settingsSection==='protecao') return head('🛡️ Proteção do número')+antiBanSettingsHtml();
+  if(settingsSection==='conversas') return head('🧠 Leitura inteligente')+conversationIntelSettingsHtml();
   if(settingsSection==='assinatura') return head('💳 Assinatura')+subscriptionSettingsHtml();
   if(settingsSection==='indicacao') return head('🎁 Indique e ganhe')+referralSettingsHtml();
   if(settingsSection==='negocio') return head('🏪 Meu negócio')+businessSettingsHtml();

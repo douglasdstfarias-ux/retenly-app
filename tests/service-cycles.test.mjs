@@ -13,6 +13,7 @@ const {
   searchServiceClients,
   resolveServiceClient,
   parseServiceValueCents,
+  extractConversationSuggestion,
   validateServiceRegistration,
   isServiceRegistrationAppointment,
   serviceRevenueMetrics,
@@ -676,6 +677,37 @@ assert.deepEqual(
   assert.equal(rowsCurto[0].ret.cycleDays,10);
   assert.equal(rowsCurto[0].ret.marginDays,3);
   assert.equal(rowsCurto[0].ret.status,"vencendo");
+}
+
+
+// P3 — leitura inteligente: sugestão estruturada, nunca compra automática.
+{
+  const now="2026-12-17T10:00:00"; // quinta-feira
+  const full=extractConversationSuggestion("Quero corte e barba com o Douglas amanhã às 14h30, fica R$ 65?",{segment:"Barbearia",now});
+  assert.equal(full.service,"Corte e barba");
+  assert.equal(full.professional,"Douglas");
+  assert.equal(full.date,"2026-12-18");
+  assert.equal(full.time,"14:30");
+  assert.equal(full.valueCents,6500);
+  // Catálogo manda no serviço e sugere o preço cadastrado.
+  const cat=extractConversationSuggestion("tem vaga pra progressiva sábado de manhã?",{segment:"Salão de beleza",now,catalog:[{name:"Progressiva",price_cents:18000}]});
+  assert.equal(cat.service,"Progressiva");
+  assert.equal(cat.valueCents,18000);
+  assert.equal(cat.valueFromCatalog,true);
+  assert.equal(cat.date,"2026-12-19");
+  // Profissional conhecido da base, data dd/mm e valor em reais.
+  const known=extractConversationSuggestion("marca unha com a Juliana dia 22/12, são 45 reais né?",{segment:"Manicure/Unhas",now,professionals:["Juliana"]});
+  assert.equal(known.professional,"Juliana");
+  assert.equal(known.date,"2026-12-22");
+  assert.equal(known.valueCents,4500);
+  // Sem evidência: nada inventado.
+  const empty=extractConversationSuggestion("oi, tudo bem?",{segment:"Barbearia",now});
+  assert.deepEqual(empty.fields,[]);
+  assert.equal(empty.service,"");
+  assert.equal(empty.valueCents,0);
+  // Número solto não vira valor nem hora.
+  const loose=extractConversationSuggestion("meu numero novo termina em 1234",{segment:"Barbearia",now});
+  assert.equal(loose.valueCents,0);
 }
 
 console.log("service-cycles: todos os testes passaram");

@@ -1084,6 +1084,99 @@
     };
   }
 
+
+  // ---- P3: inteligência de conversas (opt-in, sugestão confirmável) ----
+  // Extrai serviço/profissional/data/hora/valor da mensagem do cliente.
+  // É SUGESTÃO: nunca cria comanda/venda sozinha; o comerciante confere,
+  // edita e confirma. Sem evidência no texto, campo fica vazio.
+  function extractConversationSuggestion(text, options) {
+    var opts = options || {};
+    var raw = String(text || '');
+    var t = ' ' + normalizeSearchText(raw) + ' ';
+    var out = { service: '', professional: '', date: '', time: '', valueCents: 0, fields: [] };
+    if (!raw.trim()) return out;
+    // Valor: R$ 45 / 45 reais / 45,50 (só com marcador de dinheiro)
+    var vm = raw.match(/r\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i)
+      || raw.match(/\b(\d+(?:[.,]\d{1,2})?)\s*(?:reais|conto)\b/i);
+    if (vm) {
+      var cents = parseServiceValueCents(vm[1]);
+      if (cents && cents.cents > 0) { out.valueCents = cents.cents; out.fields.push('valor'); }
+    }
+    // Hora: 14h, 14h30, 14:30, às 9
+    var hm = t.match(/\b(?:as\s+)?(\d{1,2})[:h](\d{2})?\b/) || t.match(/\bas\s+(\d{1,2})\b(?!\s*(?:reais|dias|semanas))/);
+    if (hm) {
+      var hh = Number(hm[1]), mm = Number(hm[2] || 0);
+      if (hh >= 0 && hh <= 23 && mm <= 59 && !(hh < 6 && !hm[2])) {
+        out.time = String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+        out.fields.push('hora');
+      }
+    }
+    // Data: hoje/amanhã/depois de amanhã, dia da semana, dd/mm
+    var now = opts.now ? new Date(opts.now) : new Date();
+    var base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var iso = function (d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+    var dm = raw.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+    if (dm) {
+      var y = dm[3] ? (dm[3].length === 2 ? 2000 + Number(dm[3]) : Number(dm[3])) : base.getFullYear();
+      var cand = new Date(y, Number(dm[2]) - 1, Number(dm[1]));
+      if (!dm[3] && cand < base) cand = new Date(y + 1, Number(dm[2]) - 1, Number(dm[1]));
+      if (cand.getDate() === Number(dm[1])) { out.date = iso(cand); out.fields.push('data'); }
+    } else if (/\bdepois de amanha\b/.test(t)) { out.date = iso(new Date(base.getTime() + 2 * 86400000)); out.fields.push('data'); }
+    else if (/\bamanha\b/.test(t)) { out.date = iso(new Date(base.getTime() + 86400000)); out.fields.push('data'); }
+    else if (/\bhoje\b/.test(t)) { out.date = iso(base); out.fields.push('data'); }
+    else {
+      var weekdays = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+      for (var wi = 0; wi < 7; wi++) {
+        if (new RegExp('\\b' + weekdays[wi] + '\\b').test(t)) {
+          var delta = (wi - base.getDay() + 7) % 7;
+          if (delta === 0) delta = 7; // "sábado" dito no sábado = próximo
+          out.date = iso(new Date(base.getTime() + delta * 86400000));
+          out.fields.push('data');
+          break;
+        }
+      }
+    }
+    // Serviço: catálogo do comerciante primeiro; depois aliases do segmento
+    var catalog = Array.isArray(opts.catalog) ? opts.catalog : [];
+    var bestName = '', bestLen = 0, bestPrice = 0;
+    catalog.forEach(function (item) {
+      var name = String((item && item.name) || '').trim();
+      var key = normalizeSearchText(name);
+      if (key.length >= 3 && t.indexOf(' ' + key + ' ') >= 0 && key.length > bestLen) {
+        bestName = name; bestLen = key.length;
+        bestPrice = Number(item.price_cents || 0) || 0;
+      }
+    });
+    if (!bestName && opts.segment) {
+      var profile = resolveSegmentProfile(opts.segment);
+      (profile.services || []).forEach(function (svc) {
+        (svc.aliases || []).forEach(function (alias) {
+          var key = normalizeSearchText(alias);
+          if (key.length >= 3 && t.indexOf(' ' + key + ' ') >= 0 && key.length > bestLen) {
+            bestName = svc.label; bestLen = key.length;
+          }
+        });
+      });
+    }
+    if (bestName) {
+      out.service = bestName; out.fields.push('servico');
+      if (!out.valueCents && bestPrice > 0) { out.valueCents = bestPrice; out.fields.push('valor'); out.valueFromCatalog = true; }
+    }
+    // Profissional: lista conhecida; senão "com <Nome>" capitalizado no original
+    var pros = Array.isArray(opts.professionals) ? opts.professionals : [];
+    for (var pi = 0; pi < pros.length; pi++) {
+      var pname = String(pros[pi] || '').trim();
+      var pkey = normalizeSearchText(pname);
+      if (pkey.length >= 3 && t.indexOf(' ' + pkey + ' ') >= 0) { out.professional = pname; break; }
+    }
+    if (!out.professional) {
+      var pm = raw.match(/\bcom\s+(?:o\s+|a\s+)?([A-ZÀ-Ú][a-zà-ú]{2,})(?=[\s,.!?]|$)/);
+      if (pm && !/^(hoje|amanha|você|voce|pix|cartão|cartao)$/i.test(pm[1])) out.professional = pm[1];
+    }
+    if (out.professional) out.fields.push('profissional');
+    return out;
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1124,7 +1217,8 @@
     isWaitingReply: isWaitingReply,
     isBannerReply: isBannerReply,
     waitingReplyMetrics: waitingReplyMetrics,
-    clientProfile: clientProfile
+    clientProfile: clientProfile,
+    extractConversationSuggestion: extractConversationSuggestion
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

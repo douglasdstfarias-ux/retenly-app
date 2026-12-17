@@ -16,6 +16,8 @@ const {
   validateServiceRegistration,
   isServiceRegistrationAppointment,
   serviceRevenueMetrics,
+  isClosedAppointment,
+  revenueMetrics,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -340,6 +342,50 @@ assert.deepEqual(
     { contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 },
   ]),
   { revenue: 6000, count: 2 },
+);
+
+// ---- Comanda fechada contabiliza (caso Bio 17/12) ------------------------
+// Confirmado/agendado sem fechamento é valor previsto: não conta.
+assert.equal(isClosedAppointment({ status: "confirmado", revenue_cents: 3000 }), false);
+assert.equal(isClosedAppointment({ status: "agendado", revenue_cents: 3000 }), false);
+assert.deepEqual(
+  revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000, reply_id: "r1" }], [], []),
+  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 0, serviceCount: 0 },
+);
+// Confirmado COM carimbo de fechamento já é comanda fechada: conta.
+assert.equal(isClosedAppointment({ status: "confirmado", sale_confirmed_at: "2026-12-17T10:00:00Z" }), true);
+assert.deepEqual(
+  revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000, reply_id: "r1", sale_confirmed_at: "2026-12-17T10:00:00Z" }], [], []),
+  { recoveredRevenue: 3000, recoveredCount: 1, attendedCount: 1, serviceRevenue: 0, serviceCount: 0 },
+);
+// Atendido e realizado de campanha contam como recuperada (realizado com
+// reply_id antes não caía em receita nenhuma).
+assert.equal(revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 3000, reply_id: "r1" }], [], []).recoveredRevenue, 3000);
+assert.equal(revenueMetrics([{ contact_id: "c1", service_name: "Retorno Retenly", status: "realizado", revenue_cents: 3000, reply_id: "r1" }], [], []).recoveredRevenue, 3000);
+// Serviço fechado conta em serviços, sem duplicar o espelho do histórico.
+assert.deepEqual(
+  revenueMetrics(
+    [{ contact_id: "c1", service_name: "Corte degrader", status: "confirmado", revenue_cents: 3000, completed_at: "2026-12-17T10:00:00Z" }],
+    [],
+    [{ contact_id: "c1", service_name: "Corte degrader", value_cents: 3000 }],
+  ),
+  { recoveredRevenue: 0, recoveredCount: 0, attendedCount: 0, serviceRevenue: 3000, serviceCount: 1 },
+);
+// Painel × Resultados, mesma conta: recuperada + serviços, legado sem duplicar.
+assert.deepEqual(
+  revenueMetrics(
+    [
+      { contact_id: "c1", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 11500, reply_id: "r1" },
+      { contact_id: "c2", service_name: "Corte", status: "realizado", revenue_cents: 3000 },
+      { contact_id: "c3", service_name: "Retorno Retenly", status: "agendado", revenue_cents: 99900, reply_id: "r3" },
+    ],
+    [
+      { contact_id: "c1", returned_at: "2026-12-16T10:00:00Z", revenue_cents: 11500 },
+      { contact_id: "c9", returned_at: "2026-12-16T10:00:00Z", revenue_cents: 5000 },
+    ],
+    [{ contact_id: "c2", service_name: "Corte", value_cents: 3000 }],
+  ),
+  { recoveredRevenue: 16500, recoveredCount: 2, attendedCount: 1, serviceRevenue: 3000, serviceCount: 1 },
 );
 
 console.log("service-cycles: todos os testes passaram");

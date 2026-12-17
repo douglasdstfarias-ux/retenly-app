@@ -69,3 +69,16 @@ console.log("cover-logo: ok");
 assert.match(index, /status:'atendido',revenue_cents:valueCents/);
 assert.doesNotMatch(index, /status:'atendido',revenue_cents:0/);
 console.log("service-revenue-fallback: ok");
+
+// Comanda fechada contabiliza (caso Bio 17/12): fechar não usa prompt()
+// do navegador, o Confirmado distingue horário de comanda fechada e
+// Resultados tem botão explícito de fechar com valor final visível.
+assert.doesNotMatch(index, /prompt\('Atendimento/);
+assert.match(index, /value="fechado"/);
+assert.match(index, /Comanda fechada \/ atendimento feito/);
+assert.match(index, /startCloseAppointment/);
+assert.match(index, />Fechar comanda</);
+assert.match(index, />Confirmar horário</);
+assert.doesNotMatch(index, />Confirmar</);
+assert.match(index, /revenueMetricsAll/);
+console.log("comanda-fechada: ok");

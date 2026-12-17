@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261216.57"></script>
+<script src="assets/service-cycles.js?v=20261217.1"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.57";
+window.RETENLY_VERSION = "20261217.1";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2054,12 +2054,17 @@ async function loadMerchantData(mid,opts){
 // que NÃO é receita recuperada de campanha. Linhas do service_history sem
 // appointment correspondente (ex.: fallback antigo atendido/0) também
 // contam, sem duplicar o mesmo registro gravado nos dois lugares.
+function isClosedAppointment(a){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.isClosedAppointment) return lib.isClosedAppointment(a);
+  if(!a) return false;
+  const st=String(a.status||'').toLowerCase();
+  return st==='atendido'||st==='realizado'||(st==='confirmado'&&Boolean(a.sale_confirmed_at||a.completed_at));
+}
 function isServiceRegistrationAppointment(a){
   const lib=window.RetenlyServiceCycles;
   if(lib&&lib.isServiceRegistrationAppointment) return lib.isServiceRegistrationAppointment(a);
-  if(!a||a.reply_id) return false;
-  const st=String(a.status||'').toLowerCase();
-  if(st!=='realizado'&&st!=='atendido') return false;
+  if(!a||a.reply_id||!isClosedAppointment(a)) return false;
   const service=String(a.service_name||'').split(' — com ')[0].normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
   return Boolean(service)&&service!=='retornoretenly';
 }
@@ -2068,6 +2073,16 @@ function serviceRevenueMetrics(){
   if(lib&&lib.serviceRevenueMetrics) return lib.serviceRevenueMetrics(state.appointments||[],state.serviceHistory||[]);
   const primary=(state.appointments||[]).filter(a=>isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0);
   return {revenue:primary.reduce((sum,a)=>sum+Number(a.revenue_cents||0),0),count:primary.length};
+}
+// Conta única Painel × Resultados (assets/service-cycles.js): comanda
+// fechada com valor cai em exatamente uma receita; agendado/confirmado
+// sem fechamento é valor previsto e não conta.
+function revenueMetricsAll(){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.revenueMetrics) return lib.revenueMetrics(state.appointments||[],state.sends||[],state.serviceHistory||[]);
+  const service=serviceRevenueMetrics();
+  const sales=confirmedSales();
+  return {recoveredRevenue:sales.reduce((sum,x)=>sum+Number(x.revenue_cents||0),0),recoveredCount:sales.length,attendedCount:(state.appointments||[]).filter(a=>isClosedAppointment(a)&&!isServiceRegistrationAppointment(a)).length,serviceRevenue:service.revenue,serviceCount:service.count};
 }
 function metrics(){
   const funnel=funnelMetrics();
@@ -2078,8 +2093,8 @@ function metrics(){
     sent:funnel.sent,
     replies:state.replies.length,
     quero:state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').length,
-    appointments:state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())&&!isServiceRegistrationAppointment(a)).length,
-    attended:state.appointments.filter(a=>a.status==='atendido'&&!isServiceRegistrationAppointment(a)).length,
+    appointments:state.appointments.filter(a=>!['cancelado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a)).length,
+    attended:state.appointments.filter(a=>isClosedAppointment(a)&&!isServiceRegistrationAppointment(a)).length,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
     revenue:funnel.revenue,
     serviceRevenue:service.revenue,
@@ -2088,7 +2103,7 @@ function metrics(){
   };
 }
 function confirmedSales(){
-  const attended=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&Number(a.revenue_cents||0)>0&&!isServiceRegistrationAppointment(a));
+  const attended=state.appointments.filter(a=>isClosedAppointment(a)&&Number(a.revenue_cents||0)>0&&!isServiceRegistrationAppointment(a));
   const attendedContacts=new Set(attended.map(a=>a.contact_id));
   // Legado: envio com returned_at + valor é venda confirmada; não soma se já há atendimento do mesmo cliente.
   const returned=state.sends.filter(x=>x.returned_at&&Number(x.revenue_cents||0)>0&&!attendedContacts.has(x.contact_id));
@@ -2100,10 +2115,11 @@ function funnelMetrics(){
   const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
   const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
-  const appointmentRows=state.appointments.filter(a=>!['cancelado','realizado'].includes(String(a.status||'').toLowerCase())&&!isServiceRegistrationAppointment(a));
-  const attendedRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()==='atendido'&&!isServiceRegistrationAppointment(a));
+  const appointmentRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado'&&!isClosedAppointment(a));
+  const attendedRows=state.appointments.filter(a=>isClosedAppointment(a)&&!isServiceRegistrationAppointment(a));
   const sales=confirmedSales();
-  const service=serviceRevenueMetrics();
+  const rev=revenueMetricsAll();
+  const service={revenue:rev.serviceRevenue,count:rev.serviceCount};
   return {
     selected,
     sent:uniq(sentRows),
@@ -2115,8 +2131,8 @@ function funnelMetrics(){
     appointmentsTotal:appointmentRows.length,
     attended:uniq(attendedRows),
     attendedTotal:attendedRows.length,
-    sales:sales.length,
-    revenue:sales.reduce((a,x)=>a+Number(x.revenue_cents||0),0),
+    sales:rev.recoveredCount,
+    revenue:rev.recoveredRevenue,
     serviceRevenue:service.revenue,
     serviceCount:service.count,
     optout:uniq(state.replies.filter(r=>effectiveReplyIntent(r)==='sair')),
@@ -2131,7 +2147,7 @@ function funnelMetrics(){
 function recoveredWithoutValueEntries(){
   const hasValue=new Set();
   (state.appointments||[]).forEach(a=>{
-    if(['atendido','realizado'].includes(String(a.status||'').toLowerCase())&&Number(a.revenue_cents||0)>0)hasValue.add(a.contact_id);
+    if(isClosedAppointment(a)&&Number(a.revenue_cents||0)>0)hasValue.add(a.contact_id);
   });
   (state.sends||[]).forEach(x=>{if(x.returned_at&&Number(x.revenue_cents||0)>0)hasValue.add(x.contact_id);});
   (state.serviceHistory||[]).forEach(h=>{if(Number(h.value_cents||0)>0)hasValue.add(h.contact_id);});
@@ -2139,7 +2155,7 @@ function recoveredWithoutValueEntries(){
     .filter(c=>contactRecoveryClass(c)==='recuperado'&&!hasValue.has(c.id))
     .map(c=>{
       const zero=(state.appointments||[])
-        .filter(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase())&&!(Number(a.revenue_cents||0)>0))
+        .filter(a=>a.contact_id===c.id&&isClosedAppointment(a)&&!(Number(a.revenue_cents||0)>0))
         .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0]||null;
       return {contact:c,appointment:zero,destination:zero&&isServiceRegistrationAppointment(zero)?'Receita de serviços':'Receita recuperada'};
     });
@@ -2156,21 +2172,23 @@ async function saveRecoveredValue(contactId,appointmentId){
   const parsed=parseScheduledBudgetCents(input?.value||'');
   if(!parsed.valid||parsed.cents<=0){if(input){input.setAttribute('aria-invalid','true');input.focus();}return notify('Informe o valor da venda, ex.: 45,00.');}
   const appointment=(state.appointments||[]).find(a=>a.id===appointmentId);
-  const destination=appointment&&isServiceRegistrationAppointment(appointment)?'Receita de serviços':'Receita recuperada';
+  const destination=appointment&&isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
   const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
   const reviewSourceKey=appointment?'appointment:'+appointment.id:'recovered:'+contactId+':'+scheduledTodayKey();
   if(appointment&&String(appointment.id).startsWith('local-')){
     appointment.revenue_cents=parsed.cents;
+    if(!isClosedAppointment(appointment)){appointment.status='atendido';appointment.sale_confirmed_at=new Date().toISOString();appointment.completed_at=new Date().toISOString();}
     const review=scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:reviewSourceKey});
     render();
     return notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review));
   }
   let error=null;
   if(appointment){
-    const patch={revenue_cents:parsed.cents};
-    if(String(appointment.status).toLowerCase()==='atendido'){patch.sale_confirmed_at=new Date().toISOString();patch.completed_at=appointment.completed_at||new Date().toISOString();}
+    // Registrar o valor fecha a comanda: sem virar atendido/com carimbo,
+    // um "confirmado" continuava fora das receitas mesmo com valor.
+    const patch={revenue_cents:parsed.cents,status:'atendido',sale_confirmed_at:new Date().toISOString(),completed_at:appointment.completed_at||new Date().toISOString()};
     ({error}=await sb.from('appointments').update(patch).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
-    if(error&&isMissingColumnError(error))({error}=await sb.from('appointments').update({revenue_cents:parsed.cents}).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
+    if(error&&isMissingColumnError(error))({error}=await sb.from('appointments').update({revenue_cents:parsed.cents,status:'atendido'}).eq('id',appointment.id).eq('merchant_id',state.merchant.id));
   }else{
     const row={merchant_id:state.merchant.id,contact_id:contactId,service_name:'Retorno Retenly',status:'atendido',revenue_cents:parsed.cents};
     ({error}=await sb.from('appointments').insert(row));
@@ -2644,7 +2662,7 @@ function contactRecoveryClass(c){
   // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
   // tira o cliente das listas via consent_status) — nunca por tratar resposta.
   if(explicit==='perdido'||explicit==='lost')return 'perdido';
-  const attended=state.appointments.some(a=>a.contact_id===c.id&&['atendido','realizado'].includes(String(a.status||'').toLowerCase()));
+  const attended=state.appointments.some(a=>a.contact_id===c.id&&isClosedAppointment(a));
   const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
   const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
   const days=daysWithoutReturn(c);
@@ -2653,7 +2671,7 @@ function contactRecoveryClass(c){
   if((attended&&(days===null||days<30))||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
   const cutoff=Date.now()-30*86400000;
   const activeSend=state.sends.some(x=>x.contact_id===c.id&&(['pendente'].includes(String(x.status||'').toLowerCase())||(['enviado','respondido'].includes(String(x.status||'').toLowerCase())&&new Date(x.sent_at||x.responded_at||x.updated_at||x.created_at||0).getTime()>=cutoff)));
-  const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase()));
+  const activeAppointment=state.appointments.some(a=>a.contact_id===c.id&&['agendado','confirmado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a));
   if(activeSend||activeAppointment||recentReplyEngagement(c)||(days!==null&&days<30))return 'em_acompanhamento';
   if(days!==null&&days>=30)return 'inatividade_confirmada';
   return 'historico_desconhecido';
@@ -5805,7 +5823,7 @@ function repliesView(){
   const pending=state.pendingAppointment?state.replies.find(r=>r.id===state.pendingAppointment):null;
   const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
   const pendingValueCents=pendingService?.price_cents||0;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" onsubmit="confirmAppointment(event)"><h2>Registrar agendamento/pedido</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>. Valor previsto — receita só ao confirmar o atendimento.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label>Valor previsto do agendamento/pedido (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar agendamento/pedido</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" checked style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Valor (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -5874,15 +5892,46 @@ async function handleReply(id){
 }
 function createAppointment(replyId){ state.pendingAppointment=replyId; render(); setTimeout(()=>document.getElementById('appointmentValue')?.focus(),0); }
 function cancelAppointment(){ state.pendingAppointment=null; render(); }
+// Valor digitado pelo comerciante: aceita 30, 30,50, 1.250,00 e 1250.00.
+// A conta antiga (replace(',','.')) zerava "1.250,00" sem avisar.
+function parseMoneyCentsInput(raw){
+  const lib=window.RetenlyServiceCycles;
+  if(lib&&lib.parseServiceValueCents){const p=lib.parseServiceValueCents(raw);return {cents:p.cents,error:p.error||''};}
+  const text=String(raw??'').trim().replace(/^R\$\s*/i,'');
+  if(!text) return {cents:0,error:''};
+  const normalized=text.includes(',')?text.replace(/\./g,'').replace(',','.'):text;
+  const amount=Number(normalized);
+  if(!Number.isFinite(amount)||amount<0) return {cents:0,error:'Valor inválido. Use só números, ex.: 35,50.'};
+  return {cents:Math.round(amount*100),error:''};
+}
 async function confirmAppointment(e){
   e.preventDefault(); const f=new FormData(e.target);
   const reply=state.replies.find(r=>r.id===state.pendingAppointment); if(!reply) return;
-  const value=f.get('value')||'0';
-  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:'Retorno Retenly',status:'agendado',revenue_cents:Math.round(Number(String(value).replace(',','.'))*100)||0};
-  const {error}=await sb.from('appointments').insert(row);if(error)return notify(error.message);
-  await sb.from('replies').update({status:'agendado',handled_at:new Date().toISOString()}).eq('id',reply.id);
+  const parsed=parseMoneyCentsInput(f.get('value')||'0');
+  const errEl=document.getElementById('appointmentValueError');
+  if(parsed.error){if(errEl)errEl.textContent=parsed.error;document.getElementById('appointmentValue')?.focus();return;}
+  if(errEl)errEl.textContent='';
+  const closed=String(f.get('outcome')||'agendado')==='fechado';
+  const now=new Date().toISOString();
+  // Comanda fechada nasce atendida com carimbo: é isso que faz o valor
+  // entrar na Receita recuperada do Painel e de Resultados na hora.
+  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:'Retorno Retenly',status:closed?'atendido':'agendado',revenue_cents:parsed.cents};
+  if(closed){row.completed_at=now;row.sale_confirmed_at=parsed.cents>0?now:null;row.attribution_source='resposta_registrada';}
+  let {data,error}=await sb.from('appointments').insert(row).select().single();
+  if(error&&isMissingColumnError(error)){
+    const clean={merchant_id:row.merchant_id,contact_id:row.contact_id,reply_id:row.reply_id,service_name:row.service_name,status:row.status,revenue_cents:row.revenue_cents};
+    ({data,error}=await sb.from('appointments').insert(clean).select().single());
+  }
+  if(error)return notify(error.message);
+  await sb.from('replies').update({status:closed?'respondido':'agendado',handled_at:now}).eq('id',reply.id);
+  if(closed&&hasContactColumn('recovery_status')){
+    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:now,last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',reply.contact_id).eq('merchant_id',state.merchant.id);
+  }
   state.pendingAppointment=null;
-  await loadMerchantData(state.merchant.id);state.tab='resultados';render();notify('Agendamento/pedido registrado. Receita só entra após atendimento/venda confirmado.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''));
+  await loadMerchantData(state.merchant.id);state.tab='resultados';render();
+  notify(closed
+    ?(parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na Receita recuperada.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')
+    :'Horário/pedido confirmado. O valor é previsto — a receita entra ao fechar a comanda em Resultados.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''));
 }
 let appointmentListState={query:'',status:'todos',limit:10};
 function appointmentResultsHtml(){
@@ -5890,8 +5939,11 @@ function appointmentResultsHtml(){
   const q=appointmentListState.query;
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),a.status,a.service_name].join(' '));});
   const visible=filtered.slice(0,appointmentListState.limit);
-  const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const confirmed=st==='atendido';const realizado=st==='realizado';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${confirmed||realizado?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${confirmed?'receita confirmada':realizado?'receita de serviço':'valor previsto'} ${money(a.revenue_cents)}</span>${!confirmed&&!realizado&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div></div><div class="compact-actions">${confirmed||realizado?'':`<button onclick="updateAppointment('${a.id}','confirmado')">Confirmar</button><button onclick="updateAppointment('${a.id}','atendido')">Atendido / venda</button>`}${(confirmed||realizado)&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
+  const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const closed=isClosedAppointment(a);const service=isServiceRegistrationAppointment(a);const closing=String(state.closingAppointmentId||'')===String(a.id);
+    const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
+    const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
+    const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px"><label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
@@ -5905,7 +5957,7 @@ function funnelHtml(m){
     ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.replies)],
     ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.replies)],
     ['Agendamentos/pedidos',f.appointments,f.appointmentsTotal+' registro(s), contando clientes únicos aqui.',pct(f.appointments,f.interested)],
-    ['Atendimentos concluídos',f.attended,f.attendedTotal+' atendimento(s) marcados como atendidos.',pct(f.attended,f.appointments)],
+    ['Atendimentos concluídos',f.attended,f.attendedTotal+' comanda(s)/atendimento(s) fechado(s).',pct(f.attended,f.appointments)],
     ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
     ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
     ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],
@@ -5923,50 +5975,67 @@ function resultsView(m){
   ${funnelHtml(m)}
   ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
-  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Ao concluir, toque em <strong>Atendido / venda</strong> e confirme o valor.</p>
+  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Horário confirmado ainda é valor previsto. Ao concluir, toque em <strong>Fechar comanda</strong>, confira o valor final e salve — a receita entra no Painel e aqui na hora.</p>
   <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>
   <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
   <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
+}
+function startCloseAppointment(id){
+  if(previewWriteBlocked()) return;
+  state.closingAppointmentId=id; render();
+  setTimeout(()=>{const el=document.getElementById('closeValue-'+id);el?.focus();el?.select?.();},0);
+}
+function cancelCloseAppointment(){ state.closingAppointmentId=null; render(); }
+// Fechar comanda sem prompt() do navegador (que some/bloqueia no PWA):
+// campo visível na própria linha, erro junto ao campo e conferência de
+// que a linha realmente gravou antes de dizer que a receita entrou.
+async function closeAppointment(e,id){
+  e.preventDefault();
+  if(previewWriteBlocked()) return;
+  const appointment=state.appointments.find(a=>String(a.id)===String(id));
+  if(!appointment)return;
+  const f=new FormData(e.target);
+  const parsed=parseMoneyCentsInput(f.get('value')||'0');
+  const errEl=document.getElementById('closeValueError-'+id);
+  if(parsed.error){if(errEl)errEl.textContent=parsed.error;document.getElementById('closeValue-'+id)?.focus();return;}
+  if(errEl)errEl.textContent='';
+  const now=new Date().toISOString();
+  const destination=isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
+  const patch={status:'atendido',revenue_cents:parsed.cents,completed_at:now,sale_confirmed_at:parsed.cents>0?now:null,attribution_source:appointment.reply_id?'resposta_registrada':'registro_manual'};
+  let {data,error}=await sb.from('appointments').update(patch).eq('id',id).eq('merchant_id',state.merchant.id).select();
+  if(error&&isMissingColumnError(error)){
+    ({data,error}=await sb.from('appointments').update({status:'atendido',revenue_cents:parsed.cents}).eq('id',id).eq('merchant_id',state.merchant.id).select());
+  }
+  if(error)return notify(error.message);
+  if(!data||!data.length)return notify('Não consegui fechar esta comanda no servidor. Atualize a página e tente de novo — nada foi contabilizado ainda.');
+  if(hasContactColumn('recovery_status')){
+    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:now,last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',appointment.contact_id).eq('merchant_id',state.merchant.id);
+  }
+  let reviewNotice='';
+  if(parsed.cents>0){
+    const contact=state.contacts.find(c=>String(c.id)===String(appointment.contact_id));
+    reviewNotice=googleReviewScheduleNotice(scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:'appointment:'+appointment.id}));
+  }
+  state.closingAppointmentId=null;
+  await loadMerchantData(state.merchant.id);render();
+  notify((parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${destination}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')+reviewNotice);
 }
 async function updateAppointment(id,status){
   if(previewWriteBlocked()) return;
   const appointment=state.appointments.find(a=>a.id===id);
   if(!appointment)return;
-  const patch={status};
-  if(status==='atendido'){
-    const current=(Number(appointment.revenue_cents||0)/100).toFixed(2).replace('.',',');
-    const answer=prompt('Atendimento concluído. Qual foi o valor final da venda? Use 0 se atendeu sem venda.',current);
-    if(answer===null)return;
-    const value=Number(String(answer).replace(/\./g,'').replace(',','.'));
-    if(!Number.isFinite(value)||value<0)return notify('Informe um valor válido para confirmar o atendimento/venda.');
-    patch.revenue_cents=Math.round(value*100);
-    patch.completed_at=new Date().toISOString();
-    patch.sale_confirmed_at=value>0?new Date().toISOString():null;
-    patch.attribution_source=appointment.reply_id?'resposta_registrada':'registro_manual';
-  }
-  let {error}=await sb.from('appointments').update(patch).eq('id',id).eq('merchant_id',state.merchant.id);
-  if(error&&isMissingColumnError(error)){
-    const clean={status:patch.status};
-    if(Object.prototype.hasOwnProperty.call(patch,'revenue_cents'))clean.revenue_cents=patch.revenue_cents;
-    ({error}=await sb.from('appointments').update(clean).eq('id',id).eq('merchant_id',state.merchant.id));
-  }
+  if(status==='atendido') return startCloseAppointment(id);
+  let {data,error}=await sb.from('appointments').update({status}).eq('id',id).eq('merchant_id',state.merchant.id).select();
   if(error)return notify(error.message);
-  if(status==='atendido'&&hasContactColumn('recovery_status')){
-    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:new Date().toISOString(),last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',appointment.contact_id).eq('merchant_id',state.merchant.id);
-  }
-  let reviewNotice='';
-  if(status==='atendido'&&patch.revenue_cents>0){
-    const contact=state.contacts.find(c=>String(c.id)===String(appointment.contact_id));
-    reviewNotice=googleReviewScheduleNotice(scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:'appointment:'+appointment.id}));
-  }
+  if(!data||!data.length)return notify('Não consegui atualizar este agendamento no servidor. Atualize a página e tente de novo.');
   await loadMerchantData(state.merchant.id);render();
-  notify((status==='atendido'?(patch.revenue_cents>0?'Atendimento e venda confirmados. Receita entrou no funil.':'Atendimento concluído sem venda. Nenhuma receita foi contada.'):'Agendamento atualizado.')+reviewNotice);
+  notify(status==='confirmado'?'Horário confirmado. O valor continua previsto — a receita entra ao fechar a comanda.':'Agendamento atualizado.');
 }
 function requestReview(id){
   if(previewWriteBlocked()) return;
   const a=state.appointments.find(x=>x.id===id);
   const c=state.contacts.find(x=>String(x.id)===String(a?.contact_id));
-  const confirmed=['atendido','realizado'].includes(String(a?.status||'').toLowerCase())&&Number(a?.revenue_cents||0)>0;
+  const confirmed=isClosedAppointment(a)&&Number(a?.revenue_cents||0)>0;
   if(!a||!c||!confirmed) return notify('A avaliação é programada depois que o serviço/venda for confirmado com valor.');
   // Botão manual agenda para amanhã mesmo com o automático desligado:
   // foi o comerciante quem pediu, mas continua uma vez por atendimento.
@@ -6001,7 +6070,7 @@ function tutorialHtml(){
   ${topic('📅 Chamada programada (cliente ficou de pensar)',`<p>Conversou com um interessado e ele ficou de pensar — num carro, num orçamento, num pacote? Em <strong>Clientes → Chamadas programadas</strong>, programe a chamada para o dia que você escolher (amanhã, em 2 ou 3 dias, em 1 semana ou data personalizada, com hora opcional), informe o assunto — se o cliente pediu <strong>orçamento</strong>, informe também o <strong>valor</strong> e a <strong>validade</strong> (3, 7 ou 15 dias) que a mensagem cita os dois e o Retenly avisa quando o orçamento estiver vencendo — diga se o cliente <strong>já viu / já conversamos</strong> ou se <strong>ainda não viu</strong> — a mensagem muda: quem não viu é convidado a dar uma olhadinha; quem já viu é convidado a avançar e fechar — e ajuste a mensagem pronta.</p>
   <p>Na data, o Retenly avisa com banner, toque e vibração (conforme ⚙️ → Notificações) e a chamada aparece em destaque na tela inicial. Aí é abrir o WhatsApp com a mensagem pronta, enviar e tocar em <strong>Feita ✓</strong>. Se o cliente pedir mais tempo, <strong>adie</strong> em um toque. Venda se faz com o cliente quente: não deixe passar 15, 30, 40 dias.</p>
   <p>Só cliente <strong>autorizado</strong> pode ser programado — pendente e quem pediu SAIR ficam fora, e o envio conta no limite diário de proteção do número. Nesta fase, as chamadas ficam salvas neste aparelho, então programe no celular que você usa no dia a dia.</p>`)}
-  ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, marcar “Atendido / venda” ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
+  ${topic('⭐ Avaliação no Google no dia seguinte',`<p>Quando um serviço ou venda é <strong>confirmado com valor</strong> (registrar serviço, fechar a comanda ou registrar o valor de um recuperado), o Retenly programa sozinho, para <strong>amanhã</strong>, uma chamada ⭐ pedindo a avaliação no Google — com mensagem pronta editável em <strong>Clientes → Chamadas programadas</strong> e alerta no dia, como as outras chamadas.</p>
   <p>É uma vez por atendimento: editar o valor depois não duplica. Cliente pendente ou que pediu SAIR não recebe. Em <strong>⚙️ → Meu negócio → ⭐ Avaliação no Google</strong> você cadastra o link de avaliação do seu negócio e pode desligar o pedido automático.</p>`)}
   ${topic('🛍️ Catálogo com foto e horário de funcionamento',`<p>Em <strong>⚙️ → Meu negócio</strong> você cadastra seu <strong>horário de cada dia e suas folgas</strong> e seu <strong>catálogo</strong>: serviço/produto com <strong>foto, preço e descrição</strong>.</p><ul>
     <li>Cliente perguntou <strong>“abre amanhã?”</strong>: a resposta sugerida usa o dia certo — se amanhã é sua folga, ela diz isso, sem inventar.</li>
@@ -6021,7 +6090,7 @@ function tutorialHtml(){
     <li>Só <strong>SAIR</strong> (ou “para de mandar”) vira opt-out definitivo.</li></ul>
   <p>Cliente quente esperando fica num <strong>banner fixo</strong> até ser tratado — mesmo com o celular no silencioso. Em ⚙️ → Notificações você escolhe se o alerta toca, vibra, os dois ou nada.</p>`)}
   ${topic('💰 Receita recuperada x receita de serviços',`<ul>
-    <li><strong>Receita recuperada:</strong> venda confirmada de quem voltou pela chamada do Retenly. Valor previsto de agendamento não conta; só entra ao marcar “Atendido / venda” com o valor final.</li>
+    <li><strong>Receita recuperada:</strong> venda confirmada de quem voltou pela chamada do Retenly. Valor previsto de agendamento não conta; só entra ao fechar a comanda com o valor final.</li>
     <li><strong>Receita de serviços:</strong> valor dos serviços realizados que você registrou. Entra na receita, mas separada — serviço antigo/retroativo não infla o resultado da campanha.</li></ul>
   <p>Na aba Resultados você vê o funil completo: selecionados, enviados, respostas, interessados, agendamentos, vendas e receita.</p>`)}
   ${topic('👥 Trazer clientes sem misturar a agenda',`<ul>

@@ -642,10 +642,22 @@
     return [contactId, service, Number(valueCents || 0)].join('|');
   }
 
+  // Comanda/atendimento fechado de verdade: atendido/realizado, ou
+  // confirmado que já traz carimbo de fechamento (sale_confirmed_at/
+  // completed_at). Só "confirmado" é horário confirmado com valor
+  // PREVISTO — ainda não é dinheiro e não entra em receita nenhuma.
+  // Era essa a divergência do Bio: fechar pelo botão de confirmar não
+  // contabilizava no Painel nem em Resultados.
+  function isClosedAppointment(a) {
+    if (!a) return false;
+    var status = String(a.status || '').toLowerCase();
+    if (status === 'atendido' || status === 'realizado') return true;
+    return status === 'confirmado' && Boolean(a.sale_confirmed_at || a.completed_at);
+  }
+
   function isServiceRegistrationAppointment(a) {
     if (!a || a.reply_id) return false;
-    var status = String(a.status || '').toLowerCase();
-    if (status !== 'realizado' && status !== 'atendido') return false;
+    if (!isClosedAppointment(a)) return false;
     var service = String(a.service_name || '').split(' — com ')[0]
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -679,6 +691,33 @@
     };
   }
 
+  // Conta única do Painel e de Resultados: toda comanda fechada com valor
+  // cai em exatamente uma receita — recuperada (voltou pela chamada:
+  // Retorno Retenly/com reply_id, atendido/realizado/confirmado fechado)
+  // ou serviços (registro de serviço). Agendado/confirmado sem fechamento
+  // é valor previsto e não conta. Envio legado returned_at+valor conta
+  // como recuperada só se o cliente ainda não tem comanda fechada.
+  function revenueMetrics(appointments, sends, serviceHistory) {
+    var appts = appointments || [];
+    var service = serviceRevenueMetrics(appts, serviceHistory || []);
+    var closed = appts.filter(function (a) {
+      return isClosedAppointment(a) && !isServiceRegistrationAppointment(a);
+    });
+    var sales = closed.filter(function (a) { return Number(a.revenue_cents || 0) > 0; });
+    var closedContacts = new Set(sales.map(function (a) { return a.contact_id; }));
+    var legacy = (sends || []).filter(function (x) {
+      return x && x.returned_at && Number(x.revenue_cents || 0) > 0 && !closedContacts.has(x.contact_id);
+    });
+    var recovered = sales.concat(legacy);
+    return {
+      recoveredRevenue: recovered.reduce(function (sum, x) { return sum + Number(x.revenue_cents || 0); }, 0),
+      recoveredCount: recovered.length,
+      attendedCount: closed.length,
+      serviceRevenue: service.revenue,
+      serviceCount: service.count
+    };
+  }
+
 
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
@@ -702,8 +741,10 @@
     resolveServiceClient: resolveServiceClient,
     parseServiceValueCents: parseServiceValueCents,
     validateServiceRegistration: validateServiceRegistration,
+    isClosedAppointment: isClosedAppointment,
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
-    serviceRevenueMetrics: serviceRevenueMetrics
+    serviceRevenueMetrics: serviceRevenueMetrics,
+    revenueMetrics: revenueMetrics
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -452,6 +452,14 @@ interface SuggestedReplyInput {
   history?: string[] | null;
   // "Agora" para responder hoje/amanhã pelo horário estruturado (testável).
   now?: Date | string | null;
+  // Redação 0..4 da mesma resposta (janela Responder agora, Bio
+  // 16/12/2026): muda o diálogo, nunca os dados cadastrados.
+  variation?: number | null;
+}
+
+function replyVariationIndex(variation?: number | null): number {
+  const v = Math.trunc(Number(variation) || 0);
+  return ((v % 5) + 5) % 5;
 }
 
 // Nome que é só telefone (contato criado pelo webhook) nunca vira vocativo.
@@ -466,9 +474,11 @@ function safeFirstName(name?: string | null): string {
   return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
-function greet(contact?: ContactReplyContext | null): string {
+function greet(contact?: ContactReplyContext | null, variation = 0): string {
   const name = safeFirstName(contact?.name);
-  return name ? `Oi, ${name}!` : "Oi!";
+  const v = replyVariationIndex(variation);
+  if (!name) return ["Oi!", "Opa!", "Fala!", "Oi, tudo bem?", "E aí!"][v];
+  return [`Oi, ${name}!`, `Opa, ${name}!`, `Fala, ${name}!`, `Oi, ${name}, tudo bem?`, `E aí, ${name}!`][v];
 }
 
 interface ServicePrice { name: string; priceText: string | null; price_cents: number | null; line: string }
@@ -543,17 +553,55 @@ function replyTopic(text: string, intent?: string | null): ReplyTopic {
   return null;
 }
 
-function segmentCta(segment?: string | null): string {
+function segmentCta(segment?: string | null, variation = 0): string {
   const seg = normalizeText(segment || "");
-  if (/pet|veterin/.test(seg)) return "Quer que eu reserve um horário pro seu pet?";
-  if (/oficina|mecanico|lava/.test(seg)) return "Quer que eu agende uma avaliação pra você?";
-  if (/loja|vendedor|varejo/.test(seg)) return "Quer que eu separe pra você?";
-  if (/restaurante|lanchonete|pizzaria/.test(seg)) return "Quer fazer seu pedido ou reservar uma mesa?";
-  return "Quer que eu reserve um horário pra você?";
+  const v = replyVariationIndex(variation);
+  if (/pet|veterin/.test(seg)) return [
+    "Quer que eu reserve um horário pro seu pet?",
+    "Quer que eu já deixe um horário reservado pro seu pet?",
+    "Posso reservar um horário pro seu pet essa semana?",
+    "Quer que eu veja um horário bom pro seu pet?",
+    "Me diz o melhor dia que eu reservo pro seu pet, pode ser?",
+  ][v];
+  if (/oficina|mecanico|lava/.test(seg)) return [
+    "Quer que eu agende uma avaliação pra você?",
+    "Quer que eu já deixe uma avaliação agendada pra você?",
+    "Posso agendar uma avaliação pra você essa semana?",
+    "Quer que eu veja um horário de avaliação pra você?",
+    "Me diz o melhor dia que eu agendo a avaliação, pode ser?",
+  ][v];
+  if (/loja|vendedor|varejo/.test(seg)) return [
+    "Quer que eu separe pra você?",
+    "Quer que eu já deixe separado pra você?",
+    "Posso separar pra você essa semana?",
+    "Quer que eu te mostre as opções e separe a melhor?",
+    "Me diz o que você procura que eu separo pra você, pode ser?",
+  ][v];
+  if (/restaurante|lanchonete|pizzaria/.test(seg)) return [
+    "Quer fazer seu pedido ou reservar uma mesa?",
+    "Quer que eu já anote seu pedido ou reserve uma mesa?",
+    "Posso reservar uma mesa pra você essa semana?",
+    "Quer que eu te passe o cardápio pra fazer o pedido?",
+    "Me diz o que vai querer que eu já deixo encaminhado, pode ser?",
+  ][v];
+  return [
+    "Quer que eu reserve um horário pra você?",
+    "Quer que eu já deixe um horário reservado pra você?",
+    "Posso reservar um horário pra você essa semana?",
+    "Quer que eu veja um horário bom pra você?",
+    "Me diz o melhor dia que eu reservo pra você, pode ser?",
+  ][v];
 }
 
-function confirmFirst(what: string): string {
-  return `⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
+function confirmFirst(what: string, variation = 0): string {
+  const v = replyVariationIndex(variation);
+  return [
+    `⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`,
+    `⚠️ Antes de enviar, confirma pra mim: ${what} ainda não está cadastrado no Retenly (⚙️ → Meu negócio). Cadastra lá que a resposta sai certinha, sem chute.`,
+    `⚠️ Não envia ainda: falta cadastrar ${what} no Retenly (⚙️ → Meu negócio). Com o dado salvo, eu monto a resposta na hora — sem inventar nada.`,
+    `⚠️ Segura o envio um pouquinho: ${what} não está no cadastro do Retenly (⚙️ → Meu negócio). Me passa o dado que eu já deixo a resposta pronta.`,
+    `⚠️ Confirma comigo antes: ainda não tenho ${what} aqui (⚙️ → Meu negócio). Assim que cadastrar, a resposta pro cliente sai com o dado certo.`,
+  ][v];
 }
 
 
@@ -648,7 +696,15 @@ function percentLabel(percent: number): string {
 function pixDepositText(
   merchant: MerchantReplyContext,
   servicePriceCents?: number | null,
+  variation = 0,
 ): string {
+  const lead = [
+    "Para segurar seu horário, peço um sinal Pix de",
+    "Pra garantir sua vaga, o sinal Pix é de",
+    "Pra deixar reservado, peço um sinal Pix de",
+    "O sinal Pix pra segurar é de",
+    "Pra confirmar a reserva, o sinal Pix fica em",
+  ][replyVariationIndex(variation)];
   if (!merchant.pix_enabled || !String(merchant.pix_key || "").trim()) return "";
   const key = String(merchant.pix_key).trim();
   if (merchant.pix_deposit_type === "percent") {
@@ -656,13 +712,13 @@ function pixDepositText(
     if (!percent) return "";
     const amount = pixDepositAmountCents(merchant, servicePriceCents);
     if (amount !== null) {
-      return ` Para segurar seu horário, peço um sinal Pix de ${formatPriceCents(amount)} (${percentLabel(percent)} de ${formatPriceCents(Number(servicePriceCents))}) na chave ${key}.`;
+      return ` ${lead} ${formatPriceCents(amount)} (${percentLabel(percent)} de ${formatPriceCents(Number(servicePriceCents))}) na chave ${key}.`;
     }
-    return ` Para segurar seu horário, peço um sinal Pix de ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
+    return ` ${lead} ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
   }
   const amount = pixDepositAmountCents(merchant, servicePriceCents);
   if (amount === null) return "";
-  return ` Para segurar seu horário, peço um sinal Pix de ${formatPriceCents(amount)} na chave ${key}.`;
+  return ` ${lead} ${formatPriceCents(amount)} na chave ${key}.`;
 }
 
 interface OpeningDay { day: number; open: string; close: string; closed: boolean }
@@ -744,20 +800,26 @@ function askedWeekday(text: string, now: Date): { day: number; label: string } |
 }
 
 // Determinística: tema forte com dado cadastrado responde na hora, sem IA.
+// variation 0..4 = 5 redações da MESMA resposta (pergunta + segmento +
+// catálogo/horário/sinal cadastrados); dado que não está cadastrado nunca
+// entra em nenhuma variação — pede confirmação em todas.
 function suggestedReplyFor(input: SuggestedReplyInput): string {
   const merchant = input.merchant || {};
   const contact = input.contact || {};
   const intent = String(input.intent || classifyReply(input.text));
   const topic = replyTopic(input.text, intent);
-  const oi = greet(contact);
+  const v = replyVariationIndex(input.variation);
+  const oi = greet(contact, v);
+  const cta = segmentCta(merchant.segment, v);
   const link = merchant.booking_url ? ` Agenda aqui: ${merchant.booking_url}` : "";
   const services = merchantServices(merchant);
+  const pick = (options: string[]) => options[v];
 
   if (topic === "horario") {
     const structured = parseOpeningHours(merchant.opening_hours);
     const hoursText = formatOpeningHours(merchant.opening_hours) ||
       String(merchant.business_hours || "").trim();
-    if (!hoursText) return confirmFirst("o horário de funcionamento");
+    if (!hoursText) return confirmFirst("o horário de funcionamento", v);
     // Com horário estruturado, "abre amanhã?" responde o dia certo —
     // inclusive folga — em vez de despejar a tabela inteira.
     const now = input.now ? new Date(input.now) : new Date();
@@ -766,69 +828,185 @@ function suggestedReplyFor(input: SuggestedReplyInput): string {
       const entry = structured.find((d) => d.day === asked.day);
       const when = asked.label === "hoje" || asked.label === "amanhã"
         ? `${asked.label} (${WEEKDAY_NAMES[asked.day]})` : asked.label;
+      const cap = when.charAt(0).toUpperCase() + when.slice(1);
       if (entry && !entry.closed && entry.open) {
-        return `${oi} ${when.charAt(0).toUpperCase() + when.slice(1)} a gente abre sim: das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}. ${segmentCta(merchant.segment)}${link}`;
+        const range = `das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}`;
+        return pick([
+          `${oi} ${cap} a gente abre sim: ${range}. ${cta}${link}`,
+          `${oi} ${cap} estamos abertos, ${range}. ${cta}${link}`,
+          `${oi} Pode vir ${when}: a gente funciona ${range}. ${cta}${link}`,
+          `${oi} ${cap} tem atendimento sim, ${range}. ${cta}${link}`,
+          `${oi} ${cap} a gente abre ${range}. ${cta}${link}`,
+        ]);
       }
       if (entry?.closed) {
-        return `${oi} ${when.charAt(0).toUpperCase() + when.slice(1)} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${segmentCta(merchant.segment)}${link}`;
+        return pick([
+          `${oi} ${cap} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${cta}${link}`,
+          `${oi} ${cap} a gente não abre — é dia de folga. Funcionamos assim: ${hoursText}. ${cta}${link}`,
+          `${oi} ${cap} estamos fechados (folga). Nosso horário: ${hoursText}. ${cta}${link}`,
+          `${oi} ${cap} não tem atendimento, é nossa folga. A gente funciona: ${hoursText}. ${cta}${link}`,
+          `${oi} ${cap} a gente descansa — é folga, não abre. Nosso horário é: ${hoursText}. ${cta}${link}`,
+        ]);
       }
     }
-    return `${oi} Nosso horário de funcionamento é: ${hoursText}. ${segmentCta(merchant.segment)}${link}`;
+    return pick([
+      `${oi} Nosso horário de funcionamento é: ${hoursText}. ${cta}${link}`,
+      `${oi} A gente funciona assim: ${hoursText}. ${cta}${link}`,
+      `${oi} Nosso horário é esse aqui: ${hoursText}. ${cta}${link}`,
+      `${oi} Funcionamos ${hoursText}. ${cta}${link}`,
+      `${oi} Te passo nosso horário: ${hoursText}. ${cta}${link}`,
+    ]);
   }
   if (topic === "endereco") {
     const address = String(merchant.address || "").trim();
-    if (!address) return confirmFirst("o endereço");
-    return `${oi} A gente fica em: ${address}. ${segmentCta(merchant.segment)}${link}`;
+    if (!address) return confirmFirst("o endereço", v);
+    return pick([
+      `${oi} A gente fica em: ${address}. ${cta}${link}`,
+      `${oi} Estamos em: ${address}. ${cta}${link}`,
+      `${oi} Nosso endereço é: ${address}. ${cta}${link}`,
+      `${oi} Pode vir pra cá: ${address}. ${cta}${link}`,
+      `${oi} A gente atende em: ${address}. ${cta}${link}`,
+    ]);
   }
   if (topic === "pagamento") {
     const t = normalizeText(input.text);
     if (/\bpix\b/.test(t) && merchant.pix_enabled && merchant.pix_key) {
       const found = findServicePrice(input.text, services);
-      return `${oi} Aceitamos Pix sim, na chave ${merchant.pix_key}.${pixDepositText(merchant, found?.price_cents)} ${segmentCta(merchant.segment)}${link}`;
+      const sinal = pixDepositText(merchant, found?.price_cents, v);
+      return pick([
+        `${oi} Aceitamos Pix sim, na chave ${merchant.pix_key}.${sinal} ${cta}${link}`,
+        `${oi} Pix aceitamos sim! A chave é ${merchant.pix_key}.${sinal} ${cta}${link}`,
+        `${oi} Pode pagar no Pix, chave ${merchant.pix_key}.${sinal} ${cta}${link}`,
+        `${oi} Aceitamos Pix: ${merchant.pix_key}.${sinal} ${cta}${link}`,
+        `${oi} No Pix fica fácil: chave ${merchant.pix_key}.${sinal} ${cta}${link}`,
+      ]);
     }
-    return confirmFirst("as formas de pagamento aceitas");
+    return confirmFirst("as formas de pagamento aceitas", v);
   }
   if (topic === "preco" || topic === "servico") {
     const found = findServicePrice(input.text, services) as
       (ServicePrice & { description?: string; photo?: string }) | null;
     const desc = found?.description ? ` ${found.description}` : "";
-    const foto = found?.photo ? " Te mando a foto dele aqui pra você ver 👇" : "";
-    const sinal = pixDepositText(merchant, found?.price_cents);
+    const foto = found?.photo ? pick([
+      " Te mando a foto dele aqui pra você ver 👇",
+      " Já te mando a foto dele aqui 👇",
+      " Te envio a foto pra você conferir 👇",
+      " Olha a foto dele aqui embaixo 👇",
+      " Te mando a foto dele pra você ver como fica 👇",
+    ]) : "";
+    const sinal = pixDepositText(merchant, found?.price_cents, v);
     if (found && topic === "servico") {
-      return `${oi} Fazemos ${found.name} sim${found.priceText ? ` — é ${found.priceText}` : ""}.${desc}${foto}${sinal} ${segmentCta(merchant.segment)}${link}`;
+      const price = found.priceText ? ` — é ${found.priceText}` : "";
+      return pick([
+        `${oi} Fazemos ${found.name} sim${price}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} Fazemos sim: ${found.name}${price}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} Temos ${found.name} sim${price}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} ${found.name} a gente faz sim${price}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} Pode deixar: ${found.name} fazemos sim${price}.${desc}${foto}${sinal} ${cta}${link}`,
+      ]);
     }
     if (found?.priceText) {
-      return `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${segmentCta(merchant.segment)}${link}`;
+      return pick([
+        `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} O ${found.name} sai por ${found.priceText}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} Te passo o valor: ${found.name}, ${found.priceText}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} ${found.name} fica ${found.priceText}.${desc}${foto}${sinal} ${cta}${link}`,
+        `${oi} Pra você: ${found.name} por ${found.priceText}.${desc}${foto}${sinal} ${cta}${link}`,
+      ]);
     }
     if (services.length && topic === "preco") {
       const list = services.map((s) => s.priceText ? `${s.name}: ${s.priceText}` : s.name).join("; ");
-      return `${oi} Te passo os valores certinhos: ${list}.${pixDepositText(merchant)} ${segmentCta(merchant.segment)}${link}`;
+      const sinalGeral = pixDepositText(merchant, null, v);
+      return pick([
+        `${oi} Te passo os valores certinhos: ${list}.${sinalGeral} ${cta}${link}`,
+        `${oi} Nossos valores são esses: ${list}.${sinalGeral} ${cta}${link}`,
+        `${oi} Olha a tabela: ${list}.${sinalGeral} ${cta}${link}`,
+        `${oi} Te mando os preços: ${list}.${sinalGeral} ${cta}${link}`,
+        `${oi} Valores atualizados pra você: ${list}.${sinalGeral} ${cta}${link}`,
+      ]);
     }
-    return confirmFirst(topic === "preco" ? "os serviços e preços" : "a lista de serviços");
+    return confirmFirst(topic === "preco" ? "os serviços e preços" : "a lista de serviços", v);
   }
 
   const name = safeFirstName(contact.name);
   const voc = name ? `, ${name}` : "";
   const lastService = String(contact.last_service || "").trim();
+  const lastPhrase = lastService ? pick([
+    ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?`,
+    ` Da última vez você fez ${lastService.toLowerCase()} — quer repetir?`,
+    ` Seu último foi ${lastService.toLowerCase()}; quer o mesmo de novo?`,
+    ` Da vez passada foi ${lastService.toLowerCase()}, vai nele outra vez?`,
+    ` Você fez ${lastService.toLowerCase()} da última vez — quer o mesmo?`,
+  ]) : "";
   switch (intent) {
     case "quer_agendar": {
       const found = findServicePrice(input.text, services) ||
         (lastService ? findServicePrice(lastService, services) : null);
-      return `${name ? `Boa${voc}!` : "Boa!"} ${segmentCta(merchant.segment)} Me diz o melhor dia e horário.${lastService ? ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?` : ""}${pixDepositText(merchant, found?.price_cents)}${link}`;
+      const sinal = pixDepositText(merchant, found?.price_cents, v);
+      const boa = name ? `Boa${voc}!` : "Boa!";
+      return pick([
+        `${boa} ${cta} Me diz o melhor dia e horário.${lastPhrase}${sinal}${link}`,
+        `${oi} Consigo te encaixar sim. ${cta}${lastPhrase}${sinal}${link}`,
+        `${boa} Vamos agendar então. ${cta}${lastPhrase}${sinal}${link}`,
+        `${oi} Vamos combinar sim — me diz o dia que eu confirmo a vaga pra você. ${cta}${lastPhrase}${sinal}${link}`,
+        `${boa} Já deixo encaminhado pra você. ${cta}${lastPhrase}${sinal}${link}`,
+      ]);
     }
     case "saudacao":
-      return `${oi} Tudo bem? ${segmentCta(merchant.segment)}${link}`;
+      return pick([
+        `${oi} Tudo bem? ${cta}${link}`,
+        `${oi} Como posso te ajudar hoje? ${cta}${link}`,
+        `${oi} Que bom te ver por aqui! ${cta}${link}`,
+        `${oi} Tudo certo por aí? ${cta}${link}`,
+        `${oi} Que bom falar com você! ${cta}${link}`,
+      ]);
     case "nao_agora":
-      return `Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`;
+      return pick([
+        `Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
+        `Tranquilo${voc}, sem pressa. Quando quiser, me chama aqui.`,
+        `Beleza${voc}, fica pra quando der pra você. Estou por aqui.`,
+        `Sem problema nenhum${voc}. Me chama quando ficar bom pra você.`,
+        `Entendido${voc}. Quando quiser retomar, é só chamar aqui.`,
+      ]);
     case "agradecimento":
-      return `Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`;
+      return pick([
+        `Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`,
+        `Imagina${voc}, obrigado você pelo retorno. Precisando, chama aqui.`,
+        `Valeu pelo retorno${voc}! Qualquer coisa, estou por aqui.`,
+        `Eu que agradeço${voc}. Quando precisar, me chama aqui.`,
+        `Obrigado por responder${voc}. Estou por aqui pro que precisar.`,
+      ]);
     case "motivo":
-      return `Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`;
+      return pick([
+        `Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
+        `Entendi sim${voc}, obrigado por avisar. Sem problema — quando der, me chama.`,
+        `Compreendo${voc}. Valeu por me contar; precisando, estou por aqui.`,
+        `Sem problema${voc}, entendi. Obrigado pelo retorno.`,
+        `Tá certo${voc}, obrigado por explicar. Quando quiser, estou por aqui.`,
+      ]);
     case "sair":
-      return `Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`;
+      return pick([
+        `Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
+        `Entendido${voc}, paro por aqui. Obrigado pelo retorno.`,
+        `Tá certo${voc}. Não te mando mais mensagens. Obrigado por avisar.`,
+        `Compreendido${voc}. Encerro as mensagens por aqui. Obrigado.`,
+        `Beleza${voc}, não chamo mais. Obrigado pelo retorno.`,
+      ]);
     default:
-      return `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`;
+      return pick([
+        `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`,
+        `${oi} Recebi aqui e já te respondo certinho.${link}`,
+        `${oi} Vi sua mensagem — já te confirmo por aqui.${link}`,
+        `${oi} Recebido! Já te retorno com a confirmação certinha.${link}`,
+        `${oi} Sua mensagem chegou aqui; já te confirmo tudinho.${link}`,
+      ]);
   }
+}
+
+// As 5 redações prontas da janela Responder agora: mesma pergunta, mesmo
+// segmento e mesmos dados cadastrados — só muda o diálogo.
+function suggestedReplyVariations(input: SuggestedReplyInput): string[] {
+  return [0, 1, 2, 3, 4].map((variation) => suggestedReplyFor({ ...input, variation }));
 }
 
 interface SuggestedReplyResult {

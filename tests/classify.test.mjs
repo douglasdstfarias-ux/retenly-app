@@ -358,3 +358,75 @@ assert.match(
   /sinal Pix de 30% do valor do serviço/,
 );
 console.log("classify: sinal Pix fixo/porcentagem ok");
+
+// --- 5 variações na janela Responder agora (Bio 16/12/2026) ---
+import { suggestedReplyVariations } from "../supabase/functions/_shared/classify.ts";
+
+// "Tem vag" (print do Bio): 5 diálogos distintos, nenhum genérico, sem
+// chamar pelo número e sem prometer vaga que não foi confirmada.
+const temVag = suggestedReplyVariations({
+  text: "Tem vag", intent: "quer_agendar",
+  merchant: sinalPercent, contact: clienteNumero,
+});
+assert.equal(temVag.length, 5);
+assert.equal(new Set(temVag).size, 5);
+for (const t of temVag) {
+  assert.doesNotMatch(t, /558179050902|Recebi sua mensagem|Já já a gente te responde/);
+  assert.match(t, /sinal Pix.* 30% do valor do serviço/); // sem serviço, só %
+  assert.match(t, /barb\.page\.link/);
+}
+
+// Preço do catálogo: todas citam o mesmo preço/descrição/foto/sinal calculado.
+const precoVars = suggestedReplyVariations({
+  text: "quanto é o corte degradê?", intent: "preco",
+  merchant: { ...comHorario, pix_enabled: true, pix_key: "chave-exemplo", pix_deposit_type: "percent", pix_deposit_percent: 30 },
+  contact: { name: "Maria" },
+});
+assert.equal(new Set(precoVars).size, 5);
+for (const t of precoVars) {
+  assert.match(t, /Corte degradê/);
+  assert.match(t, /R\$ 40,00/);
+  assert.match(t, /Degradê na máquina/);
+  assert.match(t, /foto/);
+  assert.match(t, /sinal Pix.* R\$ 12,00 \(30% de R\$ 40,00\)/);
+  assert.match(t, /Maria/);
+}
+
+// Horário: abre no dia certo e folga no domingo, nas 5 redações.
+const abreVars = suggestedReplyVariations({ text: "Abre amanhã?", intent: "duvida", merchant: comHorario, contact: {}, now: sexta });
+assert.equal(new Set(abreVars).size, 5);
+for (const t of abreVars) assert.match(t, /sábado.*9h às 19h/);
+const folgaVars = suggestedReplyVariations({ text: "Abre amanhã?", intent: "duvida", merchant: comHorario, contact: {}, now: sabado });
+assert.equal(new Set(folgaVars).size, 5);
+for (const t of folgaVars) {
+  assert.match(t, /domingo.*folga|folga.*domingo/);
+  assert.match(t, /seg a sáb, 9h às 19h · domingo fechado/);
+}
+
+// Sem cadastro: nenhuma variação inventa horário/preço — todas confirmam.
+const semDadoVars = suggestedReplyVariations({ text: "Abre amanhã?", intent: "duvida", merchant: { segment: "Barbearia" }, contact: {} });
+assert.equal(new Set(semDadoVars).size, 5);
+for (const t of semDadoVars) {
+  assert.match(t, /⚠️/);
+  assert.doesNotMatch(t, /\b9h\b|abre sim|estamos abertos/i);
+}
+const semPrecoVars = suggestedReplyVariations({ text: "quanto custa?", intent: "preco", merchant: {}, contact: {} });
+assert.equal(new Set(semPrecoVars).size, 5);
+for (const t of semPrecoVars) assert.doesNotMatch(t, /R\$/);
+
+// Segmento manda no fechamento: pet shop e loja não falam como barbearia.
+const petVars = suggestedReplyVariations({ text: "tem vaga?", intent: "quer_agendar", merchant: { segment: "Pet shop" }, contact: { name: "Ana" } });
+assert.equal(new Set(petVars).size, 5);
+for (const t of petVars) assert.match(t, /pet/);
+const lojaVars = suggestedReplyVariations({ text: "quanto é?", intent: "preco", merchant: { segment: "Vendedor/Loja", services_prices: "Corolla: R$ 90.000,00" }, contact: {} });
+for (const t of lojaVars) assert.match(t, /separ/);
+
+// SAIR e saudação também têm 5 redações; variação fora do intervalo cicla.
+const sairVars = suggestedReplyVariations({ text: "SAIR", intent: "sair", merchant: barbearia, contact: { name: "João" } });
+assert.equal(new Set(sairVars).size, 5);
+for (const t of sairVars) assert.match(t, /não (vou|te|chamo)|paro por aqui|Encerro/i);
+assert.equal(
+  suggestedReplyFor({ text: "oi", intent: "saudacao", merchant: barbearia, contact: {}, variation: 5 }),
+  suggestedReplyFor({ text: "oi", intent: "saudacao", merchant: barbearia, contact: {}, variation: 0 }),
+);
+console.log("classify: 5 variações Responder agora ok");

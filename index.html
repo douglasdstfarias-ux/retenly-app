@@ -291,7 +291,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.50";
+window.RETENLY_VERSION = "20261216.51";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -558,8 +558,22 @@ function replySuggestion(reply,contact){
   const stored=String(reply?.suggested_reply||'').trim();
   // Sugestão antiga genérica ou chamando pelo número nunca volta à tela:
   // tema forte (horário/preço/endereço) recalcula com o cadastro atual.
-  if(!stored||replyTopic(text,intent)||/te ajudo sim/i.test(stored)||/^\d{8,}[,\s]/.test(stored)) return local;
+  if(!stored||replyTopic(text,intent)||/te ajudo sim|recebi sua mensagem/i.test(stored)||/^\d{8,}[,\s]/.test(stored)) return local;
   return stored;
+}
+// 5 redações prontas (janela Responder agora): mesma pergunta, segmento e
+// dados cadastrados — só muda o diálogo. Áudio sem transcrição: nenhuma.
+function replySuggestionVariations(reply,contact){
+  if(audioAwaitingTranscription(reply)) return [];
+  const intent=effectiveReplyIntent(reply);
+  const text=replyTranscription(reply)||String(reply?.raw_text||'');
+  const local=[0,1,2,3,4].map(v=>suggestedReply(intent,contact,text,v));
+  const stored=String(reply?.suggested_reply||'').trim();
+  // Sugestão elaborada gravada (IA) entra como 1ª opção só quando não é
+  // genérica, não chama pelo número e não é tema forte (cadastro atual manda).
+  if(stored&&!replyTopic(text,intent)&&!/te ajudo sim|recebi sua mensagem/i.test(stored)&&!/^\d{8,}[,\s]/.test(stored)&&!stored.startsWith('⚠️')&&!local.includes(stored))
+    return [stored,...local].slice(0,5);
+  return local;
 }
 function effectiveReplyIntent(reply){
   if(audioAwaitingTranscription(reply)) return 'pendente_transcricao';
@@ -636,18 +650,39 @@ function petNameFieldHtml(value){
   if(!isPetShopMerchant()) return '';
   return `<label>Nome do pet<input name="pet_name" value="${esc(value||'')}" placeholder="Ex.: Thor" autocapitalize="words"></label>`;
 }
-function segmentCopy(contact,segmentOverride){
+function segmentCopy(contact,segmentOverride,variation){
   const pet=petNameOf(contact);
   const petRef=pet||'seu pet';
-  return {
-    beleza:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
-    estetica:{cta:'Quer que eu reserve um horário pra você essa semana?',hot:'Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
-    pet:{cta:`Quer que eu reserve um horário de banho/tosa pro ${petRef} essa semana?`,hot:`Quer que eu reserve um horário pro ${petRef}? Me diz o melhor dia e horário.`,price:`já vejo um horário bom pro ${petRef}. Quer que eu reserve?`,linkLabel:'Agenda aqui'},
-    oficina:{cta:'Quer que eu agende uma avaliação pra você essa semana?',hot:'Quer que eu agende uma avaliação? Me diz o melhor dia e horário.',price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Agenda aqui'},
-    loja:{cta:'Quer que eu te mostre as novidades e separe algo pra você?',hot:'Quer que eu separe seu pedido? Me diz o que você procura.',price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
-    restaurante:{cta:'Quer fazer um pedido ou reservar uma mesa essa semana?',hot:'Quer fazer seu pedido agora? Me diz o que vai querer.',price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
-    servicos:{cta:'Quer que eu reserve um atendimento pra você essa semana?',hot:'Quer que eu reserve um atendimento pra você? Me diz o melhor dia e horário.',price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
-  }[merchantSegmentKind(segmentOverride)];
+  const v=((Math.trunc(Number(variation)||0)%5)+5)%5;
+  const ctas={
+    beleza:['Quer que eu reserve um horário pra você essa semana?','Quer que eu já deixe um horário reservado pra você?','Posso reservar um horário pra você essa semana?','Quer que eu veja um horário bom pra você?','Me diz o melhor dia que eu reservo pra você, pode ser?'],
+    estetica:['Quer que eu reserve um horário pra você essa semana?','Quer que eu já deixe um horário reservado pra você?','Posso reservar um horário pra você essa semana?','Quer que eu veja um horário bom pra você?','Me diz o melhor dia que eu reservo pra você, pode ser?'],
+    pet:[`Quer que eu reserve um horário de banho/tosa pro ${petRef} essa semana?`,`Quer que eu já deixe um horário reservado pro ${petRef}?`,`Posso reservar um horário pro ${petRef} essa semana?`,`Quer que eu veja um horário bom pro ${petRef}?`,`Me diz o melhor dia que eu reservo pro ${petRef}, pode ser?`],
+    oficina:['Quer que eu agende uma avaliação pra você essa semana?','Quer que eu já deixe uma avaliação agendada pra você?','Posso agendar uma avaliação pra você essa semana?','Quer que eu veja um horário de avaliação pra você?','Me diz o melhor dia que eu agendo a avaliação, pode ser?'],
+    loja:['Quer que eu te mostre as novidades e separe algo pra você?','Quer que eu já deixe separado pra você?','Posso separar pra você essa semana?','Quer que eu te mostre as opções e separe a melhor?','Me diz o que você procura que eu separo pra você, pode ser?'],
+    restaurante:['Quer fazer um pedido ou reservar uma mesa essa semana?','Quer que eu já anote seu pedido ou reserve uma mesa?','Posso reservar uma mesa pra você essa semana?','Quer que eu te passe o cardápio pra fazer o pedido?','Me diz o que vai querer que eu já deixo encaminhado, pode ser?'],
+    servicos:['Quer que eu reserve um atendimento pra você essa semana?','Quer que eu já deixe um atendimento reservado pra você?','Posso reservar um atendimento pra você essa semana?','Quer que eu veja um horário bom pra você?','Me diz o melhor dia que eu reservo pra você, pode ser?']
+  };
+  const hots={
+    beleza:['Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.','Quer que eu já deixe reservado? Me diz o dia e o horário que ficam bons.','Posso reservar pra você — qual dia e horário você prefere?','Quer que eu veja um horário bom? Me passa o melhor dia pra você.','Me diz o melhor dia e horário que eu reservo pra você, pode ser?'],
+    estetica:['Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.','Quer que eu já deixe reservado? Me diz o dia e o horário que ficam bons.','Posso reservar pra você — qual dia e horário você prefere?','Quer que eu veja um horário bom? Me passa o melhor dia pra você.','Me diz o melhor dia e horário que eu reservo pra você, pode ser?'],
+    pet:[`Quer que eu reserve um horário pro ${petRef}? Me diz o melhor dia e horário.`,`Quer que eu já deixe reservado pro ${petRef}? Me diz o dia e o horário bons.`,`Posso reservar pro ${petRef} — qual dia e horário você prefere?`,`Quer que eu veja um horário bom pro ${petRef}? Me passa o melhor dia.`,`Me diz o melhor dia e horário que eu reservo pro ${petRef}, pode ser?`],
+    oficina:['Quer que eu agende uma avaliação? Me diz o melhor dia e horário.','Quer que eu já deixe a avaliação agendada? Me diz o dia e o horário bons.','Posso agendar a avaliação — qual dia e horário você prefere?','Quer que eu veja um horário de avaliação? Me passa o melhor dia.','Me diz o melhor dia e horário que eu agendo a avaliação, pode ser?'],
+    loja:['Quer que eu separe seu pedido? Me diz o que você procura.','Quer que eu já deixe separado? Me diz o que você procura.','Posso separar pra você — me diz o que você procura.','Quer que eu te mostre as opções? Me diz o que você procura.','Me diz o que você procura que eu separo pra você, pode ser?'],
+    restaurante:['Quer fazer seu pedido agora? Me diz o que vai querer.','Quer que eu já anote seu pedido? Me diz o que vai querer.','Posso encaminhar seu pedido — me diz o que vai querer.','Quer que eu te passe o cardápio? Me diz o que você procura.','Me diz o que vai querer que eu já deixo encaminhado, pode ser?'],
+    servicos:['Quer que eu reserve um atendimento pra você? Me diz o melhor dia e horário.','Quer que eu já deixe reservado? Me diz o dia e o horário que ficam bons.','Posso reservar pra você — qual dia e horário você prefere?','Quer que eu veja um horário bom? Me passa o melhor dia pra você.','Me diz o melhor dia e horário que eu reservo pra você, pode ser?']
+  };
+  const kind=merchantSegmentKind(segmentOverride);
+  const base={
+    beleza:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    estetica:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
+    pet:{price:`já vejo um horário bom pro ${petRef}. Quer que eu reserve?`,linkLabel:'Agenda aqui'},
+    oficina:{price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Agenda aqui'},
+    loja:{price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
+    restaurante:{price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
+    servicos:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
+  }[kind];
+  return {...base,cta:ctas[kind][v],hot:hots[kind][v]};
 }
 // Rodapé de opt-out discreto e humano: a saída continua clara (proteção
 // anti-ban/consentimento), mas sem quebrar o clima da conversa de venda.
@@ -1044,18 +1079,19 @@ function pixDepositAmountCents(m,servicePriceCents){
   return (Number.isFinite(fixed)&&fixed>0)?fixed:null;
 }
 function percentLabel(percent){ return String(percent).replace('.',',')+'%'; }
-function pixDepositText(m,servicePriceCents){
+function pixDepositText(m,servicePriceCents,variation){
   if(!m?.pix_enabled||!String(m.pix_key||'').trim()) return '';
   const key=String(m.pix_key).trim();
+  const lead=['Para segurar seu horário, peço um sinal Pix de','Pra garantir sua vaga, o sinal Pix é de','Pra deixar reservado, peço um sinal Pix de','O sinal Pix pra segurar é de','Pra confirmar a reserva, o sinal Pix fica em'][((Math.trunc(Number(variation)||0)%5)+5)%5];
   if(m.pix_deposit_type==='percent'){
     const percent=pixDepositPercentValue(m); if(!percent) return '';
     const amount=pixDepositAmountCents(m,servicePriceCents);
-    if(amount!==null) return ` Para segurar seu horário, peço um sinal Pix de ${money(amount)} (${percentLabel(percent)} de ${money(Number(servicePriceCents))}) na chave ${key}.`;
-    return ` Para segurar seu horário, peço um sinal Pix de ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
+    if(amount!==null) return ` ${lead} ${money(amount)} (${percentLabel(percent)} de ${money(Number(servicePriceCents))}) na chave ${key}.`;
+    return ` ${lead} ${percentLabel(percent)} do valor do serviço na chave ${key}.`;
   }
   const amount=pixDepositAmountCents(m,servicePriceCents);
   if(amount===null) return '';
-  return ` Para segurar seu horário, peço um sinal Pix de ${money(amount)} na chave ${key}.`;
+  return ` ${lead} ${money(amount)} na chave ${key}.`;
 }
 // Linha do sinal para o formulário/lista de agendamento (valor previsto).
 function pixDepositHintText(valueCents){
@@ -1076,17 +1112,26 @@ function updateAppointmentDepositHint(rawValue){
   const cents=Math.round(Number(String(rawValue||'0').replace(',','.'))*100)||0;
   el.textContent=pixDepositHintText(cents);
 }
-function suggestedReply(intent, contact, questionText){
+function suggestedReply(intent, contact, questionText, variation){
   const m=merchantReplyInfo();
+  const v=((Math.trunc(Number(variation)||0)%5)+5)%5;
+  const pick=options=>options[v];
   const name=safeFirstName(contact?.name);
-  const oi=name?`Oi, ${name}!`:'Oi!';
+  const oi=name?pick([`Oi, ${name}!`,`Opa, ${name}!`,`Fala, ${name}!`,`Oi, ${name}, tudo bem?`,`E aí, ${name}!`])
+               :pick(['Oi!','Opa!','Fala!','Oi, tudo bem?','E aí!']);
   const voc=name?`, ${name}`:'';
-  const copy=segmentCopy(contact);
+  const copy=segmentCopy(contact,null,v);
   const link=m.booking_url?` ${copy.linkLabel}: ${m.booking_url}`:'';
   const text=String(questionText||'');
   const topic=text?replyTopic(text,intent):(intent==='preco'?'preco':null);
   const services=merchantServices();
-  const confirmFirst=what=>`⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`;
+  const confirmFirst=what=>pick([
+    `⚠️ Confirma antes de enviar: ainda não tenho ${what} cadastrado aqui no Retenly (⚙️ → Meu negócio). Me passa que eu já respondo certinho pro cliente — sem inventar.`,
+    `⚠️ Antes de enviar, confirma pra mim: ${what} ainda não está cadastrado no Retenly (⚙️ → Meu negócio). Cadastra lá que a resposta sai certinha, sem chute.`,
+    `⚠️ Não envia ainda: falta cadastrar ${what} no Retenly (⚙️ → Meu negócio). Com o dado salvo, eu monto a resposta na hora — sem inventar nada.`,
+    `⚠️ Segura o envio um pouquinho: ${what} não está no cadastro do Retenly (⚙️ → Meu negócio). Me passa o dado que eu já deixo a resposta pronta.`,
+    `⚠️ Confirma comigo antes: ainda não tenho ${what} aqui (⚙️ → Meu negócio). Assim que cadastrar, a resposta pro cliente sai com o dado certo.`,
+  ]);
   if(topic==='horario'){
     const structured=parseOpeningHours(m.opening_hours);
     const hoursText=formatOpeningHours(m.opening_hours)||m.business_hours;
@@ -1096,44 +1141,174 @@ function suggestedReply(intent, contact, questionText){
       const entry=structured.find(d=>d.day===asked.day);
       const when=(asked.label==='hoje'||asked.label==='amanhã')?asked.label+' ('+WEEKDAY_NAMES[asked.day]+')':asked.label;
       const cap=when.charAt(0).toUpperCase()+when.slice(1);
-      if(entry&&!entry.closed&&entry.open) return `${oi} ${cap} a gente abre sim: das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}. ${copy.cta}${link}`;
-      if(entry?.closed) return `${oi} ${cap} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${copy.cta}${link}`;
+      if(entry&&!entry.closed&&entry.open){
+        const range=`das ${hourLabel(entry.open)} às ${hourLabel(entry.close)}`;
+        return pick([
+          `${oi} ${cap} a gente abre sim: ${range}. ${copy.cta}${link}`,
+          `${oi} ${cap} estamos abertos, ${range}. ${copy.cta}${link}`,
+          `${oi} Pode vir ${when}: a gente funciona ${range}. ${copy.cta}${link}`,
+          `${oi} ${cap} tem atendimento sim, ${range}. ${copy.cta}${link}`,
+          `${oi} ${cap} a gente abre ${range}. ${copy.cta}${link}`,
+        ]);
+      }
+      if(entry?.closed) return pick([
+        `${oi} ${cap} é nossa folga, a gente não abre. Nosso horário é: ${hoursText}. ${copy.cta}${link}`,
+        `${oi} ${cap} a gente não abre — é dia de folga. Funcionamos assim: ${hoursText}. ${copy.cta}${link}`,
+        `${oi} ${cap} estamos fechados (folga). Nosso horário: ${hoursText}. ${copy.cta}${link}`,
+        `${oi} ${cap} não tem atendimento, é nossa folga. A gente funciona: ${hoursText}. ${copy.cta}${link}`,
+        `${oi} ${cap} a gente descansa — é folga, não abre. Nosso horário é: ${hoursText}. ${copy.cta}${link}`,
+      ]);
     }
-    return `${oi} Nosso horário de funcionamento é: ${hoursText}. ${copy.cta}${link}`;
+    return pick([
+      `${oi} Nosso horário de funcionamento é: ${hoursText}. ${copy.cta}${link}`,
+      `${oi} A gente funciona assim: ${hoursText}. ${copy.cta}${link}`,
+      `${oi} Nosso horário é esse aqui: ${hoursText}. ${copy.cta}${link}`,
+      `${oi} Funcionamos ${hoursText}. ${copy.cta}${link}`,
+      `${oi} Te passo nosso horário: ${hoursText}. ${copy.cta}${link}`,
+    ]);
   }
   if(topic==='endereco'){
     if(!String(m.address||'').trim()) return confirmFirst('o endereço');
-    return `${oi} A gente fica em: ${m.address}. ${copy.cta}${link}`;
+    return pick([
+      `${oi} A gente fica em: ${m.address}. ${copy.cta}${link}`,
+      `${oi} Estamos em: ${m.address}. ${copy.cta}${link}`,
+      `${oi} Nosso endereço é: ${m.address}. ${copy.cta}${link}`,
+      `${oi} Pode vir pra cá: ${m.address}. ${copy.cta}${link}`,
+      `${oi} A gente atende em: ${m.address}. ${copy.cta}${link}`,
+    ]);
   }
   if(topic==='pagamento'){
-    if(/\bpix\b/.test(searchNorm(text))&&m.pix_enabled&&m.pix_key){const f2=text?findServicePrice(text,services):null;return `${oi} Aceitamos Pix sim, na chave ${m.pix_key}.${pixDepositText(m,f2?.price_cents)} ${copy.cta}${link}`;}
+    if(/\bpix\b/.test(searchNorm(text))&&m.pix_enabled&&m.pix_key){
+      const f2=text?findServicePrice(text,services):null;
+      const sinal=pixDepositText(m,f2?.price_cents,v);
+      return pick([
+        `${oi} Aceitamos Pix sim, na chave ${m.pix_key}.${sinal} ${copy.cta}${link}`,
+        `${oi} Pix aceitamos sim! A chave é ${m.pix_key}.${sinal} ${copy.cta}${link}`,
+        `${oi} Pode pagar no Pix, chave ${m.pix_key}.${sinal} ${copy.cta}${link}`,
+        `${oi} Aceitamos Pix: ${m.pix_key}.${sinal} ${copy.cta}${link}`,
+        `${oi} No Pix fica fácil: chave ${m.pix_key}.${sinal} ${copy.cta}${link}`,
+      ]);
+    }
     return confirmFirst('as formas de pagamento aceitas');
   }
   if(topic==='preco'||topic==='servico'){
     const found=text?findServicePrice(text,services):null;
     const desc=found?.description?' '+found.description:'';
-    const foto=found?.photo?' Te mando a foto dele aqui pra você ver 👇':'';
-    const sinal=pixDepositText(m,found?.price_cents);
-    if(found&&topic==='servico') return `${oi} Fazemos ${found.name} sim${found.priceText?` — é ${found.priceText}`:''}.${desc}${foto}${sinal} ${copy.cta}${link}`;
-    if(found?.priceText) return `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`;
-    if(services.length&&topic==='preco') return `${oi} Te passo os valores certinhos: ${services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ')}.${pixDepositText(m)} ${copy.cta}${link}`;
+    const foto=found?.photo?pick([' Te mando a foto dele aqui pra você ver 👇',' Já te mando a foto dele aqui 👇',' Te envio a foto pra você conferir 👇',' Olha a foto dele aqui embaixo 👇',' Te mando a foto dele pra você ver como fica 👇']):'';
+    const sinal=pixDepositText(m,found?.price_cents,v);
+    if(found&&topic==='servico'){
+      const price=found.priceText?` — é ${found.priceText}`:'';
+      return pick([
+        `${oi} Fazemos ${found.name} sim${price}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+        `${oi} Fazemos sim: ${found.name}${price}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+        `${oi} Temos ${found.name} sim${price}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+        `${oi} ${found.name} a gente faz sim${price}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+        `${oi} Pode deixar: ${found.name} fazemos sim${price}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+      ]);
+    }
+    if(found?.priceText) return pick([
+      `${oi} ${found.name} é ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+      `${oi} O ${found.name} sai por ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+      `${oi} Te passo o valor: ${found.name}, ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+      `${oi} ${found.name} fica ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+      `${oi} Pra você: ${found.name} por ${found.priceText}.${desc}${foto}${sinal} ${copy.cta}${link}`,
+    ]);
+    if(services.length&&topic==='preco'){
+      const list=services.map(x=>x.priceText?`${x.name}: ${x.priceText}`:x.name).join('; ');
+      const sinalGeral=pixDepositText(m,null,v);
+      return pick([
+        `${oi} Te passo os valores certinhos: ${list}.${sinalGeral} ${copy.cta}${link}`,
+        `${oi} Nossos valores são esses: ${list}.${sinalGeral} ${copy.cta}${link}`,
+        `${oi} Olha a tabela: ${list}.${sinalGeral} ${copy.cta}${link}`,
+        `${oi} Te mando os preços: ${list}.${sinalGeral} ${copy.cta}${link}`,
+        `${oi} Valores atualizados pra você: ${list}.${sinalGeral} ${copy.cta}${link}`,
+      ]);
+    }
     return confirmFirst(topic==='preco'?'os serviços e preços':'a lista de serviços');
   }
   const lastService=String(contact?.last_service||'').trim();
+  const lastPhrase=lastService?pick([
+    ` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?`,
+    ` Da última vez você fez ${lastService.toLowerCase()} — quer repetir?`,
+    ` Seu último foi ${lastService.toLowerCase()}; quer o mesmo de novo?`,
+    ` Da vez passada foi ${lastService.toLowerCase()}, vai nele outra vez?`,
+    ` Você fez ${lastService.toLowerCase()} da última vez — quer o mesmo?`,
+  ]):'';
   const hotFound=(text?findServicePrice(text,services):null)||(lastService?findServicePrice(lastService,services):null);
-  const pix=pixDepositText(m,hotFound?.price_cents);
+  const pix=pixDepositText(m,hotFound?.price_cents,v);
+  const boa=name?`Boa${voc}!`:'Boa!';
   return {
-    quer_agendar:`${name?`Boa${voc}!`:'Boa!'} ${copy.hot}${lastService?` Da última vez foi ${lastService.toLowerCase()}, quer o mesmo?`:''}${link}${pix}`,
+    quer_agendar:pick([
+      `${boa} ${copy.hot}${lastPhrase}${link}${pix}`,
+      `${oi} Consigo te encaixar sim. ${copy.hot}${lastPhrase}${link}${pix}`,
+      `${boa} Vamos agendar então. ${copy.hot}${lastPhrase}${link}${pix}`,
+      `${oi} Vamos combinar sim — me diz o dia que eu confirmo a vaga pra você. ${copy.hot}${lastPhrase}${link}${pix}`,
+      `${boa} Já deixo encaminhado pra você. ${copy.hot}${lastPhrase}${link}${pix}`,
+    ]),
     preco:confirmFirst('os serviços e preços'),
-    saudacao:`${oi} Tudo bem? ${copy.cta}${link}`,
-    duvida:`${oi} Recebi sua pergunta e já te confirmo certinho por aqui.${link}`,
-    nao_agora:`Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
-    agradecimento:`Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`,
-    motivo:`Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
-    sair:`Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
-    outra:`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`,
-    outro:`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`
-  }[intent]||`${oi} Recebi sua mensagem e já te confirmo certinho por aqui.`;
+    saudacao:pick([
+      `${oi} Tudo bem? ${copy.cta}${link}`,
+      `${oi} Como posso te ajudar hoje? ${copy.cta}${link}`,
+      `${oi} Que bom te ver por aqui! ${copy.cta}${link}`,
+      `${oi} Tudo certo por aí? ${copy.cta}${link}`,
+      `${oi} Que bom falar com você! ${copy.cta}${link}`,
+    ]),
+    duvida:pick([
+      `${oi} Recebi sua pergunta e já te confirmo certinho por aqui.${link}`,
+      `${oi} Recebi aqui e já te respondo certinho.${link}`,
+      `${oi} Vi sua pergunta — já te confirmo por aqui.${link}`,
+      `${oi} Recebido! Já te retorno com a confirmação certinha.${link}`,
+      `${oi} Sua pergunta chegou aqui; já te confirmo tudinho.${link}`,
+    ]),
+    nao_agora:pick([
+      `Sem problema${voc}. Quando ficar melhor pra você, me chama aqui que eu reservo.`,
+      `Tranquilo${voc}, sem pressa. Quando quiser, me chama aqui.`,
+      `Beleza${voc}, fica pra quando der pra você. Estou por aqui.`,
+      `Sem problema nenhum${voc}. Me chama quando ficar bom pra você.`,
+      `Entendido${voc}. Quando quiser retomar, é só chamar aqui.`,
+    ]),
+    agradecimento:pick([
+      `Eu que agradeço o retorno${voc}. Precisando de qualquer coisa, estou por aqui.`,
+      `Imagina${voc}, obrigado você pelo retorno. Precisando, chama aqui.`,
+      `Valeu pelo retorno${voc}! Qualquer coisa, estou por aqui.`,
+      `Eu que agradeço${voc}. Quando precisar, me chama aqui.`,
+      `Obrigado por responder${voc}. Estou por aqui pro que precisar.`,
+    ]),
+    motivo:pick([
+      `Entendi${voc}. Obrigado por me contar. Sem problema nenhum; precisando, estou por aqui.`,
+      `Entendi sim${voc}, obrigado por avisar. Sem problema — quando der, me chama.`,
+      `Compreendo${voc}. Valeu por me contar; precisando, estou por aqui.`,
+      `Sem problema${voc}, entendi. Obrigado pelo retorno.`,
+      `Tá certo${voc}, obrigado por explicar. Quando quiser, estou por aqui.`,
+    ]),
+    sair:pick([
+      `Entendido${voc}. Não vou mais te mandar mensagens por aqui. Obrigado pelo retorno.`,
+      `Entendido${voc}, paro por aqui. Obrigado pelo retorno.`,
+      `Tá certo${voc}. Não te mando mais mensagens. Obrigado por avisar.`,
+      `Compreendido${voc}. Encerro as mensagens por aqui. Obrigado.`,
+      `Beleza${voc}, não chamo mais. Obrigado pelo retorno.`,
+    ]),
+    outra:pick([
+      `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`,
+      `${oi} Recebi aqui e já te respondo certinho.${link}`,
+      `${oi} Vi sua mensagem — já te confirmo por aqui.${link}`,
+      `${oi} Recebido! Já te retorno com a confirmação certinha.${link}`,
+      `${oi} Sua mensagem chegou aqui; já te confirmo tudinho.${link}`,
+    ]),
+    outro:pick([
+      `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.${link}`,
+      `${oi} Recebi aqui e já te respondo certinho.${link}`,
+      `${oi} Vi sua mensagem — já te confirmo por aqui.${link}`,
+      `${oi} Recebido! Já te retorno com a confirmação certinha.${link}`,
+      `${oi} Sua mensagem chegou aqui; já te confirmo tudinho.${link}`,
+    ]),
+  }[intent]||pick([
+    `${oi} Recebi sua mensagem e já te confirmo certinho por aqui.`,
+    `${oi} Recebi aqui e já te respondo certinho.`,
+    `${oi} Vi sua mensagem — já te confirmo por aqui.`,
+    `${oi} Recebido! Já te retorno com a confirmação certinha.`,
+    `${oi} Sua mensagem chegou aqui; já te confirmo tudinho.`,
+  ]);
 }
 
 let toastTimer=null;
@@ -1351,12 +1526,15 @@ function refreshHotAlert(nowMs){
   return hot;
 }
 let focusReplyId='';
+let focusReplyVariation=0;
+let focusReplyVariationFor='';
 function openHotReply(replyId){
   // Clique no alerta vermelho abre DIRETO a janela de resposta daquele
   // cliente (mensagem visível + campo/botões), sem caçar na lista.
   const hot=hotWaitingReplies();
   const target=(state.replies||[]).find(r=>String(r.id)===String(replyId))||hot[0]||null;
   focusReplyId=target?String(target.id):'';
+  if(focusReplyVariationFor!==focusReplyId){focusReplyVariation=0;focusReplyVariationFor=focusReplyId;}
   if(typeof replyListState!=='undefined'){replyListState.query='';replyListState.filter='todas';replyListState.limit=10;}
   setTab('respostas');
   setTimeout(()=>{
@@ -1365,7 +1543,22 @@ function openHotReply(replyId){
   },80);
 }
 function goHotReplies(){ openHotReply(); }
-function closeFocusReply(){ focusReplyId=''; render(); }
+function closeFocusReply(){ focusReplyId=''; focusReplyVariation=0; focusReplyVariationFor=''; render(); }
+// Gerar outro diálogo: cicla as 5 redações prontas sem redesenhar a tela
+// (preserva rolagem); sobrescreve a edição manual, como na demonstração.
+function cycleFocusReplyVariation(){
+  const reply=(state.replies||[]).find(r=>String(r.id)===String(focusReplyId));
+  if(!reply) return;
+  const contact=(state.contacts||[]).find(c=>String(c.id)===String(reply.contact_id))||{};
+  const variations=replySuggestionVariations(reply,contact);
+  if(variations.length<2) return;
+  focusReplyVariation=(focusReplyVariation+1)%variations.length;
+  focusReplyVariationFor=String(reply.id);
+  const ta=document.getElementById('focusReplyText');
+  if(ta){ ta.value=variations[focusReplyVariation]; updateFocusReplyLink(); ta.focus({preventScroll:true}); }
+  const counter=document.getElementById('focusVariationCounter');
+  if(counter) counter.textContent='Variação '+(focusReplyVariation+1)+' de '+variations.length+' — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.';
+}
 function updateFocusReplyLink(){
   const ta=document.getElementById('focusReplyText');const a=document.getElementById('focusReplyWhats');
   if(ta&&a)a.href=waLink(a.dataset.phone||'',ta.value);
@@ -5569,8 +5762,8 @@ function repliesView(){
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${state.replies.filter(r=>r.status==='novo').length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
   const focus=(typeof focusReplyId!=='undefined'&&focusReplyId)?state.replies.find(r=>String(r.id)===String(focusReplyId)):null;
-  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const suggestion=replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
-    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label><div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
+  const focusHtml=focus?(()=>{const c=byId[focus.contact_id]||{};const intent=effectiveReplyIntent(focus);const variations=replySuggestionVariations(focus,c);if(focusReplyVariationFor!==String(focus.id)){focusReplyVariation=0;focusReplyVariationFor=String(focus.id);}const variationIndex=variations.length?focusReplyVariation%variations.length:0;const suggestion=variations.length?variations[variationIndex]:replySuggestion(focus,c);const audioWait=audioAwaitingTranscription(focus);const optout=String(c.consent_status||'').toLowerCase()==='optout';
+    return `<section class="card focus-reply" id="focusReplyCard" aria-label="Responder cliente quente"><h2>🔥 Responder agora — ${esc(contactDisplayName(c))}</h2><p class="muted">${esc(formatPhoneBR(c.phone||''))} · ${esc(replyIntentLabel(intent))} · ${esc(hotWaitingLabel(focus))} · ${esc(replyStatusLabel(focus.status))}</p><div class="focus-msg">${esc(replyDisplayText(focus))}</div>${audioWait?'<p class="muted">Áudio ainda sem transcrição: ouça no WhatsApp antes de responder. Nenhuma resposta genérica foi sugerida.</p>':''}<label>Sua resposta (pode editar)<textarea id="focusReplyText" rows="4" placeholder="${audioWait?'Ouça o áudio e escreva sua resposta…':''}" oninput="updateFocusReplyLink()">${esc(suggestion)}</textarea></label>${variations.length>1&&!optout?`<p class="muted" id="focusVariationCounter" style="margin:4px 0 8px">Variação ${variationIndex+1} de ${variations.length} — toque em “Gerar outro diálogo” para outra redação com os mesmos dados, ou edite antes de responder.</p><div class="compact-actions" style="justify-content:flex-start;margin-bottom:8px"><button type="button" class="secondary" onclick="cycleFocusReplyVariation()">Gerar outro diálogo</button></div>`:''}<div class="compact-actions">${optout?'<span class="badge">pediu SAIR — não chamar</span>':`<a class="btn" id="focusReplyWhats" data-phone="${esc(c.phone||'')}" ${waAttrs()} href="${waLink(c.phone,suggestion)}">Responder no WhatsApp</a>${catalogPhotoButtonHtml(focus,c)}`}<button type="button" class="secondary" onclick="createAppointment('${focus.id}')">Agendou/pediu</button><button type="button" class="secondary" onclick="handleReply('${focus.id}')">Já tratei</button><button type="button" class="secondary" onclick="closeFocusReply()">Fechar</button></div></section>`;})():'';
   return `${focusHtml}${pendingHtml}<details class="fold" ${replyContactId?'open':''}><summary>Registrar resposta do cliente</summary><form id="registerReplyForm" style="margin-top:10px" novalidate onsubmit="addReply(event)">
   <div class="client-field">
     <label for="replyContactSearch">Cliente (digite nome ou telefone)</label>
@@ -5766,6 +5959,7 @@ function tutorialHtml(){
     <li>Cliente perguntou <strong>“abre amanhã?”</strong>: a resposta sugerida usa o dia certo — se amanhã é sua folga, ela diz isso, sem inventar.</li>
     <li>Cliente perguntou <strong>o valor</strong>: a resposta usa o preço e a descrição do catálogo.</li>
     <li>Botão <strong>📷 Foto + valor</strong>: manda a foto do serviço com o valor junto no WhatsApp — no catálogo ou direto na resposta do cliente.</li>
+    <li>Na janela <strong>🔥 Responder agora</strong>, toque em <strong>Gerar outro diálogo</strong>: são <strong>5 redações prontas</strong> da mesma resposta — baseadas na pergunta do cliente, no seu segmento e no catálogo/horário/sinal cadastrados. Você pode editar qualquer uma antes de responder; dado que não está cadastrado nunca é inventado.</li>
     <li><strong>💳 Sinal Pix nos dois formatos</strong> (Meu negócio → Sinal Pix): <strong>valor fixo</strong> em R$ ou <strong>porcentagem</strong> do serviço — os dois ficam salvos e vale o selecionado. A resposta sugerida e o agendamento citam o sinal já calculado (ex.: 30% de R$ 35,00 = R$ 10,50).</li></ul>`)}
   ${topic('📱 Instalar na tela inicial e aviso com o app fechado',`<div data-install-ui>${installUiHtml()}</div><ol>
     <li><strong>Instale o Retenly</strong> pelo botão acima: no Android é um toque; no iPhone são 3 toques (Compartilhar → Adicionar à Tela de Início → Adicionar). Depois abra sempre pelo ícone do Retenly.</li>

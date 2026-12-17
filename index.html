@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261217.3"></script>
+<script src="assets/service-cycles.js?v=20261217.4"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.3";
+window.RETENLY_VERSION = "20261217.4";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2195,6 +2195,7 @@ async function saveRecoveredValue(contactId,appointmentId){
   if(appointment&&String(appointment.id).startsWith('local-')){
     appointment.revenue_cents=parsed.cents;
     if(!isClosedAppointment(appointment)){appointment.status='atendido';appointment.sale_confirmed_at=new Date().toISOString();appointment.completed_at=new Date().toISOString();}
+    await markContactRecovered(contactId);
     const review=scheduleGoogleReviewCall({contact,serviceName:appointment.service_name,sourceKey:reviewSourceKey});
     render();
     return notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review));
@@ -2211,9 +2212,10 @@ async function saveRecoveredValue(contactId,appointmentId){
     ({error}=await sb.from('appointments').insert(row));
   }
   if(error)return notify(error.message);
+  const mark=await markContactRecovered(contactId);
   const review=scheduleGoogleReviewCall({contact,serviceName:appointment?.service_name||'Retorno Retenly',sourceKey:reviewSourceKey});
   await loadMerchantData(state.merchant.id); render();
-  notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review));
+  notify(`${money(parsed.cents)} registrado. Entrou em ${destination}.`+googleReviewScheduleNotice(review)+recoveredMarkWarning(mark));
 }
 function renderConnectionError(){
   sessionBox.textContent='Conexão indisponível';
@@ -2676,13 +2678,22 @@ function recentReplyEngagement(c,withinDays=30){
 }
 function contactRecoveryClass(c){
   const explicit=String(c?.recovery_status||'').toLowerCase();
-  // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
-  // tira o cliente das listas via consent_status) — nunca por tratar resposta.
-  if(explicit==='perdido'||explicit==='lost')return 'perdido';
   const attended=state.appointments.some(a=>a.contact_id===c.id&&isClosedAppointment(a));
   const recoveredAt=c.recovered_at?new Date(c.recovered_at).getTime():0;
   const visitAt=c.last_visit_date?new Date(String(c.last_visit_date).slice(0,10)+'T00:00:00').getTime():0;
   const days=daysWithoutReturn(c);
+  // Comanda fechada recente é fato novo e vence marcação antiga de
+  // "perdido" (Bio 17/12: 11 perdidos e 11 concluídos ao mesmo tempo).
+  // Registro de serviço recente entra pela última visita (days<30),
+  // porque o created_at dele é a data do registro, não do serviço.
+  const lib=window.RetenlyServiceCycles;
+  const recentClosed=(lib&&lib.hasRecentClosedAppointment
+    ? lib.hasRecentClosedAppointment(state.appointments||[],c.id)
+    : false)||(attended&&days!==null&&days<30);
+  if(recentClosed)return 'recuperado';
+  // "Perdido" só por marcação explícita do comerciante (ou SAIR, que já
+  // tira o cliente das listas via consent_status) — nunca por tratar resposta.
+  if(explicit==='perdido'||explicit==='lost')return 'perdido';
   // Serviço antigo registrado no histórico não é "recuperado": se a última
   // visita já passou de 30 dias, o cliente voltou a ficar inativo.
   if((attended&&(days===null||days<30))||(explicit==='recuperado'&&(!recoveredAt||visitAt<=recoveredAt)))return 'recuperado';
@@ -2704,6 +2715,31 @@ function contactQualityMeta(c){
   return `<span class="badge">${esc(recoveryClassLabel(c))}</span><span>${esc(LAST_VISIT_QUALITY[q])}</span><span>origem: ${esc(REGISTRATION_SOURCE[source])}</span>${c.consent_source?`<span>autorização: ${esc(c.consent_source)}${consentDate?' · '+consentDate:''}</span>`:''}`;
 }
 function hasContactColumn(name){return state.contacts.some(c=>Object.prototype.hasOwnProperty.call(c,name));}
+// Limpa o selo antigo ("perdido") ao fechar comanda/registrar valor ou
+// serviço, conferindo se gravou de verdade. Se o update completo for
+// recusado por coluna ausente, tenta só o essencial; o chamador avisa o
+// comerciante se nem assim gravar (a classificação já protege a tela:
+// comanda fechada recente vence o selo antigo mesmo sem limpar o banco).
+async function markContactRecovered(contactId,whenIso,visitDate){
+  const when=whenIso||new Date().toISOString();
+  const visit=visitDate||today();
+  const local=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
+  if(local){local.recovery_status='recuperado';local.recovered_at=when;local.last_visit_date=visit;local.last_visit_quality='confirmada';}
+  if(!sb||!state.merchant||!hasContactColumn('recovery_status'))return {ok:true,skipped:true};
+  const full={recovery_status:'recuperado',recovered_at:when,last_visit_date:visit,last_visit_quality:'confirmada'};
+  let {data,error}=await sb.from('contacts').update(full).eq('id',contactId).eq('merchant_id',state.merchant.id).select('id');
+  if(error&&isMissingColumnError(error)){
+    ({data,error}=await sb.from('contacts').update({recovery_status:'recuperado',last_visit_date:visit}).eq('id',contactId).eq('merchant_id',state.merchant.id).select('id'));
+  }
+  if(error&&isMissingColumnError(error)){
+    ({data,error}=await sb.from('contacts').update({recovery_status:'recuperado'}).eq('id',contactId).eq('merchant_id',state.merchant.id).select('id'));
+  }
+  if(!error&&(!data||!data.length))error={message:'o servidor não confirmou a atualização do cliente'};
+  return {ok:!error,error};
+}
+function recoveredMarkWarning(result){
+  return result&&!result.ok?' Atenção: a comanda fechou, mas não consegui limpar o selo antigo do cliente no servidor ('+(result.error?.message||'erro desconhecido')+'). Na tela ele já aparece como recuperado.':'';
+}
 function isMissingColumnError(error){return /last_visit_quality|registration_source|recovery_status|recovered_at|sale_confirmed_at|completed_at|attribution_source|pet_name|schema cache|column/i.test(String(error?.message||''));}
 async function upsertContactsWithFallback(rows){
   let result=await sb.from('contacts').upsert(rows,{onConflict:'merchant_id,phone'});
@@ -3082,6 +3118,12 @@ function applyServiceRegistrationLocally(contact,service,professional,performedA
     localContact.last_visit_date=performedAt;
     if(professional) localContact.professional_name=professional;
     if(valueCents>0) localContact.expected_value_cents=valueCents;
+    // Serviço recente limpa selo antigo de "perdido" na tela na hora;
+    // retroativo antigo não vira "recuperado" (só sai do perdido).
+    const performedMs=new Date(String(performedAt).slice(0,10)+'T00:00:00').getTime();
+    const ageDays=isNaN(performedMs)?null:Math.floor((Date.now()-performedMs)/86400000);
+    if(ageDays!==null&&ageDays<30){localContact.recovery_status='recuperado';localContact.recovered_at=new Date().toISOString();}
+    else if(String(localContact.recovery_status||'').toLowerCase()==='perdido'||String(localContact.recovery_status||'').toLowerCase()==='lost'){localContact.recovery_status=ageDays!==null&&ageDays>=30?'inatividade_confirmada':'em_acompanhamento';}
   }
   const serviceLabel=professional?`${service} — com ${professional}`:service;
   state.appointments.unshift({id:'local-'+Date.now(),merchant_id:state.merchant?.id,contact_id:contact.id,service_name:serviceLabel,professional_name:professional||null,status:'realizado',revenue_cents:valueCents,created_at:new Date().toISOString()});
@@ -3213,9 +3255,18 @@ async function registerService(e){
     // Snapshot no cliente: é o que alimenta o próximo ciclo de retorno.
     const patch={last_service:service,last_visit_date:performedAt};
     if(hasContactColumn('last_visit_quality')) patch.last_visit_quality='confirmada';
+    if(hasContactColumn('recovery_status')){
+      const performedMs=new Date(String(performedAt).slice(0,10)+'T00:00:00').getTime();
+      const ageDays=isNaN(performedMs)?null:Math.floor((Date.now()-performedMs)/86400000);
+      patch.recovery_status=(ageDays!==null&&ageDays<30)?'recuperado':(ageDays!==null&&ageDays>=30?'inatividade_confirmada':'em_acompanhamento');
+      if(patch.recovery_status==='recuperado'&&hasContactColumn('recovered_at')) patch.recovered_at=new Date().toISOString();
+    }
     if(professional&&hasContactColumn('professional_name')) patch.professional_name=professional;
     if(valueCents>0) patch.expected_value_cents=valueCents;
     let upd=await sb.from('contacts').update(patch).eq('id',contact.id).eq('merchant_id',state.merchant.id);
+    if(upd.error&&isMissingColumnError(upd.error)&&patch.recovery_status){
+      upd=await sb.from('contacts').update({last_service:service,last_visit_date:performedAt,recovery_status:patch.recovery_status}).eq('id',contact.id).eq('merchant_id',state.merchant.id);
+    }
     if(upd.error&&isMissingColumnError(upd.error)){
       upd=await sb.from('contacts').update({last_service:service,last_visit_date:performedAt}).eq('id',contact.id).eq('merchant_id',state.merchant.id);
     }
@@ -5944,14 +5995,12 @@ async function confirmAppointment(e){
   }
   if(error)return notify(error.message);
   await sb.from('replies').update({status:closed?'respondido':'agendado',handled_at:now}).eq('id',reply.id);
-  if(closed&&hasContactColumn('recovery_status')){
-    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:now,last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',reply.contact_id).eq('merchant_id',state.merchant.id);
-  }
+  const mark=closed?await markContactRecovered(reply.contact_id,now):null;
   state.pendingAppointment=null;
   await loadMerchantData(state.merchant.id);state.tab='resultados';render();
-  notify(closed
+  notify((closed
     ?(parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na Receita recuperada.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')
-    :'Horário/pedido confirmado. O valor é previsto — a receita entra ao fechar a comanda em Resultados.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''));
+    :'Horário/pedido confirmado. O valor é previsto — a receita entra ao fechar a comanda em Resultados.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''))+recoveredMarkWarning(mark));
 }
 let appointmentListState={query:'',status:'todos',limit:10};
 function appointmentResultsHtml(){
@@ -6028,9 +6077,7 @@ async function closeAppointment(e,id){
   }
   if(error)return notify(error.message);
   if(!data||!data.length)return notify('Não consegui fechar esta comanda no servidor. Atualize a página e tente de novo — nada foi contabilizado ainda.');
-  if(hasContactColumn('recovery_status')){
-    await sb.from('contacts').update({recovery_status:'recuperado',recovered_at:now,last_visit_date:today(),last_visit_quality:'confirmada'}).eq('id',appointment.contact_id).eq('merchant_id',state.merchant.id);
-  }
+  const mark=await markContactRecovered(appointment.contact_id,now);
   let reviewNotice='';
   if(parsed.cents>0){
     const contact=state.contacts.find(c=>String(c.id)===String(appointment.contact_id));
@@ -6038,7 +6085,7 @@ async function closeAppointment(e,id){
   }
   state.closingAppointmentId=null;
   await loadMerchantData(state.merchant.id);render();
-  notify((parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${destination}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')+reviewNotice);
+  notify((parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${destination}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')+reviewNotice+recoveredMarkWarning(mark));
 }
 async function updateAppointment(id,status){
   if(previewWriteBlocked()) return;

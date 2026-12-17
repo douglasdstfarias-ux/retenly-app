@@ -655,6 +655,32 @@
     return status === 'confirmado' && Boolean(a.sale_confirmed_at || a.completed_at);
   }
 
+  // Comanda fechada RECENTE (<=30 dias): é o fato novo que vence uma
+  // marcação antiga de "perdido" no cadastro (Bio 17/12: 11 perdidos e
+  // 11 concluídos ao mesmo tempo). Carimbo de fechamento manda; sem
+  // carimbo, vale created/updated — exceto registro de serviço, cujo
+  // created_at é a data do REGISTRO, não do serviço (retroativo antigo
+  // não ressuscita ninguém; nesse caso quem decide é a última visita).
+  function closedAppointmentAt(a) {
+    if (!a || !isClosedAppointment(a)) return 0;
+    var stamps = [a.completed_at, a.sale_confirmed_at];
+    if (!isServiceRegistrationAppointment(a)) stamps.push(a.updated_at, a.created_at);
+    var best = 0;
+    stamps.forEach(function (v) {
+      var t = v ? new Date(v).getTime() : 0;
+      if (t && !isNaN(t) && t > best) best = t;
+    });
+    return best;
+  }
+  function hasRecentClosedAppointment(appointments, contactId, now, withinDays) {
+    var nowMs = now ? new Date(now).getTime() : Date.now();
+    if (!nowMs || isNaN(nowMs)) nowMs = Date.now();
+    var cutoff = nowMs - (withinDays || 30) * 86400000;
+    return (appointments || []).some(function (a) {
+      return a && String(a.contact_id) === String(contactId) && closedAppointmentAt(a) >= cutoff;
+    });
+  }
+
   function isServiceRegistrationAppointment(a) {
     if (!a || a.reply_id) return false;
     if (!isClosedAppointment(a)) return false;
@@ -802,6 +828,8 @@
     parseServiceValueCents: parseServiceValueCents,
     validateServiceRegistration: validateServiceRegistration,
     isClosedAppointment: isClosedAppointment,
+    closedAppointmentAt: closedAppointmentAt,
+    hasRecentClosedAppointment: hasRecentClosedAppointment,
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
     serviceRevenueMetrics: serviceRevenueMetrics,
     revenueMetrics: revenueMetrics,

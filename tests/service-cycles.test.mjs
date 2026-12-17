@@ -21,6 +21,7 @@ const {
   activityMetrics,
   isWaitingReply,
   waitingReplyMetrics,
+  hasRecentClosedAppointment,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -443,6 +444,31 @@ assert.deepEqual(
   assert.deepEqual([eff.waiting, eff.hot], [1, 1]);
   // Polling: resposta nova de preço sobe a conta na hora.
   assert.equal(waitingReplyMetrics([...replies, { id: "10", status: "novo", intent: "preco" }]).waiting, 6);
+}
+
+// ---- Selo "perdido" antigo x comanda fechada (Bio 17/12) ----------------
+// 11 perdidos e 11 concluídos ao mesmo tempo: a marcação antiga vencia a
+// comanda fechada. Comanda fechada recente é o fato novo que manda.
+{
+  const now = "2026-12-17T09:30:00Z";
+  const closedToday = { contact_id: "c1", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 3000, reply_id: "r1", completed_at: "2026-12-17T09:00:00Z", created_at: "2026-12-10T09:00:00Z" };
+  assert.equal(hasRecentClosedAppointment([closedToday], "c1", now), true);
+  // Confirmado com carimbo de fechamento também é comanda fechada recente.
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", status: "confirmado", sale_confirmed_at: "2026-12-16T09:00:00Z" }], "c1", now), true);
+  // Legado atendido sem carimbo: vale created/updated recente.
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", status: "atendido", created_at: "2026-12-15T09:00:00Z" }], "c1", now), true);
+  // Comanda fechada antiga (>30 dias) NÃO ressuscita: perdido continua.
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", status: "atendido", completed_at: "2026-10-01T09:00:00Z", created_at: "2026-10-01T09:00:00Z" }], "c1", now), false);
+  // Agendado/confirmado sem fechamento não é comanda fechada.
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", status: "agendado", created_at: now }], "c1", now), false);
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", status: "confirmado", created_at: now }], "c1", now), false);
+  // Registro de serviço retroativo: created_at é do registro, não do
+  // serviço — sem carimbo, não conta como recente por si só.
+  assert.equal(hasRecentClosedAppointment([{ contact_id: "c1", service_name: "Corte", status: "realizado", revenue_cents: 3000, created_at: now }], "c1", now), false);
+  // Outro cliente não interfere; lista vazia não quebra.
+  assert.equal(hasRecentClosedAppointment([closedToday], "c2", now), false);
+  assert.equal(hasRecentClosedAppointment([], "c1", now), false);
+  assert.equal(hasRecentClosedAppointment(null, "c1", now), false);
 }
 
 console.log("service-cycles: todos os testes passaram");

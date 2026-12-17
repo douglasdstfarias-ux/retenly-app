@@ -284,14 +284,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261216-nome-pet"></script>
+<script src="assets/service-cycles.js?v=20261216.52"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.51";
+window.RETENLY_VERSION = "20261216.52";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -674,13 +674,13 @@ function segmentCopy(contact,segmentOverride,variation){
   };
   const kind=merchantSegmentKind(segmentOverride);
   const base={
-    beleza:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
-    estetica:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'},
-    pet:{price:`já vejo um horário bom pro ${petRef}. Quer que eu reserve?`,linkLabel:'Agenda aqui'},
-    oficina:{price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Agenda aqui'},
+    beleza:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Você também pode agendar pelo 👇'},
+    estetica:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Você também pode agendar pelo 👇'},
+    pet:{price:`já vejo um horário bom pro ${petRef}. Quer que eu reserve?`,linkLabel:'Você também pode agendar pelo 👇'},
+    oficina:{price:'já vejo um horário de avaliação pra você. Quer que eu agende?',linkLabel:'Você também pode agendar pelo 👇'},
     loja:{price:'Quer que eu separe pra você?',linkLabel:'Veja aqui'},
     restaurante:{price:'Quer fazer seu pedido?',linkLabel:'Cardápio/pedido aqui'},
-    servicos:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Agenda aqui'}
+    servicos:{price:'já vejo um horário bom pra você. Quer que eu reserve?',linkLabel:'Você também pode agendar pelo 👇'}
   }[kind];
   return {...base,cta:ctas[kind][v],hot:hots[kind][v]};
 }
@@ -703,8 +703,8 @@ function softenOptoutFooter(text){
 function defaultCampaignTemplate(){
   const copy=segmentCopy();
   if(isPetShopMerchant())
-    return `Oi, {nome}! Aqui é do {negocio}. Faz um tempo que o {pet} não aparece por aqui. Quer que eu reserve um horário de banho/tosa pro {pet} essa semana? Responde QUERO que eu te passo os horários, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
-  return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}: {link_agendamento}. ${optoutFooter()}`;
+    return `Oi, {nome}! Aqui é do {negocio}. Faz um tempo que o {pet} não aparece por aqui. Quer que eu reserve um horário de banho/tosa pro {pet} essa semana? Responde QUERO que eu te passo os horários, ou ${copy.linkLabel.toLowerCase()}${copy.linkLabel.endsWith('👇')?'':':'} {link_agendamento}. ${optoutFooter()}`;
+  return `Fala, {nome}! Aqui é do {negocio}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde QUERO que eu te passo os detalhes, ou ${copy.linkLabel.toLowerCase()}${copy.linkLabel.endsWith('👇')?'':':'} {link_agendamento}. ${optoutFooter()}`;
 }
 // Resposta sugerida responde à pergunta REAL com o cadastro do comerciante
 // (horário, endereço, serviços/preços, segmento, último serviço). Sem
@@ -1121,7 +1121,7 @@ function suggestedReply(intent, contact, questionText, variation){
                :pick(['Oi!','Opa!','Fala!','Oi, tudo bem?','E aí!']);
   const voc=name?`, ${name}`:'';
   const copy=segmentCopy(contact,null,v);
-  const link=m.booking_url?` ${copy.linkLabel}: ${m.booking_url}`:'';
+  const link=m.booking_url?` ${copy.linkLabel}${copy.linkLabel.endsWith('👇')?'':':'} ${m.booking_url}`:'';
   const text=String(questionText||'');
   const topic=text?replyTopic(text,intent):(intent==='preco'?'preco':null);
   const services=merchantServices();
@@ -2769,7 +2769,7 @@ function dashboardView(m){
 function metricCard(label,value,cls){return `<div class="card${cls?' '+cls:''}"><div class="label">${label}</div><div class="metric">${value}</div></div>`;}
 function defaultMessage(c){
   const m=state.merchant; const first=(c.name||'').split(' ')[0]; const copy=segmentCopy(c);
-  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}: ${m.booking_url}`:''}. ${optoutFooter()}`;
+  return `Fala, ${first}! Aqui é do ${m.business_name}. Faz um tempo que você não aparece por aqui. ${copy.cta} Responde ${m.booking_keyword||'QUERO'} que eu te passo os detalhes${m.booking_url?`, ou ${copy.linkLabel.toLowerCase()}${copy.linkLabel.endsWith('👇')?'':':'} ${m.booking_url}`:''}. ${optoutFooter()}`;
 }
 
 // ---------- Retornos por serviço (ciclo por serviço + profissional) ----------

@@ -438,7 +438,7 @@
     var serviceLabel = String(ret.serviceName || cycle.label).toLowerCase();
     var professional = ret.professional ? ' com ' + ret.professional : '';
     var business = merchant.business_name ? ' Aqui é do ' + merchant.business_name + '.' : '';
-    var booking = merchant.booking_url ? ' Agenda aqui: ' + merchant.booking_url : '';
+    var booking = merchant.booking_url ? ' Você também pode agendar pelo 👇 ' + merchant.booking_url : '';
     var returnLabel = cycle.returnLabel;
     var petName = String(contact.pet_name || '').trim();
     if (profile.key === 'petshop' && petName) {

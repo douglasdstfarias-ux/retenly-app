@@ -781,7 +781,7 @@ export function suggestedReplyFor(input: SuggestedReplyInput): string {
   const v = replyVariationIndex(input.variation);
   const oi = greet(contact, v);
   const cta = segmentCta(merchant.segment, v);
-  const link = merchant.booking_url ? ` Agenda aqui: ${merchant.booking_url}` : "";
+  const link = merchant.booking_url ? ` Você também pode agendar pelo 👇 ${merchant.booking_url}` : "";
   const services = merchantServices(merchant);
   const pick = (options: string[]) => options[v];
 

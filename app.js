@@ -20,7 +20,7 @@ function classify(text){
 }
 function suggestedReply(intent, contact){
   const m = state.merchant || {}; const name = (contact?.name||'').split(' ')[0] || 'tudo bem';
-  const link = m.booking_url ? ` Agenda aqui: ${m.booking_url}` : '';
+  const link = m.booking_url ? ` Você também pode agendar pelo 👇 ${m.booking_url}` : '';
   const pix = m.pix_enabled && m.pix_key ? ` Para segurar horário disputado, peço sinal Pix de ${money(m.pix_amount_cents)} na chave ${m.pix_key}.` : '';
   return {
     quer_agendar:`Boa, ${name}! Quer que eu reserve um horário pra você? Me diz o melhor dia e horário.${link}${pix}`,

@@ -373,7 +373,8 @@ assert.equal(new Set(temVag).size, 5);
 for (const t of temVag) {
   assert.doesNotMatch(t, /558179050902|Recebi sua mensagem|Já já a gente te responde/);
   assert.match(t, /sinal Pix.* 30% do valor do serviço/); // sem serviço, só %
-  assert.match(t, /barb\.page\.link/);
+  assert.match(t, /Você também pode agendar pelo 👇 https:\/\/barb\.page\.link/);
+  assert.doesNotMatch(t, /Agenda aqui/);
 }
 
 // Preço do catálogo: todas citam o mesmo preço/descrição/foto/sinal calculado.

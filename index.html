@@ -181,14 +181,13 @@ body.previewing .queue-fab{bottom:calc(72px + max(env(safe-area-inset-bottom,0px
 body:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(164px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
 .merchant-cover{text-align:center;padding:2px 0 2px}.merchant-cover .cover-segment{display:inline-block;margin-top:10px;font-size:.78rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#eaf6df;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:4px 12px}
-/* Logo da capa: MESMA altura do print (~160px), largura ocupando quase
-   toda a capa (retângulo vermelho do Bio). A marca inteira cabe dentro
-   do quadro, sem cortar coroa nem base (object-fit:contain, 100% da
-   altura), e o quadro fica preenchido de ponta a ponta pelo fundo da
-   própria logo desfocado/escurecido atrás dela — logo de fundo preto
-   vira quadro preto contínuo, sem lateral sobrando. */
-.merchant-cover-logo-wrap{position:relative;width:96%;height:160px;margin:0 auto 16px;border-radius:24px;overflow:hidden;background:#111;box-shadow:0 14px 32px rgba(0,0,0,.24)}
-.merchant-cover-logo-wrap::before{content:"";position:absolute;inset:-24px;background-image:var(--cover-logo);background-size:cover;background-position:center;filter:blur(20px) brightness(.5) saturate(1.15)}
+/* Logo da capa: MESMA altura (160px), arte expandida para ocupar todo
+   o quadro. fitMerchantCoverLogo mede a arte dentro do arquivo (sem a
+   margem do fundo) e amplia só até a arte encostar no quadro — coroa e
+   nome nunca cortam, porque a ampliação para no limite da arte. O fundo
+   do quadro vira a cor do fundo da própria logo (preto contínuo no
+   print do Bio), sem lateral desfocada destacando a coluna central. */
+.merchant-cover-logo-wrap{position:relative;width:96%;height:160px;margin:0 auto 16px;border-radius:24px;overflow:hidden;background:var(--cover-bg,#111);box-shadow:0 14px 32px rgba(0,0,0,.24)}
 .merchant-cover-logo{position:relative;z-index:1;display:block;width:100%;height:100%;object-fit:contain;object-position:center}
 .merchant-cover-initial{width:96%;max-width:100%;height:160px;margin:0 auto 16px;border-radius:24px;display:grid;place-items:center;background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.08));border:1.5px solid rgba(255,255,255,.38);color:var(--accent);font-family:"Sora",sans-serif;font-size:clamp(4rem,16vw,5.5rem);font-weight:800;box-shadow:0 14px 32px rgba(0,0,0,.20)}
 .merchant-cover h1{margin:0 auto;max-width:24ch}
@@ -291,7 +290,7 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261216.55";
+window.RETENLY_VERSION = "20261216.56";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2436,10 +2435,51 @@ function merchantInitial(merchant){
   const name=String(merchant?.business_name||'').trim();
   return name ? name.charAt(0).toUpperCase() : 'R';
 }
+// Ampliação da arte da logo da capa: bbox é a fração do arquivo que a
+// arte ocupa (0..1). Amplia a partir do centro da arte até ela ocupar
+// 97% do quadro, sem passar disso — margem do fundo pode sair do
+// quadro, coroa/nome (dentro do bbox) nunca cortam.
+function coverLogoFit(frameW,frameH,imgW,imgH,bbox){
+  const dw=Math.min(frameW,frameH*imgW/imgH), dh=Math.min(frameH,frameW*imgH/imgW);
+  const bw=Math.max(.01,(bbox.x1-bbox.x0)*dw), bh=Math.max(.01,(bbox.y1-bbox.y0)*dh);
+  const scale=Math.max(1,Math.min(2.8,Math.min(frameW*.97/bw,frameH*.97/bh)));
+  return {scale,
+    originX:(frameW-dw)/2+(bbox.x0+bbox.x1)/2*dw,
+    originY:(frameH-dh)/2+(bbox.y0+bbox.y1)/2*dh,
+    artW:bw*scale, artH:bh*scale};
+}
+function fitMerchantCoverLogo(img){
+  try{
+    const wrap=img.closest('.merchant-cover-logo-wrap'); if(!wrap||!img.naturalWidth) return;
+    const max=360, k=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+    const c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(img.naturalWidth*k)); c.height=Math.max(1,Math.round(img.naturalHeight*k));
+    const ctx=c.getContext('2d',{willReadFrequently:true}); ctx.drawImage(img,0,0,c.width,c.height);
+    const d=ctx.getImageData(0,0,c.width,c.height).data;
+    const px=(x,y)=>{const i=(y*c.width+x)*4;return [d[i],d[i+1],d[i+2],d[i+3]];};
+    const corners=[px(0,0),px(c.width-1,0),px(0,c.height-1),px(c.width-1,c.height-1)];
+    const bg=[0,1,2,3].map(i=>corners.reduce((a,p)=>a+p[i],0)/4);
+    let x0=c.width,y0=c.height,x1=-1,y1=-1;
+    for(let y=0;y<c.height;y++)for(let x=0;x<c.width;x++){
+      const p=px(x,y); if(p[3]<10) continue;
+      const diff=bg[3]<10 ? 255 : Math.max(Math.abs(p[0]-bg[0]),Math.abs(p[1]-bg[1]),Math.abs(p[2]-bg[2]));
+      if(diff>40){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+    }
+    if(x1<0) return;
+    if(bg[3]>=10) wrap.style.setProperty('--cover-bg',`rgb(${bg.slice(0,3).map(Math.round).join(',')})`);
+    const fit=coverLogoFit(wrap.clientWidth,wrap.clientHeight,img.naturalWidth,img.naturalHeight,
+      {x0:x0/c.width,y0:y0/c.height,x1:(x1+1)/c.width,y1:(y1+1)/c.height});
+    img.style.transformOrigin=`${fit.originX}px ${fit.originY}px`;
+    img.style.transform=`scale(${fit.scale})`;
+  }catch(e){ /* sem leitura de pixels: fica o contain de antes */ }
+}
+if(!window.__retenlyCoverResize){ window.__retenlyCoverResize=1;
+  window.addEventListener('resize',()=>document.querySelectorAll('.merchant-cover-logo').forEach(i=>{if(i.complete)fitMerchantCoverLogo(i);}));
+}
 function merchantCoverHtml(){
   const m=state.merchant; const logo=merchantLogo(m);
   const segment=m.segment?`<div><span class="cover-segment">${esc(m.segment)}</span></div>`:'';
-  if(logo) return `<div class="merchant-cover"><div class="merchant-cover-logo-wrap" style="--cover-logo:url(&quot;${esc(String(logo).replace(/"/g,'%22'))}&quot;)"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}"></div><h1>${esc(m.business_name)}</h1>${segment}</div>`;
+  if(logo) return `<div class="merchant-cover"><div class="merchant-cover-logo-wrap"><img class="merchant-cover-logo" src="${esc(logo)}" alt="Logo de ${esc(m.business_name)}" onload="fitMerchantCoverLogo(this)"></div><h1>${esc(m.business_name)}</h1>${segment}</div>`;
   return `<div class="merchant-cover"><div class="merchant-cover-initial" aria-hidden="true">${esc(merchantInitial(m))}</div><h1>${esc(m.business_name)}</h1>${segment}<div><button type="button" class="cover-invite" onclick="openSettings('negocio')">Adicionar minha logo</button></div></div>`;
 }
 async function persistMerchantLogo(dataUrl){

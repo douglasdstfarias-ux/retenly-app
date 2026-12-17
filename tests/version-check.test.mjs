@@ -46,3 +46,20 @@ assert.equal((index.match(/createAppointment\([^)]*\)">Confirmado</g) || []).len
 const legacyApp = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 assert.doesNotMatch(legacyApp, />Agendou\/pediu</);
 assert.match(legacyApp, /createAppointment\([^)]*\)">Confirmado</);
+
+// Logo da capa (print do Bio): arte com margem preta em volta expande
+// para ocupar o quadro de 160px sem cortar coroa nem nome.
+const fitSrc = index.match(/function coverLogoFit\([\s\S]*?\n\}/);
+assert.ok(fitSrc, "index.html precisa de coverLogoFit");
+const coverLogoFit = eval(`(${fitSrc[0].replace("function coverLogoFit", "function")})`);
+// Quadro ~302x160, logo retrato 667x1000, arte entre 20,5% e 80,2% da altura
+const bio = coverLogoFit(302, 160, 667, 1000, { x0: 0.02, y0: 0.205, x1: 0.98, y1: 0.802 });
+assert.ok(bio.scale > 1.5, `arte do Bio precisa ampliar (scale=${bio.scale})`);
+assert.ok(bio.artH <= 160 && bio.artH > 150, `arte ocupa a altura sem cortar (artH=${bio.artH})`);
+assert.ok(bio.artW <= 302, `arte não vaza na largura (artW=${bio.artW})`);
+// Logo sem margem já ocupando o quadro não amplia nem corta
+const cheia = coverLogoFit(302, 160, 1000, 530, { x0: 0, y0: 0, x1: 1, y1: 1 });
+assert.equal(cheia.scale, 1);
+assert.match(index, /onload="fitMerchantCoverLogo\(this\)"/);
+assert.match(index, /\.merchant-cover-logo-wrap\{[^}]*height:160px/);
+console.log("cover-logo: ok");

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.29">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.30">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.29"></script>
-<script src="assets/service-cycles.js?v=20261217.29"></script>
-<script src="assets/version-check.js?v=20261217.29"></script>
-<script src="assets/anti-ban.js?v=20261217.29"></script>
+<script src="assets/supabase.js?v=20261217.30"></script>
+<script src="assets/service-cycles.js?v=20261217.30"></script>
+<script src="assets/version-check.js?v=20261217.30"></script>
+<script src="assets/anti-ban.js?v=20261217.30"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.29";
+window.RETENLY_VERSION = "20261217.30";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1806,7 +1806,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.29');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.30');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2004,7 +2004,11 @@ async function pollNewReplies(){
       const contacts=await sb.from('contacts').select('*').eq('merchant_id',state.merchant.id).order('last_visit_date',{ascending:true});
       if(!contacts.error&&contacts.data)state.contacts=applyLocalPetNames(contacts.data);
     }
-    state.replies=data;
+    // Mescla com o já carregado: o poll traz as 500 mais recentes e
+    // substituir apagava respostas antigas das contagens.
+    const byId=new Map(state.replies.map(r=>[String(r.id),r]));
+    data.forEach(r=>byId.set(String(r.id),r));
+    state.replies=[...byId.values()].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')));
     data.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
     const fresh=trackReplyAlerts(state.merchant.id,true);
     refreshHotAlert();
@@ -2156,15 +2160,37 @@ async function loadBillingData(){
     state.invites=[]; state.subscriptions=[]; state.subscriptionPayments=[]; state.mySubscription=null; state.myReferralInvite=null;
   }
 }
+// Carga paginada: teto silencioso (500 respostas/comandas) fazia os
+// números pararem de crescer sem aviso. Busca em páginas de 1000 até
+// acabar; se passar do teto de segurança, avisa na tela (loadWarning).
+const LOAD_PAGE_SIZE=1000, LOAD_MAX_ROWS=20000;
+async function fetchAllMerchantRows(table,mid,orderCol,ascending){
+  const rows=[]; let error=null;
+  for(let from=0;from<LOAD_MAX_ROWS;from+=LOAD_PAGE_SIZE){
+    const page=await sb.from(table).select('*').eq('merchant_id',mid)
+      .order(orderCol,{ascending:!!ascending}).range(from,from+LOAD_PAGE_SIZE-1);
+    if(page.error){error=page.error;break;}
+    rows.push(...(page.data||[]));
+    if(!page.data||page.data.length<LOAD_PAGE_SIZE)break;
+  }
+  return {data:rows,error,truncated:rows.length>=LOAD_MAX_ROWS};
+}
+function loadWarningHtml(){
+  const w=state.loadWarnings||[];
+  if(!w.length)return '';
+  return `<div class="notice" role="alert" style="margin:12px 0"><strong>⚠️ Base muito grande:</strong> ${esc(w.join(' '))} Os números abaixo podem estar incompletos — fale com o suporte do Retenly.</div>`;
+}
 async function loadMerchantData(mid,opts){
   hydrateMerchantSettings();
   const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
-    sb.from('contacts').select('*').eq('merchant_id',mid).order('last_visit_date',{ascending:true}),
-    sb.from('campaigns').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}),
-    sb.from('sends').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(5000),
-    sb.from('replies').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500),
-    sb.from('appointments').select('*').eq('merchant_id',mid).order('created_at',{ascending:false}).limit(500)
+    fetchAllMerchantRows('contacts',mid,'last_visit_date',true),
+    fetchAllMerchantRows('campaigns',mid,'created_at',false),
+    fetchAllMerchantRows('sends',mid,'created_at',false),
+    fetchAllMerchantRows('replies',mid,'created_at',false),
+    fetchAllMerchantRows('appointments',mid,'created_at',false)
   ]);
+  state.loadWarnings=[['clientes',contacts],['campanhas',campaigns],['envios',sends],['respostas',replies],['comandas',appointments]]
+    .filter(([,r])=>r.truncated).map(([label])=>`Carreguei só os primeiros ${LOAD_MAX_ROWS} registros de ${label}.`);
   state.contacts=applyLocalPetNames(contacts.data||[]);
   const optoutDupes=applyPersonOptout(state.contacts);
   if(optoutDupes.length&&!(typeof isPreviewing==='function'&&isPreviewing())){
@@ -2176,12 +2202,14 @@ async function loadMerchantData(mid,opts){
   // Histórico de serviços (migração 006): se a tabela ainda não existir,
   // o painel de retornos usa contacts/appointments e nada quebra.
   try{
-    const history=await sb.from('service_history').select('*').eq('merchant_id',mid).order('performed_at',{ascending:false}).limit(500);
+    const history=await fetchAllMerchantRows('service_history',mid,'performed_at',false);
+    if(history.truncated)state.loadWarnings.push(`Carreguei só os primeiros ${LOAD_MAX_ROWS} registros de histórico de serviços.`);
     state.serviceHistory=history.error?[]:(history.data||[]);
     state.serviceHistoryAvailable=!history.error;
   }catch(e){ state.serviceHistory=[]; state.serviceHistoryAvailable=false; }
   try{
-    const items=await sb.from('appointment_items').select('*').eq('merchant_id',mid).order('created_at',{ascending:true}).limit(2000);
+    const items=await fetchAllMerchantRows('appointment_items',mid,'created_at',true);
+    if(items.truncated)state.loadWarnings.push(`Carreguei só os primeiros ${LOAD_MAX_ROWS} itens de comanda.`);
     state.appointmentItems=items.error?[]:(items.data||[]);
   }catch(e){ state.appointmentItems=[]; }
   if(typeof knownReplySignatures!=='undefined')state.replies.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
@@ -2284,9 +2312,10 @@ function funnelMetrics(){
   const attendedRows=state.appointments.filter(a=>isClosedAppointment(a));
   // Gavetas da receita: concluídas se dividem sem sobra — com valor na
   // recuperada, serviço com valor, ou fechada sem valor.
-  const closedRecoveredValue=attendedRows.filter(a=>!isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0).length;
+  const closedPendingValue=attendedRows.filter(a=>!isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0&&['pendente','nao_atribuida'].includes(String(a.attribution_status||'').toLowerCase())).length;
+  const closedRecoveredValue=attendedRows.filter(a=>!isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0).length-closedPendingValue;
   const closedServiceValue=attendedRows.filter(a=>isServiceRegistrationAppointment(a)&&Number(a.revenue_cents||0)>0).length;
-  const closedZeroValue=attendedRows.length-closedRecoveredValue-closedServiceValue;
+  const closedZeroValue=attendedRows.length-closedRecoveredValue-closedPendingValue-closedServiceValue;
   const sentPeople=new Set(sentRows.map(x=>personOf(x.contact_id)).filter(Boolean));
   const linkedReplyRows=state.replies.filter(r=>sentPeople.has(personOf(r.contact_id)));
   return {
@@ -2312,6 +2341,7 @@ function funnelMetrics(){
     attendedClients:act?act.attendedClients:uniq(attendedRows),
     attendedTotal:attendedRows.length,
     closedRecoveredValue,
+    closedPendingValue,
     closedServiceValue,
     closedZeroValue,
     sales:rev.recoveredCount,
@@ -2340,7 +2370,7 @@ function recoveredWithoutValueEntries(){
       const zero=(state.appointments||[])
         .filter(a=>a.contact_id===c.id&&isClosedAppointment(a)&&!(Number(a.revenue_cents||0)>0))
         .sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0]||null;
-      return {contact:c,appointment:zero,destination:zero&&isServiceRegistrationAppointment(zero)?'Receita de serviços':'Receita recuperada'};
+      return {contact:c,appointment:zero,destination:revenueDestinationLabel(zero?{...zero,...attributionFields(zero.origin||(zero.reply_id?'resposta':'registro_manual'),c.id,null)}:{attribution_status:'pendente'})};
     });
 }
 function recoveredWithoutValueHtml(){
@@ -2355,8 +2385,8 @@ async function saveRecoveredValue(contactId,appointmentId){
   const parsed=parseScheduledBudgetCents(input?.value||'');
   if(!parsed.valid||parsed.cents<=0){if(input){input.setAttribute('aria-invalid','true');input.focus();}return notify('Informe o valor da venda, ex.: 45,00.');}
   const appointment=(state.appointments||[]).find(a=>a.id===appointmentId);
-  const destination=appointment&&isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
   const contact=(state.contacts||[]).find(c=>String(c.id)===String(contactId));
+  const destination=revenueDestinationLabel({...(appointment||{service_name:'Retorno Retenly'}),status:'atendido',...attributionFields(appointment?.origin||(appointment?.reply_id?'resposta':'registro_manual'),contactId,null)});
   const reviewSourceKey=appointment?'appointment:'+appointment.id:'recovered:'+contactId+':'+scheduledTodayKey();
   if(appointment&&String(appointment.id).startsWith('local-')){
     appointment.revenue_cents=parsed.cents;Object.assign(appointment,attributionFields(appointment.origin||(appointment.reply_id?'resposta':'registro_manual'),contactId,null));
@@ -2837,7 +2867,13 @@ function registrationSource(c){
 // Cadastro duplicado (ex.: contato criado pelo webhook + cadastro
 // original, mesmo telefone): fato novo em um vale para o outro, senão a
 // receita sobe num cadastro e o selo "perdido" continua no outro.
-function phoneKeyOf(c){let d=digits(c?.phone);if(d.length>11&&d.startsWith('55'))d=d.slice(2);if(d.length===11&&d[2]==='9')d=d.slice(0,2)+d.slice(3);return d.length>=10?d:'';}
+function phoneKeyOf(c){
+  const full=personPhoneKey(c?.phone); if(full)return full;
+  if(!isShortPhone(c?.phone))return '';
+  const tail=phoneTailOf(c); if(!tail)return '';
+  const matches=new Set((state.contacts||[]).map(x=>personPhoneKey(x.phone)).filter(k=>k&&phoneTailOf({phone:k})===tail));
+  return matches.size===1?[...matches][0]:'local:'+tail;
+}
 // Telefone sem DDD (8/9 dígitos) não gera chave completa: liga com o
 // cadastro completo pelos últimos 8 dígitos, senão o selo "perdido" do
 // duplicado sem DDD nunca enxerga a comanda fechada no outro cadastro.
@@ -3003,9 +3039,18 @@ function isMissingColumnError(error){return /last_visit_quality|registration_sou
 // Fonte única 1A: origem + atribuição com evidência e janela de 30 dias
 // (assets/service-cycles.js). Banco sem a migração 019: o fallback de
 // coluna ausente grava sem os campos novos e nada quebra.
+// Gaveta certa no aviso: pendente de evidência NÃO entrou na Receita
+// recuperada (Painel mostra R$ 0 nela) — o aviso precisa dizer isso.
+function revenueDestinationLabel(appointment){
+  if(!appointment)return 'Receita recuperada';
+  if(isServiceRegistrationAppointment({...appointment,status:'atendido'}))return 'Receita de serviços';
+  const st=String(appointment.attribution_status||'').toLowerCase();
+  if(st==='pendente'||st==='nao_atribuida')return 'Receita pendente de evidência (fora da recuperada até haver envio na janela de 30 dias)';
+  return 'Receita recuperada';
+}
 function attributionFields(origin,contactId,reply,at){
   const lib=window.RetenlyServiceCycles;
-  if(lib&&lib.attributionDecision)return lib.attributionDecision({origin,contactId,reply:reply||null,replyId:reply?.id||null,sends:state.sends||[],at:at||new Date().toISOString()});
+  if(lib&&lib.attributionDecision)return lib.attributionDecision({origin,contactId,reply:reply||null,replyId:reply?.id||null,sends:state.sends||[],contacts:state.contacts||[],at:at||new Date().toISOString()});
   return {origin,attribution_status:origin==='registro_servico'?'nao_atribuida':'pendente',attribution_window_days:30,attribution_decided_at:at||new Date().toISOString(),attribution_send_id:null,attribution_evidence:null};
 }
 function stripAttributionFields(row){const clean={...row};['origin','attribution_status','attribution_send_id','attribution_evidence','attribution_window_days','attribution_decided_at'].forEach(k=>delete clean[k]);return clean;}
@@ -3138,7 +3183,7 @@ function dashboardView(m){
   const needReturn=homeReturnRows();
   const next=homeNextStep(hot,needReturn);
   const visible=needReturn.slice(0,5);
-  return `<div class="home-head"><h2>Olá! 👋</h2><button type="button" class="home-next" onclick="${next.action}">${next.label}</button></div>
+  return `${loadWarningHtml()}<div class="home-head"><h2>Olá! 👋</h2><button type="button" class="home-next" onclick="${next.action}">${next.label}</button></div>
   <div class="home-metrics">
     ${metricCard('🔥 Esperando resposta',waiting.length,'home-metric')}${metricCard('Precisam voltar',needReturn.length,'home-metric')}${metricCard('Receita recuperada',money(m.revenue),'home-metric')}${metricCard('Receita de serviços',money(m.serviceRevenue||0),'home-metric')}
   </div>
@@ -6763,7 +6808,7 @@ async function confirmAppointment(e){
   state.pendingAppointment=null;suggestionDraft=null;
   await loadMerchantData(state.merchant.id);state.tab='resultados';render();
   notify((closed
-    ?(parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na Receita recuperada.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')
+    ?(parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${revenueDestinationLabel(row)}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')
     :'Horário/pedido confirmado. O valor é previsto — a receita entra ao fechar a comanda em Resultados.'+(pixDepositHintText(row.revenue_cents)?' '+pixDepositHintText(row.revenue_cents):''))+recoveredMarkWarning(mark));
 }
 let appointmentListState={query:'',status:'todos',limit:10};
@@ -6774,7 +6819,7 @@ function appointmentResultsHtml(){
   const filtered=state.appointments.filter(a=>{const c=byId[a.contact_id]||{};return (appointmentListState.status==='todos'||String(a.status||'').toLowerCase()===appointmentListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),a.status,a.service_name].join(' '));});
   const visible=filtered.slice(0,appointmentListState.limit);
   const rows=visible.map(a=>{const st=String(a.status||'').toLowerCase();const closed=isClosedAppointment(a);const service=isServiceRegistrationAppointment(a);const closing=String(state.closingAppointmentId||'')===String(a.id);
-    const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
+    const valueLabel=closed?(service?'receita de serviços':(['pendente','nao_atribuida'].includes(String(a.attribution_status||'').toLowerCase())?'receita pendente de evidência':'receita recuperada')):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
     const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
     const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px">${appointmentItemsEditorHtml(appointmentItemsFor(a.id).length?appointmentItemsFor(a.id):[{name:a.service_name||'Serviço',category:'servico',quantity:1,unit_value_cents:a.revenue_cents}],'close_item')}<label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}" oninput="this.dataset.manualTotal='1'"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
     return `<div class="compact-row" id="appointment-${esc(a.id)}"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${appointmentItemsSummaryHtml(a)}${closeForm}${reviewPanelHtml(a,byId[a.contact_id])}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button type="button" class="secondary" aria-expanded="${reviewPanelState&&String(reviewPanelState.appointmentId)===String(a.id)?'true':'false'}" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
@@ -6792,9 +6837,10 @@ function funnelHtml(m){
     ['Objeções e motivos (clientes únicos)',f.objections,'Não agora, agradecimento/recusa ou motivo — sem repetir quem já conta como interessado.',pct(f.objections,f.repliesClients)],
     ['Outras respostas (clientes únicos)',f.otherReplyClients||0,'Preço, dúvida, saudação, áudio e demais — fecham a conta de quem respondeu.',pct(f.otherReplyClients||0,f.repliesClients)],
     ['Agendamentos/pedidos em aberto (comandas)',f.appointments,(f.appointmentsClients||0)+' cliente(s) único(s) · só abertos/confirmados ainda por acontecer.',pct(f.appointmentsClients,f.interested)],
-    ['Atendimentos concluídos (comandas)',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · só comandas fechadas: '+(f.closedRecoveredValue||0)+' com valor na recuperada + '+(f.closedServiceValue||0)+' serviço com valor + '+(f.closedZeroValue||0)+' sem valor.',(f.appointments+f.attended)?Math.round(f.attended/(f.appointments+f.attended)*100)+'% das comandas':'—'],
+    ['Atendimentos concluídos (comandas)',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · só comandas fechadas: '+(f.closedRecoveredValue||0)+' com valor na recuperada + '+(f.closedPendingValue||0)+' pendente de evidência + '+(f.closedServiceValue||0)+' serviço com valor + '+(f.closedZeroValue||0)+' sem valor.',(f.appointments+f.attended)?Math.round(f.attended/(f.appointments+f.attended)*100)+'% das comandas':'—'],
     ['Vendas confirmadas (comandas)',f.sales,'Fechada com valor maior que zero fora do registro de serviço.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
     ['Receita recuperada',money(f.revenue),'Gaveta 1: só vendas confirmadas acima (quem voltou pela chamada).',''],
+    ['Receita pendente de evidência',money(revenueMetricsAll().unassignedRevenue||0),'Comanda fechada sem envio na janela de 30 dias — fora da recuperada até haver evidência.',''],
     ['Receita de serviços',money(f.serviceRevenue||0),'Gaveta 2: '+(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado, fora do funil da campanha — não infla o retorno e não mistura com a recuperada.',''],
     ['Pedidos SAIR (clientes únicos)',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sentClients)]
   ];
@@ -6835,9 +6881,9 @@ function reportSummaryText(r){
 
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
-  const summary=`Retenly — ${state.merchant.business_name}\n${f.periodLabel||''}\nSelecionados (clientes únicos): ${f.selected}\nEnviados (eventos): ${f.sent} (${f.sentClients||0} cliente(s) único(s))\nRespostas (eventos): ${f.replies} (${f.repliesClients||0} cliente(s) único(s), ${f.linkedReplyClients||0} ligado(s) a envio${f.unlinkedReplies?`, ${f.unlinkedReplies} sem envio ligado fora da taxa`:''}) · taxa ${f.responseRate||0}% dos clientes que receberam\nInteressados (clientes únicos): ${f.interested}\nObjeções/motivos (clientes únicos, sem repetir interessado): ${f.objections}\nOutras respostas (clientes únicos): ${f.otherReplyClients||0}\nAgendamentos em aberto (comandas): ${f.appointments}\nAtendimentos concluídos (comandas): ${f.attended} (${f.closedRecoveredValue||0} com valor na recuperada + ${f.closedServiceValue||0} serviço com valor + ${f.closedZeroValue||0} sem valor)\nVendas confirmadas (comandas): ${f.sales}\nReceita recuperada (gaveta da campanha): ${money(f.revenue)}\nReceita de serviços realizados (gaveta separada): ${money(f.serviceRevenue||0)}\nSAIR (clientes únicos): ${f.optout}`+reportSummaryText(commercialReportNow());
+  const summary=`Retenly — ${state.merchant.business_name}\n${f.periodLabel||''}\nSelecionados (clientes únicos): ${f.selected}\nEnviados (eventos): ${f.sent} (${f.sentClients||0} cliente(s) único(s))\nRespostas (eventos): ${f.replies} (${f.repliesClients||0} cliente(s) único(s), ${f.linkedReplyClients||0} ligado(s) a envio${f.unlinkedReplies?`, ${f.unlinkedReplies} sem envio ligado fora da taxa`:''}) · taxa ${f.responseRate||0}% dos clientes que receberam\nInteressados (clientes únicos): ${f.interested}\nObjeções/motivos (clientes únicos, sem repetir interessado): ${f.objections}\nOutras respostas (clientes únicos): ${f.otherReplyClients||0}\nAgendamentos em aberto (comandas): ${f.appointments}\nAtendimentos concluídos (comandas): ${f.attended} (${f.closedRecoveredValue||0} com valor na recuperada + ${f.closedPendingValue||0} pendente de evidência + ${f.closedServiceValue||0} serviço com valor + ${f.closedZeroValue||0} sem valor)\nVendas confirmadas (comandas): ${f.sales}\nReceita recuperada (gaveta da campanha): ${money(f.revenue)}\nReceita de serviços realizados (gaveta separada): ${money(f.serviceRevenue||0)}\nReceita pendente de evidência: ${money(revenueMetricsAll().unassignedRevenue||0)}\nSAIR (clientes únicos): ${f.optout}`+reportSummaryText(commercialReportNow());
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
-  return `<div class="grid">${metricCard('Taxa de resposta (clientes)',(f.responseRate||0)+'%')}${metricCard('Agendamentos em aberto',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
+  return `${loadWarningHtml()}<div class="grid">${metricCard('Taxa de resposta (clientes)',(f.responseRate||0)+'%')}${metricCard('Agendamentos em aberto',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
   ${reportHtml()}
   ${recoveredWithoutValueHtml()}
@@ -6872,8 +6918,7 @@ async function closeAppointment(e,id){
   // preço 0 não zera a comanda. Itens detalham, não sobrescrevem o total.
   if(errEl)errEl.textContent='';
   const now=new Date().toISOString();
-  const destination=isServiceRegistrationAppointment({...appointment,status:'atendido'})?'Receita de serviços':'Receita recuperada';
-  const patch={status:'atendido',revenue_cents:parsed.cents,completed_at:now,sale_confirmed_at:parsed.cents>0?now:null,attribution_source:appointment.reply_id?'resposta_registrada':'registro_manual',...attributionFields(appointment.origin||(appointment.reply_id?'resposta':(isServiceRegistrationAppointment({...appointment,status:'atendido'})?'registro_servico':'registro_manual')),appointment.contact_id,(state.replies||[]).find(r=>String(r.id)===String(appointment.reply_id||''))||null,now)};
+  const patch={status:'atendido',revenue_cents:parsed.cents,completed_at:appointment.completed_at||now,sale_confirmed_at:parsed.cents>0?(appointment.sale_confirmed_at||now):null,attribution_source:appointment.reply_id?'resposta_registrada':'registro_manual',...attributionFields(appointment.origin||(appointment.reply_id?'resposta':(isServiceRegistrationAppointment({...appointment,status:'atendido'})?'registro_servico':'registro_manual')),appointment.contact_id,(state.replies||[]).find(r=>String(r.id)===String(appointment.reply_id||''))||null,now)};
   let {data,error}=await sb.from('appointments').update(patch).eq('id',id).eq('merchant_id',state.merchant.id).select();
   if(error&&isMissingColumnError(error)){
     ({data,error}=await sb.from('appointments').update({status:'atendido',revenue_cents:parsed.cents}).eq('id',id).eq('merchant_id',state.merchant.id).select());
@@ -6889,7 +6934,7 @@ async function closeAppointment(e,id){
   }
   state.closingAppointmentId=null;
   await loadMerchantData(state.merchant.id);render();
-  notify((parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${destination}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')+reviewNotice+recoveredMarkWarning(mark));
+  notify((parsed.cents>0?`Comanda fechada: ${money(parsed.cents)} entrou na ${revenueDestinationLabel({...appointment,...patch})}.`:'Comanda fechada sem venda. Nenhuma receita foi contada.')+reviewNotice+recoveredMarkWarning(mark));
 }
 async function updateAppointment(id,status){
   if(previewWriteBlocked()) return;

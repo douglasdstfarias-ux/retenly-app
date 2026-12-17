@@ -39,6 +39,7 @@ const {
   subscriptionPlan,
   messageBalance,
   canSendAutomation,
+  closedAppointmentAt,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -843,3 +844,52 @@ assert.deepEqual(
   assert.equal(canSendAutomation({plan_code:'manual'},1),false);
 }
 console.log("service-cycles: todos os testes passaram");
+
+
+// Contagens 8-14 (.30)
+{
+  const contacts=[
+    {id:"c1",name:"Ana",phone:"5581999998888",consent_status:"autorizado"},
+    {id:"c1b",name:"Ana sem DDD",phone:"999998888",consent_status:"autorizado"},
+    {id:"c2",name:"Beto",phone:"5581988887777",consent_status:"autorizado"},
+  ];
+  // 9: comanda manual "Corte" atribuída é recuperada, não serviço.
+  const manual={id:"m1",contact_id:"c1",status:"atendido",service_name:"Corte",revenue_cents:5000,origin:"registro_manual",attribution_status:"atribuida",completed_at:"2026-12-16T10:00:00"};
+  assert.equal(isServiceRegistrationAppointment(manual),false);
+  assert.equal(revenueMetrics([manual],[],[],contacts).recoveredRevenue,5000);
+  assert.equal(revenueMetrics([manual],[],[],contacts).serviceRevenue,0);
+  // 11: serviço no cadastro sem DDD + espelho no completo = uma vez só.
+  const svc={id:"s1",contact_id:"c1b",status:"realizado",service_name:"Corte",revenue_cents:4000,origin:"registro_servico",attribution_status:"nao_atribuida",completed_at:"2026-12-16T10:00:00"};
+  const mirror=[{id:"h1",contact_id:"c1",service_name:"Corte",value_cents:4000,performed_at:"2026-12-16T10:00:00"}];
+  assert.equal(serviceRevenueMetrics([svc],mirror,contacts).revenue,4000);
+  // 10+11: resposta antes do envio não liga; envio no duplicado sem DDD liga.
+  const act=activityMetrics([],[
+    {id:"e1",contact_id:"c1b",status:"enviado",sent_at:"2026-12-10T09:00:00",created_at:"2026-12-10T09:00:00"},
+    {id:"e2",contact_id:"c2",status:"enviado",sent_at:"2026-12-10T09:00:00",created_at:"2026-12-10T09:00:00"},
+  ],[
+    {id:"r1",contact_id:"c1",created_at:"2026-12-10T10:00:00"},
+    {id:"r2",contact_id:"c2",created_at:"2026-12-09T10:00:00"},
+  ],contacts);
+  assert.equal(act.sentClients,2);
+  assert.equal(act.linkedReplyClients,1);
+  assert.equal(act.responseRate,50);
+  // 13: sent_at manda (fila criada 40d antes, enviada há 2d) e duplicado vale.
+  const dec=attributionDecision({origin:"resposta",contactId:"c1",contacts,
+    reply:{id:"r1",contact_id:"c1",created_at:"2026-12-16T10:00:00"},
+    sends:[{id:"e9",contact_id:"c1b",status:"enviado",created_at:"2026-11-06T09:00:00",sent_at:"2026-12-14T09:00:00"}],
+    at:"2026-12-16T10:00:00"});
+  assert.equal(dec.attribution_status,"atribuida");
+  assert.equal(dec.attribution_evidence.sent_at,"2026-12-14T09:00:00");
+  // 12: editar comanda antiga não move a data nem entra no relatório de 7d;
+  // ticket médio mistura só o mesmo universo (75+75)/2=75, não 150.
+  const old={id:"o1",contact_id:"c1",status:"atendido",service_name:"Corte",revenue_cents:7500,origin:"registro_manual",attribution_status:"atribuida",completed_at:"2026-11-01T10:00:00",sale_confirmed_at:"2026-12-16T10:00:00",updated_at:"2026-12-16T10:00:00",created_at:"2026-11-01T09:00:00"};
+  assert.equal(new Date(closedAppointmentAt(old)).toISOString().slice(0,10),"2026-11-01");
+  const rep7=commercialReport({contacts,appointments:[old],sends:[],replies:[],serviceHistory:[],days:7,now:"2026-12-17T12:00:00"});
+  assert.equal(rep7.totalRevenue,0);
+  const repAll=commercialReport({contacts,appointments:[{...old,completed_at:"2026-12-16T10:00:00"}],sends:[],replies:[],
+    serviceHistory:[{id:"h2",contact_id:"c2",service_name:"Barba",value_cents:7500,performed_at:"2026-12-16T11:00:00"}],
+    days:30,now:"2026-12-17T12:00:00"});
+  assert.equal(repAll.totalRevenue,15000);
+  assert.equal(repAll.averageTicketCents,7500);
+  console.log("contagens-8-14-lib: ok");
+}

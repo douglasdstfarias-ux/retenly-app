@@ -676,9 +676,46 @@
     if (d.length === 11 && d.charAt(2) === '9') d = d.slice(0, 2) + d.slice(3);
     return d.length >= 10 ? 'tel:' + d : '';
   }
+  function phoneTailKey(phone) {
+    var d = String(phone || '').replace(/\D/g, '');
+    if (d.length > 11 && d.indexOf('55') === 0) d = d.slice(2);
+    return d.length >= 8 ? d.slice(-8) : '';
+  }
+  function isShortPhone(phone) {
+    var d = String(phone || '').replace(/\D/g, '');
+    if (d.length > 11 && d.indexOf('55') === 0) d = d.slice(2);
+    return d.length >= 8 && d.length <= 9;
+  }
+  // Telefone sem DDD é a mesma pessoa do cadastro completo quando o rabo
+  // de 8 dígitos aponta para UM único número completo. Com dois DDDs
+  // diferentes de mesmo rabo, não funde (pessoas diferentes).
   function personKeyOf(contactId, contacts) {
-    var c = (contacts || []).find(function (x) { return x && String(x.id) === String(contactId); });
-    return (c && phonePersonKey(c.phone)) || ('id:' + String(contactId || ''));
+    var list = contacts || [];
+    var c = list.find(function (x) { return x && String(x.id) === String(contactId); });
+    if (!c) return 'id:' + String(contactId || '');
+    var full = phonePersonKey(c.phone);
+    if (full) return full;
+    var tail = phoneTailKey(c.phone);
+    if (tail && isShortPhone(c.phone)) {
+      var matches = {};
+      list.forEach(function (x) {
+        var k = x && phonePersonKey(x.phone);
+        if (k && phoneTailKey(x.phone) === tail) matches[k] = true;
+      });
+      var keys = Object.keys(matches);
+      if (keys.length === 1) return keys[0];
+      return 'tel-local:' + tail;
+    }
+    return 'id:' + String(contactId || '');
+  }
+  function samePersonPhone(a, b) {
+    var ka = phonePersonKey(a), kb = phonePersonKey(b);
+    if (ka && kb) return ka === kb;
+    if (isShortPhone(a) || isShortPhone(b)) {
+      var ta = phoneTailKey(a), tb = phoneTailKey(b);
+      return Boolean(ta) && ta === tb;
+    }
+    return false;
   }
   function serviceRevenueKey(contactId, serviceName, valueCents) {
     var service = String(serviceName || '').split(' — com ')[0]
@@ -721,6 +758,13 @@
       var updated = a.updated_at ? new Date(a.updated_at).getTime() : 0;
       if (created && updated && updated - created > 60000) stamps.push(a.updated_at);
     }
+    // Carimbo ORIGINAL do fechamento: editar comanda antiga atualiza
+    // updated_at (e às vezes sale_confirmed_at), mas a receita pertence
+    // ao dia em que fechou — não pode pular para o relatório de 7 dias.
+    var closing = [a.completed_at, a.sale_confirmed_at]
+      .map(function (v) { return v ? new Date(v).getTime() : 0; })
+      .filter(function (t) { return t && !isNaN(t); });
+    if (closing.length) return Math.min.apply(null, closing);
     var best = 0;
     stamps.forEach(function (v) {
       var t = v ? new Date(v).getTime() : 0;
@@ -821,15 +865,27 @@
     var anchor = replyAt && !isNaN(replyAt) ? replyAt : at;
     var cutoff = anchor - windowDays * 86400000;
     var contactId = String(input.contactId || (reply && reply.contact_id) || '');
+    // Duplicado é a mesma pessoa: envio gravado no outro cadastro
+    // (com/sem 9, sem DDD) também é evidência.
+    var contacts = input.contacts || [];
+    var person = personKeyOf(contactId, contacts);
+    var samePerson = function (id) {
+      return String(id || '') === contactId
+        || (contacts.length && personKeyOf(id, contacts) === person);
+    };
+    // Data real do envio é sent_at; created_at é quando a fila nasceu
+    // (pode ser dias antes de o comerciante tocar em enviar).
+    var sendAt = function (x) {
+      var t = new Date((x && (x.sent_at || x.responded_at || x.created_at)) || 0).getTime();
+      return t && !isNaN(t) ? t : 0;
+    };
     var send = (input.sends || []).filter(function (x) {
-      if (!x || String(x.contact_id || '') !== contactId) return false;
+      if (!x || !samePerson(x.contact_id)) return false;
       var st = String(x.status || '').toLowerCase();
       if (st && ['enviado', 'respondido'].indexOf(st) < 0) return false;
-      var t = x.created_at ? new Date(x.created_at).getTime() : 0;
-      return t && !isNaN(t) && t <= anchor && t >= cutoff;
-    }).sort(function (a, b) {
-      return new Date(b.created_at).getTime() - new Date(a.created_at).getTime();
-    })[0] || null;
+      var t = sendAt(x);
+      return t && t <= anchor && t >= cutoff;
+    }).sort(function (a, b) { return sendAt(b) - sendAt(a); })[0] || null;
     if (send) {
       base.attribution_status = 'atribuida';
       base.attribution_send_id = send.id || null;
@@ -837,7 +893,7 @@
         type: reply ? 'envio_e_resposta' : 'envio',
         send_id: send.id || null,
         reply_id: reply ? reply.id || null : (input.replyId || null),
-        sent_at: send.created_at || null,
+        sent_at: send.sent_at || send.created_at || null,
         replied_at: reply ? reply.created_at || null : null,
         window_days: windowDays
       };
@@ -855,6 +911,13 @@
   function isServiceRegistrationAppointment(a) {
     if (!a) return false;
     if (appointmentOrigin(a) === 'registro_servico') return isClosedAppointment(a);
+    // Comanda manual/resposta com nome de serviço ("Corte") e venda
+    // atribuída à chamada é receita RECUPERADA, não de serviços: quem
+    // decide é origem/atribuição, não o nome digitado.
+    var origin = appointmentOrigin(a);
+    if (origin && origin !== 'registro_servico') return false;
+    var st = attributionStatus(a);
+    if (st === 'atribuida' || st === 'legado' || st === 'pendente') return false;
     if (a.reply_id) return false;
     if (!isClosedAppointment(a)) return false;
     var service = String(a.service_name || '').split(' — com ')[0]
@@ -963,7 +1026,20 @@
     // sem envio ligado não infla a taxa, e não há teto mascarando
     // divergência — o numerador é subconjunto do denominador.
     var sentPeople = new Set(sentRows.map(personOf).filter(Boolean));
-    var linkedReplyRows = replyRows.filter(function (r) { return sentPeople.has(personOf(r)); });
+    // Ordem importa: resposta ANTES do primeiro envio não foi causada
+    // por ele (espontânea/teste) e não entra na taxa.
+    var firstSendAt = {};
+    sentRows.forEach(function (x) {
+      var person = personOf(x);
+      var t = new Date(x.sent_at || x.responded_at || x.created_at || 0).getTime();
+      if (person && t && !isNaN(t) && (!firstSendAt[person] || t < firstSendAt[person])) firstSendAt[person] = t;
+    });
+    var linkedReplyRows = replyRows.filter(function (r) {
+      var person = personOf(r);
+      if (!sentPeople.has(person)) return false;
+      var replyAt = new Date(r.created_at || 0).getTime();
+      return !replyAt || isNaN(replyAt) || !firstSendAt[person] || replyAt >= firstSendAt[person];
+    });
     var linkedClients = uniqClients(linkedReplyRows);
     var rate = sentPeople.size ? Math.round(linkedClients / sentPeople.size * 100) : 0;
     return {
@@ -974,7 +1050,7 @@
       linkedReplies: linkedReplyRows.length,
       linkedReplyClients: linkedClients,
       unlinkedReplies: replyRows.length - linkedReplyRows.length,
-      unlinkedReplyClients: uniqClients(replyRows.filter(function (r) { return !sentPeople.has(personOf(r)); })),
+      unlinkedReplyClients: uniqClients(replyRows.filter(function (r) { return linkedReplyRows.indexOf(r) < 0; })),
       responseRate: rate,
       appointments: openRows.length,
       appointmentsClients: uniqClients(openRows),
@@ -1031,7 +1107,7 @@
     var key = phonePersonKey(contact.phone) || ('id:' + String(contact.id || ''));
     var ids = {};
     (contacts || []).forEach(function (c) {
-      if (c && (String(c.id) === String(contact.id) || (key.indexOf('tel:') === 0 && phonePersonKey(c.phone) === key))) ids[String(c.id)] = true;
+      if (c && (String(c.id) === String(contact.id) || samePersonPhone(c.phone, contact.phone))) ids[String(c.id)] = true;
     });
     ids[String(contact.id)] = true;
     function norm(v){return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');}
@@ -1323,8 +1399,10 @@
       return !isServiceRegistrationAppointment(a) && Number(a.revenue_cents || 0) > 0
         && attributionStatus(a) === 'legado';
     }).reduce(function (sum, a) { return sum + Number(a.revenue_cents || 0); }, 0);
-    var paidClosed = appts.filter(function (a) { return Number(a.revenue_cents || 0) > 0; });
     var totalRevenue = rev.recoveredRevenue + rev.serviceRevenue + rev.unassignedRevenue;
+    // Ticket médio: numerador e denominador do MESMO universo — todas
+    // as receitas pagas (comanda + histórico + legado), não só comandas.
+    var paidCount = rev.recoveredCount + rev.serviceCount + rev.unassignedCount;
     // Retorno pelo ritmo: uma pessoa, uma contagem (duplicado não repete).
     var rhythm = { em_dia: 0, vencendo: 0, vencido: 0, sem_padrao: 0, sem_historico: 0 };
     var seenPerson = {};
@@ -1357,7 +1435,8 @@
       pendingCount: rev.unassignedCount,
       totalRevenue: totalRevenue,
       closedCount: appts.length,
-      averageTicketCents: paidClosed.length ? Math.round(totalRevenue / paidClosed.length) : 0,
+      averageTicketCents: paidCount ? Math.round(totalRevenue / paidCount) : 0,
+      paidCount: paidCount,
       sent: act.sent, sentClients: act.sentClients,
       replies: act.replies, repliesClients: act.repliesClients,
       responseRate: act.responseRate,
@@ -1455,6 +1534,8 @@
     activityMetrics: activityMetrics,
     isOpenAppointment: isOpenAppointment,
     phonePersonKey: phonePersonKey,
+    personKeyOf: personKeyOf,
+    samePersonPhone: samePersonPhone,
     isWaitingReply: isWaitingReply,
     isBannerReply: isBannerReply,
     waitingReplyMetrics: waitingReplyMetrics,

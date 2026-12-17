@@ -255,7 +255,7 @@ assert.doesNotMatch(index, /parsed\.cents=itemRead\.totalCents/, "item zerado/de
 assert.match(index, /saveAppointmentItems\(data\.id,itemRead\.items\)/, "itens gravam ligados à comanda nova");
 assert.match(index, /saveAppointmentItems\(id,itemRead\.items\)/, "itens gravam ao fechar");
 assert.match(index, /conta uma vez/, "resumo explica receita única");
-assert.match(index, /from\('appointment_items'\)\.select/, "itens carregam com fallback");
+assert.match(index, /fetchAllMerchantRows\('appointment_items'/, "itens carregam paginados com fallback");
 console.log("comanda-multi-itens-022: ok");
 
 // Críticos .29: proteção salva, SAIR da pessoa, franquia servidor, anti-ban.
@@ -278,3 +278,15 @@ assert.match(kapsoSend, /checkAutomationContact/, "kapso-send só autorizado/SAI
 assert.match(kapsoSend, /consumeAutomationMessage/, "kapso-send debita antes de enviar");
 assert.match(kapsoSend, /refundAutomationMessage/, "kapso-send estorna se provedor recusar");
 console.log("criticos-029: ok");
+
+// Contagens 8-14 (.30): pendente avisado, gaveta certa, taxa com ordem,
+// sem DDD, edição sem mover receita, atribuição sent_at/duplicado, tetos.
+assert.match(index, /function revenueDestinationLabel\(appointment\)/, "aviso usa a gaveta certa");
+assert.match(index, /Receita pendente de evidência \(fora da recuperada/, "pendente não é anunciado como recuperada");
+assert.match(index, /closedPendingValue/, "funil separa pendente da recuperada");
+assert.match(index, /completed_at:appointment\.completed_at\|\|now/, "editar comanda preserva carimbo original");
+assert.match(index, /fetchAllMerchantRows\('replies'/, "respostas carregam paginadas, sem teto de 500");
+assert.match(index, /fetchAllMerchantRows\('appointments'/, "comandas carregam paginadas, sem teto de 500");
+assert.match(index, /function loadWarningHtml\(\)/, "teto de carga avisa na tela");
+assert.match(index, /Mescla com o já carregado/, "poll não apaga respostas antigas das contagens");
+console.log("contagens-8-14: ok");

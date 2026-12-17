@@ -18,6 +18,7 @@ const {
   serviceRevenueMetrics,
   isClosedAppointment,
   revenueMetrics,
+  activityMetrics,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -387,5 +388,32 @@ assert.deepEqual(
   ),
   { recoveredRevenue: 16500, recoveredCount: 2, attendedCount: 1, serviceRevenue: 3000, serviceCount: 1 },
 );
+
+// ---- Métricas do print do Bio (17/12): registros reais -------------------
+// Antes: fechar a comanda tirava ela de Agendamentos (0), Atendidos contava
+// cliente único (fechar várias do mesmo não mexia) e a taxa usava clientes
+// únicos (dezenas de respostas do mesmo número = 5%).
+{
+  const sends = Array.from({ length: 20 }, (_, i) => ({ contact_id: "c" + i, status: "enviado" }));
+  const replies = Array.from({ length: 49 }, () => ({ contact_id: "teste" }));
+  const appts = [
+    { contact_id: "teste", service_name: "Retorno Retenly", status: "atendido", revenue_cents: 3000, reply_id: "r1" },
+    { contact_id: "teste", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000, sale_confirmed_at: "2026-12-17T10:00:00Z" },
+    { contact_id: "teste", service_name: "Corte", status: "realizado", revenue_cents: 3000 },
+    { contact_id: "c2", service_name: "Retorno Retenly", status: "confirmado", revenue_cents: 3000 },
+    { contact_id: "c3", service_name: "Retorno Retenly", status: "cancelado", revenue_cents: 3000 },
+  ];
+  const act = activityMetrics(appts, sends, replies);
+  assert.equal(act.appointments, 4); // fechadas + confirmada, sem a cancelada
+  assert.equal(act.attended, 3); // comandas fechadas, mesmo sendo 1 cliente
+  assert.equal(act.attendedClients, 1);
+  assert.equal(act.sent, 20);
+  assert.equal(act.replies, 49);
+  assert.equal(act.responseRate, 100); // 49/20, teto de 100%
+  // Caso normal: 3 respostas reais em 10 envios reais = 30%.
+  assert.equal(activityMetrics([], Array.from({length:10},(_,i)=>({contact_id:"c"+i,status:"respondido"})), [{contact_id:"c1"},{contact_id:"c1"},{contact_id:"c2"}]).responseRate, 30);
+  // Sem envio, taxa zero (sem dividir por zero).
+  assert.equal(activityMetrics([], [], [{ contact_id: "c1" }]).responseRate, 0);
+}
 
 console.log("service-cycles: todos os testes passaram");

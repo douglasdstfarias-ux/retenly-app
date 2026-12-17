@@ -283,14 +283,14 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-done{font-weight:900;color:#c8f169}
 </style>
 <script src="assets/supabase.js"></script>
-<script src="assets/service-cycles.js?v=20261217.1"></script>
+<script src="assets/service-cycles.js?v=20261217.2"></script>
 <script src="assets/version-check.js?v=20261216-fila-flutuante"></script>
 <script src="assets/anti-ban.js?v=20261216-protecao-numero"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.1";
+window.RETENLY_VERSION = "20261217.2";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -2093,8 +2093,8 @@ function metrics(){
     sent:funnel.sent,
     replies:state.replies.length,
     quero:state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar').length,
-    appointments:state.appointments.filter(a=>!['cancelado'].includes(String(a.status||'').toLowerCase())&&!isClosedAppointment(a)).length,
-    attended:state.appointments.filter(a=>isClosedAppointment(a)&&!isServiceRegistrationAppointment(a)).length,
+    appointments:funnel.appointments,
+    attended:funnel.attended,
     optout:state.contacts.filter(c=>c.consent_status==='optout').length,
     revenue:funnel.revenue,
     serviceRevenue:service.revenue,
@@ -2112,24 +2112,33 @@ function confirmedSales(){
 function funnelMetrics(){
   const uniq=(rows,key='contact_id')=>new Set(rows.map(x=>x[key]).filter(Boolean)).size;
   const selected=uniq(state.sends);
-  const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
   const interestedRows=state.replies.filter(r=>effectiveReplyIntent(r)==='quer_agendar');
   const objectionRows=state.replies.filter(r=>['motivo','agradecimento','nao_agora'].includes(effectiveReplyIntent(r))||hasReplyMotivo(r.raw_text));
-  const appointmentRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado'&&!isClosedAppointment(a));
-  const attendedRows=state.appointments.filter(a=>isClosedAppointment(a)&&!isServiceRegistrationAppointment(a));
-  const sales=confirmedSales();
   const rev=revenueMetricsAll();
   const service={revenue:rev.serviceRevenue,count:rev.serviceCount};
+  // Conta única (assets/service-cycles.js): registros reais, não clientes
+  // únicos. Comanda fechada continua em Agendamentos/pedidos e entra em
+  // Atendidos; taxa = respostas reais / envios reais.
+  const lib=window.RetenlyServiceCycles;
+  const act=lib&&lib.activityMetrics?lib.activityMetrics(state.appointments||[],state.sends||[],state.replies||[]):null;
+  const sentRows=state.sends.filter(x=>['enviado','respondido'].includes(String(x.status||'').toLowerCase()));
+  const appointmentRows=state.appointments.filter(a=>String(a.status||'').toLowerCase()!=='cancelado');
+  const attendedRows=state.appointments.filter(a=>isClosedAppointment(a));
   return {
     selected,
-    sent:uniq(sentRows),
-    replies:uniq(state.replies),
+    sent:act?act.sent:sentRows.length,
+    sentClients:act?act.sentClients:uniq(sentRows),
+    replies:act?act.replies:state.replies.length,
+    repliesClients:act?act.repliesClients:uniq(state.replies),
     repliesTotal:state.replies.length,
+    responseRate:act?act.responseRate:(sentRows.length?Math.min(100,Math.round(state.replies.length/sentRows.length*100)):0),
     interested:uniq(interestedRows),
     objections:uniq(objectionRows),
-    appointments:uniq(appointmentRows),
+    appointments:act?act.appointments:appointmentRows.length,
+    appointmentsClients:act?act.appointmentsClients:uniq(appointmentRows),
     appointmentsTotal:appointmentRows.length,
-    attended:uniq(attendedRows),
+    attended:act?act.attended:attendedRows.length,
+    attendedClients:act?act.attendedClients:uniq(attendedRows),
     attendedTotal:attendedRows.length,
     sales:rev.recoveredCount,
     revenue:rev.recoveredRevenue,
@@ -5949,19 +5958,19 @@ function appointmentResultsHtml(){
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
 function funnelHtml(m){
   const f=m.funnel||funnelMetrics();
-  const pct=(a,b)=>b?Math.round(a/b*100)+'% da etapa anterior':'—';
+  const pct=(a,b)=>b?Math.min(100,Math.round(a/b*100))+'% da etapa anterior':'—';
   const rows=[
     ['Clientes selecionados',f.selected,'Entraram em alguma fila de campanha (clientes únicos).',''],
-    ['Mensagens enviadas',f.sent,'Marcadas como enviadas/respondidas pelo comerciante.',pct(f.sent,f.selected)],
-    ['Respostas recebidas',f.replies,f.repliesTotal+' resposta(s) registrada(s), contando clientes únicos aqui.',pct(f.replies,f.sent)],
-    ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.replies)],
-    ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.replies)],
-    ['Agendamentos/pedidos',f.appointments,f.appointmentsTotal+' registro(s), contando clientes únicos aqui.',pct(f.appointments,f.interested)],
-    ['Atendimentos concluídos',f.attended,f.attendedTotal+' comanda(s)/atendimento(s) fechado(s).',pct(f.attended,f.appointments)],
+    ['Mensagens enviadas',f.sent,(f.sentClients||0)+' cliente(s) único(s) · envios reais marcados pelo comerciante.',pct(f.sentClients,f.selected)],
+    ['Respostas recebidas',f.replies,(f.repliesClients||0)+' cliente(s) único(s) · respostas reais registradas.',(f.responseRate||0)+'% dos envios'],
+    ['Interessados',f.interested,'Responderam QUERO/sim ou equivalente de interesse.',pct(f.interested,f.repliesClients)],
+    ['Objeções e motivos',f.objections,'Não agora, agradecimento/recusa ou motivo/objeção registrados.',pct(f.objections,f.repliesClients)],
+    ['Agendamentos/pedidos',f.appointments,(f.appointmentsClients||0)+' cliente(s) único(s) · inclui confirmados e comandas fechadas.',pct(f.appointmentsClients,f.interested)],
+    ['Atendimentos concluídos',f.attended,(f.attendedClients||0)+' cliente(s) único(s) · comandas fechadas.',pct(f.attended,f.appointments)],
     ['Vendas confirmadas',f.sales,'Atendimento/venda confirmado com valor maior que zero.'+(recoveredWithoutValueEntries().length?` ${recoveredWithoutValueEntries().length} recuperado(s) sem valor registrado abaixo — não entram na receita até registrar.` : ''),pct(f.sales,f.attended)],
     ['Receita recuperada',money(f.revenue),'Soma só das vendas confirmadas acima (quem voltou pela chamada).',''],
     ['Receita de serviços',money(f.serviceRevenue||0),(f.serviceCount||0)+' serviço(s) realizado(s) com valor registrado. Entra na receita, mas fora do funil da campanha: serviço antigo/retroativo não infla o retorno.',''],
-    ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sent)]
+    ['Pedidos SAIR',f.optout,f.optoutTotal+' contato(s) em opt-out na base.',pct(f.optout,f.sentClients)]
   ];
   return `<div class="card" style="margin-top:16px"><h2>Funil real da recuperação</h2>
   <div class="funnel">${rows.map(([label,value,text,rate])=>`<div class="funnel-row"><div><strong>${esc(label)}</strong><small>${esc(text)}</small></div><div class="funnel-value">${esc(value)}${rate?`<span class="funnel-rate">${esc(rate)}</span>`:''}</div></div>`).join('')}</div>
@@ -5969,9 +5978,9 @@ function funnelHtml(m){
 }
 function resultsView(m){
   const f=m.funnel||funnelMetrics();
-  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent}\nRespostas: ${f.replies} cliente(s) (${f.repliesTotal} registro(s))\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos/pedidos: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nReceita de serviços realizados: ${money(f.serviceRevenue||0)}\nSAIR: ${f.optout}`;
+  const summary=`Retenly — ${state.merchant.business_name}\nSelecionados: ${f.selected}\nEnviados: ${f.sent} (${f.sentClients||0} cliente(s))\nRespostas: ${f.replies} (${f.repliesClients||0} cliente(s)) · taxa ${f.responseRate||0}%\nInteressados: ${f.interested}\nObjeções/motivos: ${f.objections}\nAgendamentos/pedidos: ${f.appointments}\nAtendimentos concluídos: ${f.attended}\nVendas confirmadas: ${f.sales}\nReceita recuperada confirmada: ${money(f.revenue)}\nReceita de serviços realizados: ${money(f.serviceRevenue||0)}\nSAIR: ${f.optout}`;
   const statuses=['todos',...new Set(state.appointments.map(a=>String(a.status||'agendado').toLowerCase()))];
-  return `<div class="grid">${metricCard('Taxa de resposta',f.sent?Math.round(f.replies/f.sent*100)+'%':'0%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
+  return `<div class="grid">${metricCard('Taxa de resposta',(f.responseRate||0)+'%')}${metricCard('Agendamentos/pedidos',f.appointments)}${metricCard('Atendidos',f.attended)}${metricCard('Receita recuperada',money(f.revenue))}${metricCard('Receita de serviços',money(f.serviceRevenue||0))}</div>
   ${funnelHtml(m)}
   ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>

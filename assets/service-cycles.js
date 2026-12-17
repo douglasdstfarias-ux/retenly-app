@@ -719,6 +719,40 @@
   }
 
 
+  // Conta única Painel x Resultados das três métricas do print do Bio
+  // (17/12): registros reais, não clientes únicos. Fechar a comanda não
+  // pode tirar ela de Agendamentos/pedidos (antes: só abertos, fechou ->
+  // 0), Atendidos conta comandas fechadas (antes: cliente único, fechar
+  // várias do mesmo cliente não mexia), e a taxa de resposta é respostas
+  // reais / envios reais (antes: clientes únicos dos dois lados, dezenas
+  // de respostas do mesmo número viravam 5%).
+  function activityMetrics(appointments, sends, replies) {
+    var appts = appointments || [];
+    var uniqClients = function (rows) {
+      return new Set(rows.map(function (x) { return x && x.contact_id; }).filter(Boolean)).size;
+    };
+    var sentRows = (sends || []).filter(function (x) {
+      return ['enviado', 'respondido'].indexOf(String((x && x.status) || '').toLowerCase()) >= 0;
+    });
+    var replyRows = replies || [];
+    var appointmentRows = appts.filter(function (a) {
+      return String((a && a.status) || '').toLowerCase() !== 'cancelado';
+    });
+    var attendedRows = appts.filter(function (a) { return isClosedAppointment(a); });
+    var rate = sentRows.length ? Math.round(replyRows.length / sentRows.length * 100) : 0;
+    return {
+      sent: sentRows.length,
+      sentClients: uniqClients(sentRows),
+      replies: replyRows.length,
+      repliesClients: uniqClients(replyRows),
+      responseRate: Math.min(100, rate),
+      appointments: appointmentRows.length,
+      appointmentsClients: uniqClients(appointmentRows),
+      attended: attendedRows.length,
+      attendedClients: uniqClients(attendedRows)
+    };
+  }
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -744,7 +778,8 @@
     isClosedAppointment: isClosedAppointment,
     isServiceRegistrationAppointment: isServiceRegistrationAppointment,
     serviceRevenueMetrics: serviceRevenueMetrics,
-    revenueMetrics: revenueMetrics
+    revenueMetrics: revenueMetrics,
+    activityMetrics: activityMetrics
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

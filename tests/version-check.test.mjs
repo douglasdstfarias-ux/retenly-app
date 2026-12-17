@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 
 const require = createRequire(import.meta.url);
-const { isNewerVersion, updateUrl, versionJsonUrl } = require("../assets/version-check.js");
+const { isNewerVersion, updateUrl, versionJsonUrl, isEditableField, shouldAutoReload, CHECK_MS, RETRY_MS } = require("../assets/version-check.js");
 
 // Só avisa quando a publicada é realmente mais nova
 assert.equal(isNewerVersion("20261216.1", "20261216.2"), true);
@@ -92,3 +92,31 @@ assert.ok(clsSrc[0].indexOf("recentActive||recentReply") < clsSrc[0].indexOf("ex
 assert.match(index, /hasRecentActiveAppointment/);
 assert.match(index, /hasRecentReplyEngagement/);
 console.log("perdido-x-fato-novo: ok");
+
+// Atualização automática segura (Bio 17/12: cache velho no celular do
+// cliente não pode existir; banner esperando toque não basta).
+assert.equal(
+  updateUrl("https://retenly.com.br/?merchant=abc#termos", "20261217.6", 999),
+  "https://retenly.com.br/?merchant=abc&v=20261217.6&r=999#termos"
+);
+assert.equal(shouldAutoReload({}), true);
+assert.equal(shouldAutoReload({ focusedEditable: true }), false);
+assert.equal(shouldAutoReload({ dirtyFields: 1 }), false);
+assert.equal(shouldAutoReload({ dialogOpen: true }), false);
+assert.equal(shouldAutoReload({ attemptedRecently: true }), false);
+assert.equal(isEditableField({ tagName: "TEXTAREA" }), true);
+assert.equal(isEditableField({ tagName: "INPUT", type: "text" }), true);
+assert.equal(isEditableField({ tagName: "INPUT", type: "checkbox" }), false);
+assert.equal(isEditableField({ tagName: "BUTTON" }), false);
+assert.equal(isEditableField(null), false);
+assert.ok(CHECK_MS <= 60 * 1000, "conferência de versão frequente");
+assert.ok(RETRY_MS <= 15 * 1000, "adiada por digitação retesta logo");
+// Todos os assets locais levam ?v=<versão publicada>: nada de asset velho.
+for (const asset of ["assets/supabase.js", "assets/service-cycles.js", "assets/version-check.js", "assets/anti-ban.js"]) {
+  assert.ok(index.includes(`${asset}?v=${published.version}`), `${asset} sem cache-busting da versão`);
+}
+assert.ok(index.includes(`sw.js?v=${published.version}`), "sw.js sem cache-busting da versão");
+const vc = readFileSync(new URL("../assets/version-check.js", import.meta.url), "utf8");
+assert.doesNotMatch(vc, /Agora não/, "sem botão de adiar para sempre");
+assert.match(vc, /data-retenly-dirty/, "digitação adia a recarga");
+console.log("auto-update-segura: ok");

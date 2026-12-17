@@ -21,7 +21,7 @@ assert.match(read("supabase/functions/push-notify/index.ts"), /url:/);
 
 // Front: registra SW, pede permissão só no botão, grava inscrição
 const index = read("index.html");
-assert.match(index, /navigator\.serviceWorker\.register\('sw\.js'\)/);
+assert.match(index, /navigator\.serviceWorker\.register\('sw\.js\?v=[^']+'\)/);
 assert.match(index, /function enablePushNotifications/);
 assert.match(index, /pushManager\.subscribe/);
 assert.match(index, /from\('push_subscriptions'\)\.upsert/);

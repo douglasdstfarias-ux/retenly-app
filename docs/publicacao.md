@@ -19,12 +19,14 @@ selecionava no toque, tela antiga em cache). Não repetir.
 1. **Subir a versão nos dois lugares, iguais:**
    - `window.RETENLY_VERSION` no `index.html`
    - `version.json` na raiz
-   Formato `AAAAMMDD.N` (ex.: `20261216.2`). É isso que faz o celular de
-   quem já está com o app aberto mostrar "Tem uma versão nova do
-   Retenly" com botão de atualizar — sem ninguém precisar limpar cache
-   nem fechar e reabrir na mão.
-2. Se mexer em arquivo de `assets/`, trocar o `?v=` do `<script>` dele no
-   `index.html`.
+   Formato `AAAAMMDD.N` (ex.: `20261216.2`). O app aberto confere a
+   cada 60s (e ao voltar/focar) e recarrega SOZINHO na versão nova —
+   banner esperando toque não basta, cache velho no celular do cliente
+   não pode existir (Bio, 17/12/2026). Se a pessoa está digitando ou
+   alterou campo ainda na tela, a recarga adia e retesta a cada 10s,
+   sem perder digitação.
+2. Todo asset local (`assets/*.js`, `sw.js`, manifest) leva
+   `?v=<versão publicada>` no `index.html` a cada publicação.
 3. Depois do push, conferir a página ao vivo e confirmar que a versão
    nova é a que está no ar antes de pedir para alguém testar.
 

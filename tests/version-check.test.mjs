@@ -39,3 +39,10 @@ assert.ok(embedded, "index.html precisa declarar window.RETENLY_VERSION");
 assert.equal(embedded[1], published.version);
 
 console.log("version-check: ok");
+
+// Rótulo do botão de confirmação é simples para o comerciante em toda a UI.
+assert.doesNotMatch(index, />Agendou\/pediu</);
+assert.equal((index.match(/createAppointment\([^)]*\)">Confirmado</g) || []).length, 2);
+const legacyApp = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+assert.doesNotMatch(legacyApp, />Agendou\/pediu</);
+assert.match(legacyApp, /createAppointment\([^)]*\)">Confirmado</);

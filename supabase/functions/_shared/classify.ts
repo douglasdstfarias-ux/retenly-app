@@ -108,7 +108,7 @@ export function isDeterministicHotReply(raw: string): boolean {
     .replace(/\s+/g, " ")
     .trim();
   if (!t) return false;
-  if (/\b(sair|para de mandar|parar de mandar|nao quero receber|descadastrar)\b/.test(t)) return false;
+  if (isOptoutText(t)) return false;
   if (/\b(vaga|vagas)\s+(de\s+)?(emprego|estacionamento)\b/.test(t)) return false;
   if (/\bnao\s+(tem|teria|ha)\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
   if (/\bsem\s+(vag\w*|horari\w*|encaixe)\b/.test(t)) return false;
@@ -154,7 +154,25 @@ const AGRADECIMENTO_FORTE =
 
 // Intenção inequívoca por regra: decide ANTES da IA (que já leu "boa noite"
 // e pergunta de valor como "outra"). null = ambíguo, aí sim a IA lê.
-export function strongReplyIntent(raw: string): ReplyIntent | null {
+
+export function isOptoutText(raw: string, keyword?: string | null): boolean {
+  const t = normalizeText(raw)
+    .replace(/\p{Extended_Pictographic}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (!t) return false;
+  if (/\b(para de mandar|parar de mandar|pare de enviar|para de enviar|nao quero receber|nao me manda mais|nao manda mais|cancela meu cadastro|cancelar meu cadastro|remover meu numero|descadastrar|me tira da lista|tirar meu numero|sair da lista|sair do grupo de mensagens|quero sair|pode me tirar)\b/.test(t)) return true;
+  const kw = normalizeText(keyword || "SAIR").trim();
+  // Palavra de saída sozinha (SAIR, PARAR ou personalizada) é opt-out;
+  // no meio de frase comum não ("vou sair de casa, chego aí").
+  if (kw && t === kw) return true;
+  if (kw && new RegExp("^" + kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\b.*\\b(mensagem|mensagens|lista|cadastro|receber)\\b").test(t)) return true;
+  return false;
+}
+
+export function strongReplyIntent(raw: string, optoutKeyword?: string | null): ReplyIntent | null {
   const emoji = analyzeEmoji(raw);
   const t0 = normalizeText(raw)
     .replace(/\p{Extended_Pictographic}/gu, " ")
@@ -163,10 +181,7 @@ export function strongReplyIntent(raw: string): ReplyIntent | null {
   if (!emoji.hasText) return emojiOnlyIntent(emoji);
 
   // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
-  if (
-    /\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/
-      .test(t0)
-  ) return "sair";
+  if (isOptoutText(t0, optoutKeyword)) return "sair";
 
   if (isDeterministicHotReply(raw)) return "quer_agendar";
 
@@ -226,8 +241,8 @@ export function strongReplyIntent(raw: string): ReplyIntent | null {
   return null;
 }
 
-export function classifyReply(raw: string): ReplyIntent {
-  const strong = strongReplyIntent(raw);
+export function classifyReply(raw: string, optoutKeyword?: string | null): ReplyIntent {
+  const strong = strongReplyIntent(raw, optoutKeyword);
   if (strong) return strong;
   const t = stripGreeting(
     normalizeText(raw)
@@ -265,6 +280,7 @@ export interface ClassifyAIOptions {
   timeoutMs?: number;
   // Injetável para teste com mock, sem chamar a API real.
   fetchFn?: typeof fetch;
+  optoutKeyword?: string | null;
 }
 
 const AI_INTENTS: ReplyIntent[] = [
@@ -298,13 +314,13 @@ export async function classifyWithAI(
   options: ClassifyAIOptions = {},
 ): Promise<AIClassification> {
   const raw = String(texto || "");
-  const byRules = classifyReply(raw);
+  const byRules = classifyReply(raw, options.optoutKeyword);
 
   // Regra forte decide ANTES da IA: SAIR, vaga/horário, saudação pura,
   // preço, dúvida clara, agradecimento, motivo e "não agora" inequívocos
   // nem chamam a IA (ela já leu "boa noite" e pergunta de valor como
   // "outra"). A IA só lê o ambíguo que a regra não resolveu.
-  const strong = strongReplyIntent(raw);
+  const strong = strongReplyIntent(raw, options.optoutKeyword);
   if (strong) return rulesResult(strong);
 
   const apiKey = options.apiKey !== undefined

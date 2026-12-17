@@ -165,7 +165,7 @@ async function handleMessage(ev: KapsoInbound) {
   const audioPending = ev.type === "audio" && !ev.transcription;
   const intent = audioPending
     ? "pendente_transcricao"
-    : (await classifyWithAI(ev.classifyText, merchant?.segment)).intent;
+    : (await classifyWithAI(ev.classifyText, merchant?.segment, { optoutKeyword: merchant?.optout_keyword })).intent;
   // Resposta sugerida responde à pergunta real com o cadastro do
   // comerciante; áudio sem transcrição nunca ganha sugestão.
   const suggestedReply = audioPending ? null : (await generateSuggestedReply({

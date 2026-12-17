@@ -87,3 +87,10 @@ assert.match(read("supabase/migrations/010_transcricao_redundancia.sql"), /pende
 assert.match(read("supabase/functions/_shared/fallback.ts"), /alreadyNotified/);
 assert.match(read("supabase/functions/kapso-webhook/index.ts"), /pendente_transcricao/);
 assert.match(index, /pendente_transcricao/);
+
+// Fluxos .31: logout desliga push e toque não cai na aba do convite.
+assert.match(index, /disablePushOnLogout/);
+assert.match(index, /push_subscriptions'\)\.delete\(\)\.eq\('endpoint'/);
+assert.match(index, /sub\.unsubscribe\(\)/);
+assert.match(read("sw.js"), /convite\\.html/);
+console.log("push: fluxos .31 ok");

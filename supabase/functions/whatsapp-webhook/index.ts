@@ -225,6 +225,7 @@ async function handleMessage(
     : (await classifyWithAI(
         classifyText ?? transcription ?? rawText,
         merchant?.segment,
+        { optoutKeyword: merchant?.optout_keyword },
       )).intent;
   const suggestedReply = audioPending ? null : (await generateSuggestedReply({
     text: transcription || classifyText || rawText,

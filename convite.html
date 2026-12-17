@@ -9,7 +9,7 @@
 <link rel="canonical" href="https://retenly.com.br/convite.html">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.30">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.31">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -22,6 +22,8 @@
 <meta property="og:image" content="https://retenly.com.br/icon-512.png">
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary">
+<script>window.RETENLY_VERSION="20261217.31";</script>
+<script src="assets/version-check.js?v=20261217.31"></script>
 <style>
 :root{--bg:#f4f7f4;--surface:#fff;--surface2:#eef4ee;--ink:#14231a;--muted:#5a6b5f;--line:#d8e2d8;--brand:#0c5c3f;--brand2:#0a4630;--deep:#064e3b;--accent:#c8f169;--accent-ink:#20350a;--radius:18px;--shadow:0 12px 32px rgba(12,60,40,.12)}
 *{box-sizing:border-box}
@@ -148,7 +150,7 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
     <a class="cta" data-cta href="./">Começar meu teste de 30 dias →</a>
     <p class="cta-note">Cria a conta em minutos, direto do celular. Depois do piloto, R$ 49,90/mês no Pix — só continua se fizer sentido.</p>
     <div class="install-box" data-install-ui></div>
-    <p class="invite-ok" id="inviteOk">✅ Convite reconhecido: seu piloto de 30 dias entra automaticamente ao criar a conta por este link.</p>
+    <p class="invite-ok" id="inviteOk">Conferindo seu convite…</p>
   </div>
 </div>
 
@@ -309,8 +311,34 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
   document.querySelectorAll('[data-cta]').forEach(function (a) { a.href = href; });
   if (referral || invite) {
     var ok = document.getElementById('inviteOk');
-    if (referral) ok.textContent = '🎁 Indicação reconhecida: seu piloto de 30 dias entra ao criar a conta por este link. Quem te indicou só ganha 1 mês grátis se você pagar a primeira mensalidade.';
     ok.classList.add('show');
+    if (referral) {
+      ok.textContent = '🎁 Indicação registrada neste link: crie a conta por aqui para o piloto de 30 dias contar para quem te indicou. Quem te indicou só ganha 1 mês grátis se você pagar a primeira mensalidade.';
+    } else {
+      // Código inválido/vencido não promete piloto: confere no servidor
+      // antes de afirmar qualquer coisa.
+      ok.textContent = 'Conferindo seu convite…';
+      fetch('https://laaewdnfzxozgzlmrffp.supabase.co/rest/v1/rpc/public_invite_info', {
+        method: 'POST',
+        headers: {
+          'apikey': 'sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ',
+          'Authorization': 'Bearer sb_publishable_VPGr7MFuDxswFpmNX8mi-g_PN_AbxlJ',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ p_code: invite })
+      }).then(function (r) { return r.ok ? r.json() : null; }).then(function (data) {
+        var info = Array.isArray(data) ? data[0] : data;
+        if (info && info.valid) {
+          ok.textContent = '✅ Convite válido: seu piloto de ' + (info.pilot_days || 30) + ' dias entra ao criar a conta por este link.';
+        } else if (info) {
+          ok.textContent = '⚠️ Este convite não está válido ou já foi usado/venceu. Peça um link novo para quem te convidou — sem convite válido, o piloto não entra automaticamente.';
+        } else {
+          ok.textContent = 'Não consegui conferir o convite agora. Crie a conta por este link e confira na tela de cadastro se o convite foi reconhecido.';
+        }
+      }).catch(function () {
+        ok.textContent = 'Não consegui conferir o convite agora. Crie a conta por este link e confira na tela de cadastro se o convite foi reconhecido.';
+      });
+    }
   }
 
   // Abas de segmento (teclado: setas, Home, End)
@@ -410,10 +438,11 @@ footer{padding:26px 0 34px;color:var(--muted);font-size:.92rem;text-align:center
     renderInstall();
   });
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('sw.js?v=20261217.30').catch(function () {});
+    navigator.serviceWorker.register('sw.js?v=20261217.31').catch(function () {});
   }
   renderInstall();
 })();
 </script>
+<script>if(window.RetenlyVersionCheck&&window.RetenlyVersionCheck.start)window.RetenlyVersionCheck.start();</script>
 </body>
 </html>

@@ -893,3 +893,18 @@ console.log("service-cycles: todos os testes passaram");
   assert.equal(repAll.averageTicketCents,7500);
   console.log("contagens-8-14-lib: ok");
 }
+
+// Fluxos .31: negação não gera sugestão; duplicado recente e horário
+// marcado não aparecem como retorno vencido.
+assert.equal(extractConversationSuggestion("não quero corte amanhã", { segment: "Barbearia" }).fields.length, 0);
+assert.ok(extractConversationSuggestion("quero corte amanhã", { segment: "Barbearia" }).fields.length > 0);
+{
+  const oldDup = { id: "d1", name: "João", phone: "5581999990000", consent_status: "autorizado", last_service: "Corte", last_visit_date: "2026-10-01" };
+  const newDup = { id: "d2", name: "João", phone: "81999990000", consent_status: "autorizado", last_service: "Corte", last_visit_date: "2026-12-12" };
+  const rows = buildServiceReturns([oldDup, newDup], { today: "2026-12-17", segment: "Barbearia", appointments: [], history: [] });
+  assert.equal(rows.length, 1);
+  assert.notEqual(rows[0].ret.status, "vencido", "visita há 5 dias no duplicado não é vencido");
+  const booked = buildServiceReturns([oldDup], { today: "2026-12-17", segment: "Barbearia", history: [], appointments: [{ id: "a1", contact_id: "d1", status: "confirmado", service_name: "Corte", created_at: "2026-12-16T12:00:00Z" }] });
+  assert.notEqual(booked[0].ret.status, "vencido", "horário marcado não é retorno vencido");
+}
+console.log("service-cycles: fluxos .31 ok");

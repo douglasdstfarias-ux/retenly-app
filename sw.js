@@ -52,12 +52,18 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clients) => {
-        for (const client of clients) {
-          if ('focus' in client) {
-            client.postMessage({ type: 'retenly-open-reply', url });
-            return client.focus();
-          }
+      .then(async (clients) => {
+        // Nunca cair na aba do convite: ela não abre resposta. Prefere
+        // aba do app; se só houver convite, navega ela para o app.
+        const appClient = clients.find((c) => !/\/convite\.html/.test(new URL(c.url).pathname));
+        if (appClient && 'focus' in appClient) {
+          appClient.postMessage({ type: 'retenly-open-reply', url });
+          return appClient.focus();
+        }
+        const anyClient = clients[0];
+        if (anyClient && 'navigate' in anyClient) {
+          const navigated = await anyClient.navigate(url).catch(() => null);
+          if (navigated && 'focus' in navigated) return navigated.focus();
         }
         return self.clients.openWindow(url);
       }),

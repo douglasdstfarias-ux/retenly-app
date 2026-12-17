@@ -290,3 +290,20 @@ assert.match(index, /fetchAllMerchantRows\('appointments'/, "comandas carregam p
 assert.match(index, /function loadWarningHtml\(\)/, "teto de carga avisa na tela");
 assert.match(index, /Mescla com o já carregado/, "poll não apaga respostas antigas das contagens");
 console.log("contagens-8-14: ok");
+
+// Fluxos .31: atualização preserva trabalho em andamento e convite atualiza sozinho.
+assert.equal(shouldAutoReload({ workInProgress: true }), false);
+assert.match(vc, /#importPreview/);
+const convite = readFileSync(new URL("../convite.html", import.meta.url), "utf8");
+assert.match(convite, /RetenlyVersionCheck\.start/);
+assert.match(convite, /public_invite_info/);
+assert.doesNotMatch(convite, /piloto de 30 dias entra automaticamente ao criar a conta por este link/);
+assert.match(index, /America\/Recife/);
+assert.equal((index.match(/item\('conversas'/g) || []).length, 2, "Leitura inteligente uma vez no popover e uma no menu completo");
+assert.match(index, /visibleHotWaitingReplies[\s\S]*?filter\(r=>!hotDismissedIds/);
+assert.match(index, /data-name-picker="professional"/);
+assert.match(index, /data-name-picker="item"/);
+assert.match(index, /data-name-picker="contact"/);
+assert.match(index, /postponeScheduledCall[\s\S]*?String\(item\.date\)>scheduledTodayKey\(\)/);
+assert.match(index, /scheduledCallStatus\(item\)==='futura'/);
+console.log("version-check: fluxos .31 ok");

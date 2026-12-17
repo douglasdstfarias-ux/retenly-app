@@ -298,6 +298,15 @@
     };
   }
 
+  function recifeDateKey(date) {
+    try {
+      var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Recife', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+      var get = function (t) { var x = parts.find(function (y) { return y.type === t; }); return x ? x.value : ''; };
+      if (get('year')) return get('year') + '-' + get('month') + '-' + get('day');
+    } catch (e) {}
+    return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+  }
+
   function parseDateOnly(value) {
     if (!value) return null;
     var s = String(value).slice(0, 10);
@@ -311,7 +320,7 @@
     var from = parseDateOnly(fromValue);
     var to = toValue instanceof Date
       ? new Date(Date.UTC(toValue.getFullYear(), toValue.getMonth(), toValue.getDate()))
-      : parseDateOnly(toValue) || parseDateOnly(new Date().toISOString());
+      : parseDateOnly(toValue) || parseDateOnly(recifeDateKey(new Date()));
     if (!from || !to) return null;
     return Math.floor((to - from) / 86400000);
   }
@@ -385,7 +394,19 @@
     return (contacts || [])
       .filter(function (c) { return c && c.consent_status === 'autorizado'; })
       .map(function (c) {
-        var latest = latestByContact[c.id];
+        // Duplicado antigo não vence visita recente do outro cadastro:
+        // a pessoa é uma só, vale a visita mais nova entre os cadastros.
+        var siblings = (contacts || []).filter(function (x) {
+          return x && (String(x.id) === String(c.id) || samePersonPhone(x.phone, c.phone));
+        });
+        var latest = null;
+        siblings.forEach(function (x) {
+          var cand = latestByContact[x.id];
+          if (cand && (!latest || String(cand.date) > String(latest.date))) latest = cand;
+          if (x.last_visit_date && (!latest || String(x.last_visit_date).slice(0, 10) > String(latest.date))) {
+            latest = { service: splitServiceAndProfessional(x.last_service).service, professional: x.professional_name || '', date: String(x.last_visit_date).slice(0, 10) };
+          }
+        });
         var enriched = c;
         if (latest && (!c.last_visit_date || latest.date >= String(c.last_visit_date).slice(0, 10))) {
           enriched = Object.assign({}, c, {
@@ -394,7 +415,11 @@
             professional_name: latest.professional || c.professional_name || ''
           });
         }
-        var appt = appointmentByContact[c.id];
+        var appt = null;
+        siblings.forEach(function (x) {
+          var cand = appointmentByContact[x.id];
+          if (cand && (!appt || String(cand.date) > String(appt.date))) appt = cand;
+        });
         if (appt && !enriched.last_service && !enriched.last_visit_date) {
           enriched = Object.assign({}, enriched, {
             last_service: appt.service,
@@ -431,6 +456,16 @@
           }
         } else {
           ret = Object.assign({}, ret, { source: 'ciclo_segmento', marginDays: 7 });
+        }
+        var siblingIds = {};
+        siblings.forEach(function (x) { siblingIds[String(x.id)] = true; });
+        var hasOpenAppointment = (options.appointments || []).some(function (a) {
+          return a && siblingIds[String(a.contact_id)]
+            && ['agendado', 'confirmado'].indexOf(String(a.status || '').toLowerCase()) >= 0
+            && !isClosedAppointment(a);
+        });
+        if (hasOpenAppointment && (ret.status === 'vencido' || ret.status === 'vencendo')) {
+          ret = Object.assign({}, ret, { status: 'em_dia', overdueDays: 0, hasOpenAppointment: true });
         }
         return { contact: enriched, ret: ret };
       })
@@ -1171,6 +1206,13 @@
     var t = ' ' + normalizeSearchText(raw) + ' ';
     var out = { service: '', professional: '', date: '', time: '', valueCents: 0, fields: [] };
     if (!raw.trim()) return out;
+    // Negação não é pedido: "não quero corte amanhã" não gera sugestão
+    // pronta (um toque viraria comanda/receita errada).
+    if (/\b(nao quero|nao vou|nao posso|nao consigo|nao precisa|nao marca|nao agend\w*|sem interesse|desisti|cancela|cancelar)\b/.test(t)
+      && !/\b(mas|porem)\b[^.]*\b(quero|pode|marca|agend\w*)\b/.test(t)) {
+      out.negated = true;
+      return out;
+    }
     // Valor: R$ 45 / 45 reais / 45,50 (só com marcador de dinheiro)
     var vm = raw.match(/r\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i)
       || raw.match(/\b(\d+(?:[.,]\d{1,2})?)\s*(?:reais|conto)\b/i);

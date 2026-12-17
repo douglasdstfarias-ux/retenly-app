@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.30">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.31">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -150,6 +150,7 @@ input[aria-invalid="true"]{border-color:var(--danger);outline:2px solid color-mi
 .client-picker input,.service-picker input{margin-bottom:0}
 .client-suggestions{display:block;margin-top:6px;max-height:280px;overflow:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:4px}
 .client-suggestions[hidden]{display:none}
+.name-picker-suggestions{flex:1 1 100%}
 .client-suggestion{display:flex;width:100%;min-height:48px;margin:0;padding:9px 11px;border:0;border-radius:9px;background:transparent;color:var(--ink);text-align:left;align-items:center;justify-content:flex-start;font-weight:700}
 .client-suggestion small{display:block;color:var(--muted);font-weight:600}
 .client-suggestion:hover,.client-suggestion.active{background:var(--surface2)}
@@ -283,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.30"></script>
-<script src="assets/service-cycles.js?v=20261217.30"></script>
-<script src="assets/version-check.js?v=20261217.30"></script>
-<script src="assets/anti-ban.js?v=20261217.30"></script>
+<script src="assets/supabase.js?v=20261217.31"></script>
+<script src="assets/service-cycles.js?v=20261217.31"></script>
+<script src="assets/version-check.js?v=20261217.31"></script>
+<script src="assets/anti-ban.js?v=20261217.31"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.30";
+window.RETENLY_VERSION = "20261217.31";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -426,7 +427,16 @@ document.addEventListener('click', event => {
   const timer = setTimeout(() => { if(!document.hidden) window.location.href = fallback; }, 1200);
   document.addEventListener('visibilitychange', () => { if(document.hidden) clearTimeout(timer); }, {once:true});
 });
-const today = () => new Date().toISOString().slice(0,10);
+function recifeDateKey(date){
+  const d=date||new Date();
+  try{
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Recife',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(d);
+    const get=t=>parts.find(x=>x.type===t)?.value||'';
+    if(get('year')) return get('year')+'-'+get('month')+'-'+get('day');
+  }catch(e){}
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+const today = () => recifeDateKey(new Date());
 const REPLY_INTENTS=[
   ['quer_agendar','Quer agendar'],
   ['preco','Preço'],
@@ -483,12 +493,25 @@ const PRECO_FORTE=/(^quanto\b(?!\s+(tempo|demora))|\bquanto\s+(custa|fica|ta|est
 const DUVIDA_FORTE=/(\bonde\s+(fica|e|fica localizado)\b|\bfica\s+onde\b|\bendereco\b|\blocalizacao\b|\bcomo\s+(chego|funciona|faco)\b|\bhorario\s+de\s+funcionamento\b|\bque\s+horas\s+(abre|fecha|comeca|termina)\b|\b(abre|fecha|funciona|atende|atendem|trabalha|trabalham)\s+(hoje|amanha|domingo|segunda|terca|quarta|quinta|sexta|sabado|de domingo|no domingo)\b|\b(ta|esta|vai estar)\s+aberto\b|\baberto\s+(hoje|amanha|domingo)\b|\baceita(m)?\s+(pix|cartao|dinheiro|debito|credito)\b|\bforma(s)?\s+de\s+pagamento\b|\bparcela(m)?\b|\bquanto\s+tempo\s+(demora|dura|leva)\b|\bdemora\s+quanto\b|\b(voces|voce|vc)\s+(faz|fazem|atende|atendem|trabalha|trabalham)\s+(com\s+)?\w|\bqueria\s+saber\b|\bgostaria\s+de\s+saber\b|\bquero\s+saber\b|\bsabe\s+me\s+dizer\b|\bpode\s+me\s+(dizer|informar|explicar)\b|\bme\s+explica\b|\bduvida\b|\binformacao\b|\bestacionamento\b|\bprecisa\s+(agendar|marcar|reservar)\s*\?)/;
 const NAO_AGORA_FORTE=/(^(nao|depois|mais tarde|outro dia|ainda nao|por enquanto nao|agora nao|hoje nao)$|\b(nao quero|depois eu vejo|depois eu falo|depois eu chamo|agora nao|outro dia|nao posso|nao pode|nao consigo|nao da|nao vai dar|nao tenho horario|hoje nao|amanha nao|semana que vem|mes que vem|deixa pra depois|deixa para depois|fica pra depois|fica para depois|vou pensar|preciso pensar|deixa eu pensar|to pensando|vou ver|te chamo depois|te aviso|qualquer coisa (eu )?(te )?(chamo|falo|aviso)|no momento nao|por enquanto nao|ainda nao|nao e o momento|to ocupado|to ocupada|estou ocupado|estou ocupada|mais tarde|dessa vez nao)\b)/;
 const AGRADECIMENTO_FORTE=/\b(obrigado|obrigada|obrigadao|brigado|brigada|obg|agradeco|gratidao|valeu|vlw|muito obrigado|muito obrigada|thanks)\b/;
-function classify(text){
+function isOptoutText(text,keyword){
+  const t=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\p{Extended_Pictographic}/gu,' ').replace(/\s+/g,' ').trim().replace(/[.!?]+$/,'').trim();
+  if(!t) return false;
+  if(/\b(para de mandar|parar de mandar|pare de enviar|para de enviar|nao quero receber|nao me manda mais|nao manda mais|cancela meu cadastro|cancelar meu cadastro|remover meu numero|descadastrar|me tira da lista|tirar meu numero|sair da lista|sair do grupo de mensagens|quero sair|pode me tirar)\b/.test(t)) return true;
+  const kw=String(keyword||'SAIR').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  // Palavra de saída sozinha (SAIR, PARAR ou a personalizada) é opt-out.
+  // No meio de frase comum não: "vou sair de casa, chego aí" é cliente
+  // vindo, não pedido para parar de receber.
+  if(kw && t===kw) return true;
+  if(kw && new RegExp('^'+kw.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b.*\\b(mensagem|mensagens|lista|cadastro|receber)\\b').test(t)) return true;
+  return false;
+}
+function classify(text,optoutKeyword){
   const emoji=analyzeEmoji(text);
   const t0=String(text||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\p{Extended_Pictographic}/gu,' ').replace(/\s+/g,' ').trim();
   if(!emoji.hasText) return emojiOnlyIntent(emoji)||'outra';
-  // SAIR explícito sempre vence: nunca tratar opt-out como interesse.
-  if(/\b(sair|para de mandar|parar de mandar|nao quero receber|nao me manda mais|cancela meu cadastro|remover meu numero|descadastrar|pare de enviar)\b/.test(t0)) return 'sair';
+  // SAIR explícito sempre vence — mas só no contexto de parar de
+  // receber ("vou sair de casa" não é opt-out).
+  if(isOptoutText(t0,optoutKeyword||state.merchant?.optout_keyword)) return 'sair';
   const t=stripGreeting(t0);
   if(!t) return 'saudacao';
   const clean=t.replace(/[.!?]+$/,'').trim();
@@ -583,6 +606,7 @@ function effectiveReplyIntent(reply){
   // Transcrição manda; e "tem vaga" gravado como dúvida/outra vira quente.
   if(replyTranscription(reply)) return fromText;
   if(fromText==='quer_agendar'&&['outra','duvida','outro',''].includes(stored)) return 'quer_agendar';
+  if((stored==='sair'||stored==='optout')&&!isOptoutText(text,state.merchant?.optout_keyword)) return fromText;
   if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
   return fromText;
 }
@@ -1511,7 +1535,9 @@ let hotRepeatSignature='';
 let hotDismissedIds=(()=>{try{const v=JSON.parse(sessionStorage.getItem('retenlyHotDismissedIds')||'[]');return Array.isArray(v)?v.map(String):[];}catch(e){return[];}})();
 function visibleHotWaitingReplies(hot){
   const list=hot||bannerReplies();
-  return list.some(r=>!hotDismissedIds.includes(String(r.id)))?list:[];
+  // Fechou no X, aquela fica escondida; mensagem NOVA reabre o banner
+  // apontando só para a nova, nunca para a antiga já fechada.
+  return list.filter(r=>!hotDismissedIds.includes(String(r.id)));
 }
 function dismissHotAlert(event){
   if(event){event.preventDefault();event.stopPropagation();}
@@ -1806,13 +1832,16 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.30');
-    navigator.serviceWorker.addEventListener('message',(event)=>{
-      if(event.data?.type==='retenly-open-reply'){
-        const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
-        if(state.user&&state.merchant) openHotReply(id||undefined);
-      }
-    });
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.31');
+    if(!window.__retenlySwMsgBound){
+      window.__retenlySwMsgBound=true;
+      navigator.serviceWorker.addEventListener('message',(event)=>{
+        if(event.data?.type==='retenly-open-reply'){
+          const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
+          if(state.user&&state.merchant) openHotReply(id||undefined);
+        }
+      });
+    }
     return reg;
   }catch(e){ return null; }
 }
@@ -2515,7 +2544,21 @@ async function login(e){e.preventDefault();const f=new FormData(e.target);const 
 function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
 async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
-async function logout(){settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
+async function disablePushOnLogout(){
+  // Sair da conta desliga o push DESTE aparelho: apaga a inscrição no
+  // banco e cancela a assinatura do navegador, para aviso de cliente
+  // não continuar chegando depois do logout (aparelho compartilhado).
+  try{
+    if(!('serviceWorker' in navigator)) return;
+    const reg=await navigator.serviceWorker.ready;
+    const sub=await reg.pushManager.getSubscription();
+    if(!sub) return;
+    if(sb){ try{ await sb.from('push_subscriptions').delete().eq('endpoint',sub.endpoint); }catch(e){} }
+    try{ await sub.unsubscribe(); }catch(e){}
+    pushState.subscribed=false;
+  }catch(e){/* logout nunca trava por causa do push */}
+}
+async function logout(){await disablePushOnLogout();settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
@@ -2560,7 +2603,6 @@ function settingsMenuHtml(){
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
-    ${item('conversas','🧠','Leitura inteligente',conversationIntelOn()?'Ligada · você confirma':'Desligada')}
     ${item('conversas','🧠','Leitura inteligente',conversationIntelOn()?'Ligada · você confirma':'Desligada')}
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('indicacao','🎁','Indique e ganhe','1 mês grátis por indicado pagante')}
@@ -3220,6 +3262,65 @@ function serviceFormFieldError(field){
 function serviceFormInvalid(field){
   return state.serviceFormFeedback?.errors?.[field]?` aria-invalid="true" aria-describedby="serviceError-${field}"`:'';
 }
+
+// Regra do Bio (3 letras) para todo campo de nome/produto/serviço:
+// lista própria tocável, busca sem acento/caixa e por partes, clique
+// preenche dados ligados; nome fora da base continua digitável livre.
+function namePickerOptions(kind){
+  const uniq=(rows)=>{const seen=new Set();return rows.filter(r=>{const k=searchNorm(r.label);if(!k||seen.has(k))return false;seen.add(k);return true;});};
+  if(kind==='professional') return uniq(knownProfessionals().map(n=>({label:n,detail:'profissional'})));
+  if(kind==='contact') return (state.contacts||[]).map(c=>({label:c.name||'',detail:formatPhoneBR(c.phone||''),phone:c.phone||''})).filter(r=>r.label);
+  const catalog=merchantServices().map(x=>({label:x.name,detail:x.priceText||'',cents:x.price_cents||0}));
+  const segment=segmentServicesForForm().services.map(x=>({label:x.label,detail:'retorno em '+x.cycleDays+' dias',cents:0}));
+  const history=[...(state.serviceHistory||[]),...(state.appointments||[])].map(x=>({label:String(x.service_name||'').split(' — com ')[0],detail:'já registrado',cents:0}));
+  const items=(state.appointmentItems||[]).map(x=>({label:x.name||'',detail:'item já usado',cents:x.unit_value_cents||0}));
+  return uniq(kind==='item'?[...catalog,...items,...segment,...history]:[...catalog,...segment,...history]);
+}
+function namePickerSearch(input){
+  const kind=input.dataset.namePicker; if(!kind) return;
+  let box=input.parentElement.querySelector(':scope > .name-picker-suggestions');
+  if(!box){
+    box=document.createElement('div');
+    box.className='client-suggestions name-picker-suggestions';
+    box.setAttribute('role','listbox');
+    input.after(box);
+  }
+  const query=input.value.trim();
+  if(query.replace(/[^\p{L}]/gu,'').length<3){ box.hidden=true; box.innerHTML=''; return; }
+  const found=namePickerOptions(kind).filter(o=>matchesSearch(query,o.label)).slice(0,8);
+  box.innerHTML=found.length
+    ? found.map(o=>`<button type="button" class="client-suggestion" role="option" data-label="${esc(o.label)}" data-detail="${esc(o.detail||'')}" data-cents="${Number(o.cents||0)}" data-phone="${esc(o.phone||'')}" onclick="selectNamePicker(this)"><span>${esc(o.label)}${o.detail?`<small>${esc(o.detail)}</small>`:''}</span></button>`).join('')
+    : '<div class="list-empty">Nada com esse nome na base. Pode escrever livre e salvar.</div>';
+  box.hidden=false;
+}
+function selectNamePicker(btn){
+  const box=btn.closest('.name-picker-suggestions');
+  const input=box?.previousElementSibling;
+  if(!input) return;
+  input.value=btn.dataset.label||'';
+  const form=input.closest('form');
+  const cents=Number(btn.dataset.cents||0);
+  if(btn.dataset.phone&&form){
+    const phone=form.querySelector('[name="phone"]');
+    if(phone&&!phone.value) phone.value=formatPhoneBR(btn.dataset.phone);
+  }
+  if(cents>0){
+    const row=input.closest('.appointment-item-row');
+    const rowValue=row?.querySelector('[name$="_value"]');
+    if(rowValue&&!rowValue.value) rowValue.value=(cents/100).toFixed(2).replace('.',',');
+    const total=form?.querySelector('#appointmentValue');
+    if(total&&(!total.value||total.value==='0')) total.value=(cents/100).toFixed(2).replace('.',',');
+  }
+  box.hidden=true;
+  input.dispatchEvent(new Event('input',{bubbles:true}));
+  input.focus();
+}
+document.addEventListener('focusout',event=>{
+  const input=event.target;
+  if(!input?.dataset?.namePicker) return;
+  setTimeout(()=>{const box=input.parentElement?.querySelector(':scope > .name-picker-suggestions');if(box&&!box.contains(document.activeElement))box.hidden=true;},150);
+});
+
 function registerServiceFormHtml(){
   const lib=window.RetenlyServiceCycles;
   const profile=lib?lib.resolveSegmentProfile(state.merchant?.segment):null;
@@ -3252,7 +3353,7 @@ function registerServiceFormHtml(){
         <span class="client-picker-hint" id="serviceNameHint">Toque no campo para ver os serviços do seu segmento, ou escreva outro serviço — ele usa o ciclo padrão${profile?` de ${profile.defaultCycleDays} dias`:''}.</span>
         ${serviceFormFieldError('service')}
       </div>
-      <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}" value="${esc(values.professionalName||'')}"></label>
+      <label>Profissional${profile?` (${esc(profile.professionalLabel)})`:''}<input name="professional_name" data-name-picker="professional" autocomplete="off" oninput="namePickerSearch(this)" placeholder="${esc(profile?profile.professionalExample:'Ex.: nome de quem atendeu')}" value="${esc(values.professionalName||'')}"></label>
       <label>Data<input name="performed_at" type="date" value="${esc(values.performedAt||today())}" max="${today()}" aria-required="true"${serviceFormInvalid('date')}>${serviceFormFieldError('date')}</label>
       <label>Valor (R$, opcional)<input name="value" type="text" inputmode="decimal" autocomplete="off" placeholder="Ex.: 35,50" value="${esc(values.value||'')}"${serviceFormInvalid('value')}>${serviceFormFieldError('value')}</label>
     </div>
@@ -3773,8 +3874,9 @@ async function registerService(e){
 // Limitação honesta do piloto: fica só neste navegador/aparelho.
 let scheduledForm={open:false,feedback:null,values:null,clientId:'',messageDirty:false,seen:'seen'};
 function localDateKey(date){
-  const d=date||new Date();
-  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  // Data do negócio é a do Recife, não a do aparelho/UTC: depois das
+  // 21h no Recife o UTC já virou amanhã e o registro nascia errado.
+  return recifeDateKey(date||new Date());
 }
 function scheduledTodayKey(){ return localDateKey(new Date()); }
 function addDaysToKey(key,days){
@@ -3959,7 +4061,11 @@ function scheduleGoogleReviewCall(options){
   const tomorrow=addDaysToKey(todayKey,1);
   const sourceKey=String(opts.sourceKey||'');
   const list=loadScheduledCalls();
-  const duplicate=list.find(x=>x.kind==='avaliacao_google'&&String(x.contact_id)===String(contact.id)&&(
+  const sameReview=list.filter(x=>x.kind==='avaliacao_google'&&String(x.contact_id)===String(contact.id));
+  const doneSame=sourceKey?sameReview.find(x=>String(x.source_key||'')===sourceKey&&String(x.status||'')==='feita'):null;
+  if(doneSame) return {created:false,reason:'ja-feita',item:doneSame,date:doneSame.date,hasLink:Boolean(googleReviewUrl())};
+  // Cancelada não bloqueia reagendar hoje; só pendente é duplicidade.
+  const duplicate=sameReview.find(x=>String(x.status||'pendente')==='pendente'&&(
     (sourceKey&&String(x.source_key||'')===sourceKey)||
     String(x.date)===tomorrow||
     String(x.created_at||'').slice(0,10)===todayKey
@@ -4003,6 +4109,7 @@ function googleReviewScheduleNotice(result){
       +(result.hasLink?'':' Cadastre o link de avaliação em ⚙️ → Meu negócio para a mensagem levar direto à página do Google.');
   }
   if(result.reason==='duplicada') return ' ⭐ A avaliação no Google já estava programada — não dupliquei.';
+  if(result.reason==='ja-feita') return ' ⭐ A avaliação no Google já foi feita para este atendimento — não reenviei.';
   if(result.reason==='optout') return ' Avaliação no Google não programada: cliente pediu SAIR.';
   if(result.reason==='pendente') return ' Avaliação no Google não programada: autorização pendente.';
   return '';
@@ -4115,7 +4222,9 @@ function scheduledCallRowHtml(item){
     :status==='hoje'?'<span class="badge warn-badge">📅 hoje</span>'
     :'<span class="badge">programada</span>';
   const reviewBadge=item.kind==='avaliacao_google'?'<span class="badge warn-badge">⭐ avaliação no Google</span>':'';
-  const whats=consent==='autorizado'
+  const whats=status==='futura'
+    ? `<span class="badge">só em ${esc(scheduledDateShort(item.date))} — não enviar antes</span>`
+    : consent==='autorizado'
     ? `<a class="btn" ${waAttrs()} href="${waLink(phone,softenOptoutFooter(item.message))}" data-id="${esc(item.id)}" onclick="return guardScheduledWhatsApp(this.dataset.id,event)">Abrir WhatsApp</a>`
     : consent==='optout'?'<span class="badge">pediu SAIR — não chamar</span>'
     : '<span class="badge warn-badge">autorização pendente — não chamar</span>';
@@ -4449,6 +4558,16 @@ function recordScheduledSend(item){
 function guardScheduledWhatsApp(id,event){
   const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
   if(!item) return true;
+  if(scheduledCallStatus(item)==='futura'){
+    if(event) event.preventDefault();
+    notify('Essa chamada é para '+scheduledWhenLabel(item).toLowerCase()+'. Não envie antes para não repetir na data — adie ou cancele se mudou o combinado.');
+    return false;
+  }
+  if(item.sent_recorded_date&&item.sent_recorded_date!==scheduledTodayKey()){
+    if(event) event.preventDefault();
+    notify('Essa chamada já foi aberta em '+scheduledDateShort(item.sent_recorded_date)+'. Marque Feita ✓ ou adie para chamar de novo, para não repetir.');
+    return false;
+  }
   const contact=state.contacts.find(c=>String(c.id)===String(item.contact_id));
   const consent=contact&&personOptedOut(contact)?'optout':String(contact?.consent_status||'').toLowerCase();
   if(consent!=='autorizado'){
@@ -4489,8 +4608,9 @@ function postponeScheduledCall(id,days){
   if(previewWriteBlocked()) return;
   const item=scheduledPendingCalls().find(x=>String(x.id)===String(id));
   if(!item) return;
-  const newDate=addDaysToKey(scheduledTodayKey(),Number(days)||1);
-  const updated=updateScheduledCall(id,{date:newDate,alerted_for:''});
+  const base=String(item.date)>scheduledTodayKey()?String(item.date):scheduledTodayKey();
+  const newDate=addDaysToKey(base,Number(days)||1);
+  const updated=updateScheduledCall(id,{date:newDate,alerted_for:'',sent_recorded_date:''});
   scheduledForm.feedback=null;
   render();
   notify('Chamada adiada: '+(String(item.contact_name||'Cliente').split(' ')[0])+' · '+scheduledWhenLabel(updated).toLowerCase()+'.'
@@ -4706,7 +4826,7 @@ function rowsFromTable(table){
       const valueRaw=String(get('value')||'').replace(/[^\d,.-]/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');
       const daysRaw=parseInt(String(get('daysWithoutVisit')||'').replace(/[^\d-]/g,''),10);
       const actualLastVisit=parseDateBR(get('lastVisit'));
-      const lastVisit=actualLastVisit || (Number.isFinite(daysRaw)&&daysRaw>=0 ? new Date(Date.now()-daysRaw*86400000).toISOString().slice(0,10) : null);
+      const lastVisit=actualLastVisit || (Number.isFinite(daysRaw)&&daysRaw>=0 ? recifeDateKey(new Date(Date.now()-daysRaw*86400000)) : null);
       const dayTag=Number.isFinite(daysRaw)&&daysRaw>=0 ? `sem-retorno-${daysRaw}` : '';
       out.push({name, phoneRaw:String(phoneRaw||''), pet_name:String(get('petName')||'').trim(), last_visit_date:lastVisit, last_visit_quality:actualLastVisit?'confirmada':(lastVisit?'estimada':'desconhecida'), last_service:String(get('service')||''), tags:cleanImportedTags([get('tags'),dayTag].filter(Boolean).join(',')), expected_value_cents:Math.round(Number(valueRaw||0)*100)||0});
     } else {
@@ -5507,8 +5627,8 @@ function contactsView(){
   </div>
   ${importPreviewHtml()}
   <details class="fold"><summary>Adicionar um cliente manualmente</summary><form style="margin-top:10px" onsubmit="addContact(event)">
-  <label>Nome<input name="name" required></label>${petNameFieldHtml('')}<label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
-  <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><label>Último serviço/produto<input name="last_service"></label>
+  <label>Nome<input name="name" required data-name-picker="contact" autocomplete="off" oninput="namePickerSearch(this)"></label>${petNameFieldHtml('')}<label>WhatsApp<input name="phone" required placeholder="(81) 99999-9999"></label>
+  <label>Última visita/compra (opcional)<input name="last_visit_date" type="date"></label><label>Qualidade dessa data<select name="last_visit_quality"><option value="desconhecida">Desconhecida — não sei a data</option><option value="confirmada">Confirmada — data real do sistema/atendimento</option><option value="estimada">Estimada — é uma aproximação</option></select></label><label>Último serviço/produto<input name="last_service" data-name-picker="service" autocomplete="off" oninput="namePickerSearch(this)"></label>
   <label>Etiquetas<input name="tags" placeholder="clientes, vip"></label><label>Consentimento<select name="consent_status"><option value="autorizado">Autorizado</option><option value="pendente">Pendente</option><option value="optout">SAIR / opt-out</option></select></label>
   <label>Fonte do consentimento<input name="consent_source" placeholder="Cliente existente, balcão, WhatsApp"></label>
   <label>Valor provável (R$)<input name="expected_value" type="number" step="0.01" min="0"></label><button>Salvar cliente</button></form></details>
@@ -6579,8 +6699,8 @@ function suggestionHtml(reply){
   return `<div class="card" style="margin:10px 0;background:#f2f8f2" aria-label="Sugestão da conversa">
     <p style="margin:0 0 8px"><strong>🧠 Entendi da conversa</strong> <span class="muted">— confira e ajuste; nada é registrado sem você confirmar.</span></p>
     <div style="display:flex;flex-wrap:wrap;gap:8px">
-      ${field('Serviço',`<input id="sugService-${id}" value="${esc(sug.service)}" placeholder="Ex.: Corte">`)}
-      ${field('Profissional',`<input id="sugProfessional-${id}" value="${esc(sug.professional)}" placeholder="Quem atende">`)}
+      ${field('Serviço',`<input id="sugService-${id}" data-name-picker="service" autocomplete="off" oninput="namePickerSearch(this)" value="${esc(sug.service)}" placeholder="Ex.: Corte">`)}
+      ${field('Profissional',`<input id="sugProfessional-${id}" data-name-picker="professional" autocomplete="off" oninput="namePickerSearch(this)" value="${esc(sug.professional)}" placeholder="Quem atende">`)}
       ${field('Data',`<input id="sugDate-${id}" type="date" value="${esc(sug.date)}">`)}
       ${field('Hora',`<input id="sugTime-${id}" type="time" value="${esc(sug.time)}">`)}
       ${field('Valor (R$)'+(sug.valueFromCatalog?' · do catálogo':''),`<input id="sugValue-${id}" inputmode="decimal" value="${sug.valueCents?(sug.valueCents/100).toFixed(2).replace('.',','):''}" placeholder="0,00">`)}
@@ -6597,7 +6717,7 @@ function repliesView(){
   const pendingService=pending?findServicePrice(replyDisplayText(pending),merchantServices()):null;
   const draft=(suggestionDraft&&pending&&suggestionDraft.replyId===String(pending.id))?suggestionDraft:null;
   const pendingValueCents=draft?.valueCents||pendingService?.price_cents||0;
-  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}${appointmentItemsEditorHtml([{name:draft?.service||pendingService?.name||'Retorno Retenly',category:'servico',quantity:1,unit_value_cents:pendingValueCents}],'item')}<label>Valor total da comanda (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="this.dataset.manualTotal='1';updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
+  const pendingHtml=pending?`<form class="card" style="margin-bottom:16px" novalidate onsubmit="confirmAppointment(event)"><h2>Confirmado — o que aconteceu?</h2><p class="muted">Cliente: <strong>${esc(byId[pending.contact_id]?.name||'')}</strong>.${pendingService?.priceText?` Preenchi com o preço do catálogo (${esc(pendingService.name)}: ${esc(pendingService.priceText)}); ajuste se precisar.`:''}</p><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="agendado" style="width:auto"> Cliente confirmou horário/pedido <span class="muted">(valor previsto — ainda não conta como receita)</span></label><label style="display:block;margin:8px 0"><input type="radio" name="outcome" value="fechado" checked style="width:auto"> Comanda fechada / atendimento feito <span class="muted">(valor final — entra na receita agora)</span></label><label>Serviço<input name="service_name" data-name-picker="service" autocomplete="off" oninput="namePickerSearch(this)" value="${esc(draft?.service||pendingService?.name||'Retorno Retenly')}"></label><label>Profissional<input name="professional_name" data-name-picker="professional" autocomplete="off" oninput="namePickerSearch(this)" value="${esc(draft?.professional||'')}" placeholder="Quem atendeu/atende"></label>${draft?.date?`<p class="muted">Data sugerida da conversa: <strong>${esc(draft.date.split('-').reverse().join('/'))}${draft.time?' às '+esc(draft.time):''}</strong> — confira com o cliente ao responder.</p>`:''}${appointmentItemsEditorHtml([{name:draft?.service||pendingService?.name||'Retorno Retenly',category:'servico',quantity:1,unit_value_cents:pendingValueCents}],'item')}<label>Valor total da comanda (R$)<input id="appointmentValue" name="value" inputmode="decimal" value="${pendingValueCents?(pendingValueCents/100).toFixed(2).replace('.',','):'0'}" oninput="this.dataset.manualTotal='1';updateAppointmentDepositHint(this.value)"></label><p class="muted" id="appointmentValueError" role="alert" style="color:#b3261e"></p><p class="muted" id="appointmentDepositHint">${esc(pixDepositHintText(pendingValueCents))}</p><button>Salvar</button><button type="button" class="secondary" onclick="cancelAppointment()">Cancelar</button></form>`:'';
   const intentCount=intent=>state.replies.filter(r=>effectiveReplyIntent(r)===intent||(intent==='motivo'&&hasReplyMotivo(r.raw_text))).length;
   const filters=[['todas',`Todas (${state.replies.length})`],['novo',`Novas (${waitingReplies().length})`],['tratadas',`Já tratadas (${handledReplies().length})`],...REPLY_INTENTS.map(([v,l])=>[v,`${l} (${intentCount(v)})`])];
   const chosen=byId[replyContactId];
@@ -6680,7 +6800,7 @@ const APPOINTMENT_ITEM_CATEGORIES=[['corte','Corte'],['barba','Barba'],['combo',
 function appointmentItemRowHtml(item={},prefix='item'){
   const value=item.unit_value_cents!=null?(Number(item.unit_value_cents)/100).toFixed(2).replace('.',','):'';
   return `<div class="appointment-item-row" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0">
-    <input name="${prefix}_name" value="${esc(item.name||'')}" placeholder="Item (ex.: Corte)" aria-label="Nome do item" style="flex:2 1 130px" oninput="syncAppointmentItemsTotal(this)">
+    <input name="${prefix}_name" value="${esc(item.name||'')}" placeholder="Item (ex.: Corte)" aria-label="Nome do item" style="flex:2 1 130px" data-name-picker="item" autocomplete="off" oninput="namePickerSearch(this);syncAppointmentItemsTotal(this)">
     <select name="${prefix}_category" aria-label="Categoria do item" style="flex:1 1 105px">${APPOINTMENT_ITEM_CATEGORIES.map(([v,l])=>`<option value="${v}" ${item.category===v?'selected':''}>${l}</option>`).join('')}</select>
     <input name="${prefix}_quantity" type="number" min="1" max="999" value="${esc(item.quantity||1)}" aria-label="Quantidade" style="flex:0 1 70px" oninput="syncAppointmentItemsTotal(this)">
     <input name="${prefix}_value" inputmode="decimal" value="${esc(value)}" placeholder="R$ un." aria-label="Valor unitário" style="flex:1 1 90px" oninput="syncAppointmentItemsTotal(this)">
@@ -7107,6 +7227,12 @@ function requestReview(id){
     return notify(error);
   }
   const item=review.item;
+  if(review.reason==='ja-feita'||String(item.status||'')==='feita'){
+    const error='Essa avaliação já foi marcada como feita para este atendimento. Não reenviei para o cliente não receber duas vezes.';
+    reviewPanelState={appointmentId:a.id,blocked:true,error};
+    showReviewPanel();
+    return notify(error);
+  }
   const pending=String(item.status||'pendente')==='pendente';
   const when=String(review.date||item.date)===addDaysToKey(scheduledTodayKey(),1)
     ? 'amanhã'
@@ -7117,7 +7243,7 @@ function requestReview(id){
   }else if(pending){
     notice='Já estava programada para '+when+' — mantive e não dupliquei. Você já pode editar e abrir no WhatsApp agora; se enviar agora, marque Feita em Clientes → Chamadas programadas para não repetir.';
   }else{
-    notice='Essa avaliação já estava '+(String(item.status)==='feita'?'marcada como feita':'cancelada')+' — não dupliquei. Você pode editar e abrir a mensagem no WhatsApp agora.';
+    notice='Essa avaliação tinha sido cancelada — programei de novo para '+when+'. Você já pode editar e abrir no WhatsApp agora.';
   }
   if(!review.hasLink) notice+=' Cadastre o link de avaliação em ⚙️ → Meu negócio para a mensagem levar direto à página do Google.';
   reviewPanelState={
@@ -7681,7 +7807,7 @@ function legacyMerchantPaymentCode(merchantId){ return paymentCodeHash(String(me
 function paymentPeriodForSub(sub){
   const due=String((sub?.status==='pilot'?(sub.pilot_ends_at||sub.next_due_date):sub?.next_due_date)||'').slice(0,10);
   if(/^\d{4}-\d{2}-\d{2}$/.test(due)) return {key:due,due,valid_until:due};
-  const now=new Date(); const key=now.toISOString().slice(0,7);
+  const key=today().slice(0,7);
   const end=new Date(now.getFullYear(),now.getMonth()+1,0);
   const valid=end.getFullYear()+'-'+String(end.getMonth()+1).padStart(2,'0')+'-'+String(end.getDate()).padStart(2,'0');
   return {key,due:valid,valid_until:valid};
@@ -8101,6 +8227,7 @@ function settingsView(){
     ${item('idioma','🌐','Idioma','Português (Brasil)')}
     ${item('suporte','🛟','Suporte','E-mail e chamado')}
     ${item('protecao','🛡️','Proteção do número','Limites anti-bloqueio')}
+    ${item('conversas','🧠','Leitura inteligente',conversationIntelOn()?'Ligada · você confirma':'Desligada')}
     ${item('assinatura','💳','Assinatura','Plano e pagamento')}
     ${item('indicacao','🎁','Indique e ganhe','1 mês grátis por indicado pagante')}
     ${item('negocio','🏪','Meu negócio',esc(m.business_name))}

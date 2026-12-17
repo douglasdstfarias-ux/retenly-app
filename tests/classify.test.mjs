@@ -442,3 +442,12 @@ assert.equal(
   suggestedReplyFor({ text: "oi", intent: "saudacao", merchant: barbearia, contact: {}, variation: 0 }),
 );
 console.log("classify: 5 variações Responder agora ok");
+
+// SAIR só no contexto de parar de receber; palavra personalizada vale.
+assert.notEqual(classifyReply("Vou sair de casa, chego aí"), "sair");
+assert.notEqual(classifyReply("vou sair do trabalho e passo aí"), "sair");
+assert.equal(classifyReply("quero sair"), "sair");
+assert.equal(classifyReply("sair da lista"), "sair");
+assert.equal(classifyReply("PARAR", "PARAR"), "sair");
+assert.notEqual(classifyReply("vou parar aí rapidinho", "PARAR"), "sair");
+console.log("classify: SAIR no contexto + palavra personalizada ok");

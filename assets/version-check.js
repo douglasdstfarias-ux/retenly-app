@@ -82,6 +82,7 @@
     if (state.focusedEditable) return false;
     if (state.dirtyFields > 0) return false;
     if (state.dialogOpen) return false;
+    if (state.workInProgress) return false;
     if (state.attemptedRecently) return false;
     return true;
   }
@@ -113,7 +114,8 @@
   document.addEventListener('change', markDirty, true);
   function markDirty(event) {
     var el = event && event.target;
-    if (isEditableField(el) || (el && String(el.tagName || '').toUpperCase() === 'SELECT')) {
+    var tag = el && String(el.tagName || '').toUpperCase();
+    if (isEditableField(el) || tag === 'SELECT' || (tag === 'INPUT' && ['checkbox', 'radio', 'file'].indexOf(String(el.type || '').toLowerCase()) !== -1)) {
       try { el.setAttribute('data-retenly-dirty', '1'); } catch (err) {}
     }
   }
@@ -124,6 +126,13 @@
 
   function dialogOpen() {
     return Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
+  }
+
+  // Trabalho em andamento que a recarga apagaria: prévia de importação
+  // conferida linha a linha, formulário marcado para preservar e
+  // qualquer campo alterado (dirty). Atualização espera terminar.
+  function workInProgress() {
+    return Boolean(document.querySelector('#importPreview, [data-preserve-update="1"]'));
   }
 
   function attemptedRecently(version) {
@@ -180,6 +189,7 @@
       focusedEditable: isEditableField(document.activeElement),
       dirtyFields: dirtyCount(),
       dialogOpen: dialogOpen(),
+      workInProgress: workInProgress(),
       attemptedRecently: attemptedRecently(pendingVersion)
     });
     if (safe) {

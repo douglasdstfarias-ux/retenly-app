@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.13">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.14">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -282,15 +282,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.13"></script>
-<script src="assets/service-cycles.js?v=20261217.13"></script>
-<script src="assets/version-check.js?v=20261217.13"></script>
-<script src="assets/anti-ban.js?v=20261217.13"></script>
+<script src="assets/supabase.js?v=20261217.14"></script>
+<script src="assets/service-cycles.js?v=20261217.14"></script>
+<script src="assets/version-check.js?v=20261217.14"></script>
+<script src="assets/anti-ban.js?v=20261217.14"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.13";
+window.RETENLY_VERSION = "20261217.14";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1727,7 +1727,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.13');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.14');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -2001,6 +2001,17 @@ async function load(preferredMerchantId){
       state.adminMetricsError = '';
       state._adminMetricsErrorShown = false;
       state.adminMetrics = data || [];
+      // Separar aberto/fechado no Admin (Bio 17/12): total único lia
+      // "pedidos" em comanda já fechada. Se a leitura falhar, mantém o
+      // total do RPC com rótulo neutro, sem inventar separação.
+      try{
+        const {data:apptRows,error:apptError}=await sb.from('appointments').select('merchant_id,status,completed_at');
+        if(!apptError&&Array.isArray(apptRows)){
+          const byMerchant={};
+          apptRows.forEach(a=>{const st=String(a.status||'').toLowerCase();const closed=st==='atendido'||st==='realizado'||!!a.completed_at;const bucket=byMerchant[a.merchant_id]||(byMerchant[a.merchant_id]={open:0,closed:0});if(closed)bucket.closed++;else bucket.open++;});
+          state.adminMetrics.forEach(r=>{const b=byMerchant[r.merchant_id]||{open:0,closed:0};r.appointments_open_count=b.open;r.appointments_closed_count=b.closed;});
+        }
+      }catch(e){}
     }
     if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
   }
@@ -6145,8 +6156,8 @@ function appointmentResultsHtml(){
     const valueLabel=closed?(service?'receita de serviços':'receita recuperada'):(st==='confirmado'?'horário confirmado · valor previsto, ainda não conta':'valor previsto');
     const actions=closed?'':`${st==='agendado'?`<button class="secondary" onclick="updateAppointment('${a.id}','confirmado')">Confirmar horário</button>`:''}<button onclick="startCloseAppointment('${a.id}')">Fechar comanda</button>`;
     const closeForm=closing?`<form novalidate onsubmit="closeAppointment(event,'${a.id}')" style="margin-top:10px"><label>Valor final da comanda (R$) — use 0 se atendeu sem venda<input id="closeValue-${esc(a.id)}" name="value" inputmode="decimal" value="${(Number(a.revenue_cents||0)/100).toFixed(2).replace('.',',')}"></label><p class="muted" id="closeValueError-${esc(a.id)}" role="alert" style="color:#b3261e"></p><div class="compact-actions" style="justify-content:flex-start"><button>Salvar fechamento</button><button type="button" class="secondary" onclick="cancelCloseAppointment()">Cancelar</button></div></form>`:'';
-    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${esc(a.status)}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
-  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum agendamento/pedido neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
+    return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(byId[a.contact_id]?.name||'Cliente')}</div><div class="compact-meta"><span class="badge ${closed?'ok':''}">${closed?'comanda fechada':st==='confirmado'?'confirmado · em aberto':'em aberto'}</span>${a.service_name?`<span>${esc(a.service_name)}</span>`:''}<span>${valueLabel} ${money(a.revenue_cents)}</span>${!closed&&pixDepositHintText(Number(a.revenue_cents||0))?`<span>${esc(pixDepositHintText(Number(a.revenue_cents||0)))}</span>`:''}${a.sale_confirmed_at?`<span>venda confirmada em ${fmtDate(a.sale_confirmed_at)}</span>`:''}</div>${closeForm}</div><div class="compact-actions">${actions}${closed&&Number(a.revenue_cents||0)>0?`<button class="secondary" onclick="requestReview('${a.id}')">⭐ Avaliação amanhã</button>`:''}</div></div>`;}).join('');
+  return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.appointments.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhuma comanda neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="appointmentListState.limit+=10;refreshAppointmentResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAppointmentResults(){const el=document.getElementById('appointmentResults');if(el)el.innerHTML=appointmentResultsHtml();else render();}
 function funnelHtml(m){
@@ -6177,9 +6188,9 @@ function resultsView(m){
   ${funnelHtml(m)}
   ${recoveredWithoutValueHtml()}
   <details class="fold"><summary>Resumo para copiar</summary><textarea id="summaryText" readonly style="margin-top:10px">${esc(summary)}</textarea><button onclick="copyText(document.getElementById('summaryText').value)">Copiar resumo</button></details>
-  <div class="card" style="margin-top:16px"><h2>Agendamentos/pedidos</h2><p class="muted">Horário confirmado ainda é valor previsto. Ao concluir, toque em <strong>Fechar comanda</strong>, confira o valor final e salve — a receita entra no Painel e aqui na hora.</p>
+  <div class="card" style="margin-top:16px"><h2>Agendamentos e comandas</h2><p class="muted">Em aberto e concluídas separados: comanda fechada não volta para pedidos. Horário confirmado ainda é valor previsto. Ao concluir, toque em <strong>Fechar comanda</strong>, confira o valor final e salve — a receita entra no Painel e aqui na hora.</p>
   <div class="list-tools"><label>Buscar<input value="${esc(appointmentListState.query)}" placeholder="Cliente ou telefone" oninput="appointmentListState.query=this.value;appointmentListState.limit=10;refreshAppointmentResults()"></label>
-  <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':esc(st)}</button>`).join('')}</div></div>
+  <div class="chip-row">${statuses.map(st=>`<button type="button" class="${appointmentListState.status===st?'active':''}" onclick="appointmentListState.status='${esc(st)}';appointmentListState.limit=10;render()">${st==='todos'?'Todos':st==='atendido'||st==='realizado'?'Concluídas':st==='confirmado'?'Confirmados em aberto':st==='agendado'?'Em aberto':esc(st)}</button>`).join('')}</div></div>
   <div id="appointmentResults">${appointmentResultsHtml()}</div></div>`;
 }
 function startCloseAppointment(id){
@@ -7238,7 +7249,7 @@ function adminResultsHtml(){
   const q=adminListState.query;
   const filtered=state.adminMetrics.filter(r=>(adminListState.status==='todos'||String(r.status||'').toLowerCase()===adminListState.status)&&matchesSearch(q,[r.business_name,r.segment,r.owner_email,r.status].join(' ')));
   const visible=filtered.slice(0,adminListState.limit);
-  const rows=visible.map(r=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(r.business_name)}</div><div class="compact-meta"><span class="badge">${esc(r.status)}</span><span>${esc(r.segment||'')}</span><span>${esc(r.owner_email||'')}</span></div><div class="compact-meta"><span>${r.contacts_count} clientes</span><span>${r.authorized_contacts} autorizados</span><span>${r.sent_count} enviados</span><span>${r.replies_count} respostas</span><span>${r.quero_count} QUERO</span><span>${r.appointments_count} agend./pedidos</span><span>${money(r.revenue_cents)}</span><span>${r.optout_count} SAIR</span>${r.last_activity_at?`<span>última atividade ${new Date(r.last_activity_at).toLocaleString('pt-BR')}</span>`:''}</div></div><div class="compact-actions"><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">Abrir</button></div></div>`).join('');
+  const rows=visible.map(r=>`<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(r.business_name)}</div><div class="compact-meta"><span class="badge">${esc(r.status)}</span><span>${esc(r.segment||'')}</span><span>${esc(r.owner_email||'')}</span></div><div class="compact-meta"><span>${r.contacts_count} clientes</span><span>${r.authorized_contacts} autorizados</span><span>${r.sent_count} enviados</span><span>${r.replies_count} respostas</span><span>${r.quero_count} QUERO</span><span>${r.appointments_open_count!==undefined?`${r.appointments_open_count} em aberto · ${r.appointments_closed_count} concluída(s)`:`${r.appointments_count} comandas (total)`}</span><span>${money(r.revenue_cents)}</span><span>${r.optout_count} SAIR</span>${r.last_activity_at?`<span>última atividade ${new Date(r.last_activity_at).toLocaleString('pt-BR')}</span>`:''}</div></div><div class="compact-actions"><button class="secondary" onclick="adminOpenMerchant('${r.merchant_id}')">Abrir</button></div></div>`).join('');
   return `<p class="return-count">Mostrando ${visible.length} de ${filtered.length} no filtro · ${state.adminMetrics.length} no total</p><div class="compact-list">${rows||'<div class="list-empty">Nenhum comerciante neste filtro.</div>'}</div>${visible.length<filtered.length?`<button type="button" class="secondary list-more" onclick="adminListState.limit+=10;refreshAdminResults()">Mostrar mais 10 (${filtered.length-visible.length} restante(s))</button>`:''}`;
 }
 function refreshAdminResults(){const el=document.getElementById('adminResults');if(el)el.innerHTML=adminResultsHtml();else render();}

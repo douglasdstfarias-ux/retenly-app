@@ -169,3 +169,12 @@ assert.match(index, /completed_at:stamp,sale_confirmed_at:valueCents>0\?stamp:nu
 assert.match(index, /value="fechado" checked/, "comanda fechada pré-marcada como prioridade (Bio)");
 assert.doesNotMatch(index, /value="agendado" checked/, "confirmou horário não vem pré-marcado");
 console.log("perdido-duplicado-fechado-prioridade: ok");
+
+// Rótulos pedidos separados (Bio 17/12: lista e Admin)
+assert.match(index, /<h2>Agendamentos e comandas<\/h2>/, "lista sem pedidos no título");
+assert.doesNotMatch(index, /<h2>Agendamentos\/pedidos<\/h2>/, "fechada não lê pedidos");
+assert.match(index, /comanda fechada/, "selo da fechada claro");
+assert.match(index, /appointments_open_count/, "Admin separa em aberto");
+assert.match(index, /appointments_closed_count/, "Admin separa concluídas");
+assert.doesNotMatch(index, /agend\.\/pedidos/, "Admin sem agend./pedidos");
+console.log("rotulos-pedidos-separados: ok");

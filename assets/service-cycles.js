@@ -1387,6 +1387,37 @@
     return Math.max(0, Math.round(Number(appointment && appointment.revenue_cents) || 0));
   }
 
+  // Planos/franquia: automação nunca ilimitada.
+  var RETENLY_PLANS=[
+    {code:'manual',name:'Manual assistido',amountCents:4990,includedMessages:0,description:'Você envia pelo seu próprio WhatsApp. Custo de mensagem zero.'},
+    {code:'automacao',name:'Automação',amountCents:9990,includedMessages:150,description:'150 mensagens de automação inclusas por ciclo.'}
+  ];
+  var MESSAGE_PACKAGES=[
+    {code:'pacote_100',messages:100,amountCents:4990},
+    {code:'pacote_200',messages:200,amountCents:8990}
+  ];
+  function planByCode(code){return RETENLY_PLANS.find(function(x){return x.code===code;})||RETENLY_PLANS[0];}
+  function subscriptionPlan(sub){
+    if(!sub) return RETENLY_PLANS[0];
+    if(sub.plan_code) return planByCode(sub.plan_code);
+    var name=String(sub.plan_name||'').toLowerCase();
+    if(name.indexOf('automa')>=0||Number(sub.amount_cents||0)>=9990) return RETENLY_PLANS[1];
+    return RETENLY_PLANS[0];
+  }
+  function messageBalance(sub){
+    var plan=subscriptionPlan(sub);
+    var included=sub&&sub.automation_included_messages!=null?Math.max(0,Math.round(Number(sub.automation_included_messages)||0)):plan.includedMessages;
+    var extra=Math.max(0,Math.round(Number(sub&&sub.automation_extra_balance)||0));
+    var used=Math.max(0,Math.round(Number(sub&&sub.automation_used_cycle)||0));
+    var total=included+extra;
+    return {plan:plan,included:included,extra:extra,used:used,total:total,remaining:Math.max(0,total-used),unlimited:false,exhausted:plan.code==='automacao'&&total-used<=0};
+  }
+  function canSendAutomation(sub,count){
+    var b=messageBalance(sub); var n=Math.max(1,Math.round(Number(count)||1));
+    return b.plan.code==='automacao'&&b.remaining>=n;
+  }
+
+
   var api = {
     SERVICE_CYCLES: SERVICE_CYCLES,
     SEGMENT_PROFILES: SEGMENT_PROFILES,
@@ -1434,7 +1465,13 @@
     APPOINTMENT_ITEM_CATEGORIES: APPOINTMENT_ITEM_CATEGORIES,
     normalizeAppointmentItems: normalizeAppointmentItems,
     appointmentItemsTotalCents: appointmentItemsTotalCents,
-    appointmentRevenueCents: appointmentRevenueCents
+    appointmentRevenueCents: appointmentRevenueCents,
+    RETENLY_PLANS: RETENLY_PLANS,
+    MESSAGE_PACKAGES: MESSAGE_PACKAGES,
+    planByCode: planByCode,
+    subscriptionPlan: subscriptionPlan,
+    messageBalance: messageBalance,
+    canSendAutomation: canSendAutomation
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

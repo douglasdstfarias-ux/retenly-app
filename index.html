@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.26">
+<link rel="manifest" href="manifest.webmanifest?v=20261217.27">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -283,15 +283,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.26"></script>
-<script src="assets/service-cycles.js?v=20261217.26"></script>
-<script src="assets/version-check.js?v=20261217.26"></script>
-<script src="assets/anti-ban.js?v=20261217.26"></script>
+<script src="assets/supabase.js?v=20261217.27"></script>
+<script src="assets/service-cycles.js?v=20261217.27"></script>
+<script src="assets/version-check.js?v=20261217.27"></script>
+<script src="assets/anti-ban.js?v=20261217.27"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.26";
+window.RETENLY_VERSION = "20261217.27";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1794,7 +1794,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.26');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.27');
     navigator.serviceWorker.addEventListener('message',(event)=>{
       if(event.data?.type==='retenly-open-reply'){
         const id=new URL(event.data.url,location.href).searchParams.get('resposta')||'';
@@ -7591,13 +7591,28 @@ function subscriptionPaymentHtml(sub){
   :'<p class="muted">A chave Pix ainda não foi cadastrada pelo Admin. Chame o suporte antes de pagar — e mesmo assim já pode declarar abaixo se já tiver pago.</p>'}
   ${declarePaymentFormHtml(sub)}`;
 }
+
+function plansHtml(sub){
+  const lib=window.RetenlyServiceCycles||{};
+  const plans=lib.RETENLY_PLANS||[{code:'manual',name:'Manual assistido',amountCents:4990,includedMessages:0,description:'Você envia pelo seu próprio WhatsApp. Custo de mensagem zero.'},{code:'automacao',name:'Automação',amountCents:9990,includedMessages:150,description:'150 mensagens de automação inclusas por ciclo.'}];
+  const packages=lib.MESSAGE_PACKAGES||[{code:'pacote_100',messages:100,amountCents:4990},{code:'pacote_200',messages:200,amountCents:8990}];
+  const balance=typeof lib.messageBalance==='function'?lib.messageBalance(sub):{plan:plans[0],included:0,extra:0,used:0,total:0,remaining:0};
+  const support=cfg.supportWhatsApp||'5581979050902';
+  const request=(text)=>`<a class="btn secondary" ${waAttrs()} href="${waLink(support,text)}">Quero este</a>`;
+  return `<h3 style="margin-top:18px">Planos</h3>
+  <div class="grid">${plans.map(plan=>`<div class="card" style="margin:0"><strong>${esc(plan.name)}</strong>${balance.plan.code===plan.code?' <span class="badge ok">seu plano</span>':''}<div class="metric">${money(plan.amountCents)}<small>/mês</small></div><p class="muted">${esc(plan.description)}</p>${balance.plan.code===plan.code?'':request(`Oi! Quero o plano ${plan.name} do Retenly (${money(plan.amountCents)}/mês) para o ${state.merchant.business_name}.`)} </div>`).join('')}</div>
+  <div class="notice" style="margin-top:14px"><strong>Saldo de automação:</strong> ${balance.remaining} de ${balance.total} mensagem(ns) neste ciclo (${balance.included} inclusas + ${balance.extra} extras − ${balance.used} usadas). <strong>Automação nunca é ilimitada</strong> — acabou o saldo, pausa até renovar ou comprar pacote.</div>
+  <h3 style="margin-top:18px">Pacotes extras</h3>
+  <div class="grid">${packages.map(pack=>`<div class="card" style="margin:0"><strong>+${pack.messages} mensagens</strong><div class="metric">${money(pack.amountCents)}</div>${request(`Oi! Quero o pacote extra de ${pack.messages} mensagens do Retenly (${money(pack.amountCents)}) para o ${state.merchant.business_name}.`)}</div>`).join('')}</div>`;
+}
 function subscriptionSettingsHtml(){
   const sub=state.mySubscription;
   if(!sub){
-    return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, plano Essencial ${money(4990)}/mês por Pix manual.`}</p><button type="button" class="secondary" onclick="openSettingsSection('indicacao')">🎁 Indique e ganhe 1 mês grátis ›</button></div>`;
+    return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2><p class="muted">${state.billingError?'Assinatura ainda não ativada no banco. Fale com o suporte do Retenly.':`Piloto até ${fmtDate(state.merchant.pilot_ends_at)}. Depois, manual ${money(4990)}/mês ou automação ${money(9990)}/mês com 150 mensagens.`}</p>${plansHtml(null)}<button type="button" class="secondary" onclick="openSettingsSection('indicacao')">🎁 Indique e ganhe 1 mês grátis ›</button></div>`;
   }
   return `<div class="card" style="margin-bottom:16px"><h2>Minha assinatura</h2>
   <div class="compact-meta"><span class="badge ${effectiveSubStatus(sub)==='overdue'?'warn-badge':effectiveSubStatus(sub)==='active'?'ok':''}">${subStatusLabel(sub)}</span><span>Plano ${esc(sub.plan_name||'Essencial')}</span><span>${money(sub.amount_cents)}/mês</span><span>piloto ${fmtDate(sub.pilot_started_at)} a ${fmtDate(sub.pilot_ends_at)}</span><span>vencimento ${fmtDate(sub.next_due_date)}</span></div>
+  ${plansHtml(sub)}
   ${subscriptionPaymentHtml(sub)}
   <div class="notice" style="margin-top:14px">🎁 <strong>Indique e ganhe 1 mês grátis:</strong> quando um comerciante indicado por você pagar a primeira mensalidade, você ganha 1 mês de crédito. <button type="button" class="secondary" onclick="openSettingsSection('indicacao')">Ver meu link de indicação ›</button></div>
   </div>`;

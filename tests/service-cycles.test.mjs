@@ -34,6 +34,11 @@ const {
   normalizeAppointmentItems,
   appointmentItemsTotalCents,
   appointmentRevenueCents,
+  RETENLY_PLANS,
+  MESSAGE_PACKAGES,
+  subscriptionPlan,
+  messageBalance,
+  canSendAutomation,
 } = require("../assets/service-cycles.js");
 
 const TODAY = "2026-12-16";
@@ -823,4 +828,18 @@ assert.deepEqual(
   assert.equal(appointmentRevenueCents(appointment),9000); // nunca 18000
 }
 
+
+// Planos/franquia: manual 49,90; automação 99,90/150; pacotes; nunca ilimitado.
+{
+  assert.equal(RETENLY_PLANS[0].amountCents,4990);
+  assert.equal(RETENLY_PLANS[1].amountCents,9990);
+  assert.equal(RETENLY_PLANS[1].includedMessages,150);
+  assert.deepEqual(MESSAGE_PACKAGES.map(p=>[p.messages,p.amountCents]),[[100,4990],[200,8990]]);
+  assert.equal(subscriptionPlan({amount_cents:4990}).code,'manual');
+  assert.equal(subscriptionPlan({plan_code:'automacao'}).code,'automacao');
+  const b=messageBalance({plan_code:'automacao',automation_extra_balance:100,automation_used_cycle:240});
+  assert.equal(b.total,250); assert.equal(b.remaining,10); assert.equal(b.unlimited,false);
+  assert.equal(canSendAutomation({plan_code:'automacao',automation_used_cycle:150},1),false);
+  assert.equal(canSendAutomation({plan_code:'manual'},1),false);
+}
 console.log("service-cycles: todos os testes passaram");

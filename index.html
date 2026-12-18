@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.34">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.35">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.34"></script>
-<script src="assets/service-cycles.js?v=20261218.34"></script>
-<script src="assets/version-check.js?v=20261218.34"></script>
-<script src="assets/anti-ban.js?v=20261218.34"></script>
+<script src="assets/supabase.js?v=20261218.35"></script>
+<script src="assets/service-cycles.js?v=20261218.35"></script>
+<script src="assets/version-check.js?v=20261218.35"></script>
+<script src="assets/anti-ban.js?v=20261218.35"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.34";
+window.RETENLY_VERSION = "20261218.35";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -674,7 +674,7 @@ function effectiveReplyIntent(reply){
   if(REPLY_INTENT_LABEL[stored] && stored!=='outra' && stored!=='duvida') return stored;
   return fromText;
 }
-const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Vendedor/Loja','Serviços'];
+const BUSINESS_SEGMENTS=['Barbearia','Salão de beleza','Manicure/Unhas','Estética','Pet shop','Mecânico/Oficina','Lava-jato','Restaurante','Vendedor/Loja','Serviços','Tecnologia/IA','Marketing digital','Educação/Cursos','Saúde/Clínica','Construção/Reforma','Outro'];
 function segmentOptionsHtml(selected){
   // Sem segmento informado (criação de negócio): nenhuma pré-seleção.
   // Pré-selecionar "Barbearia" fazia comerciante de outro ramo criar o
@@ -683,6 +683,12 @@ function segmentOptionsHtml(selected){
   if(!current) return `<option value="" selected disabled>Escolha o segmento do seu negócio</option>`+BUSINESS_SEGMENTS.map(o=>`<option>${esc(o)}</option>`).join('');
   const options=BUSINESS_SEGMENTS.includes(current)?BUSINESS_SEGMENTS:[current,...BUSINESS_SEGMENTS];
   return options.map(o=>`<option ${o===current?'selected':''}>${esc(o)}</option>`).join('');
+}
+let segmentFieldSeq=0;
+function segmentFieldHtml(current,required){
+  const id='segmentOptions'+(++segmentFieldSeq);
+  const value=String(current||'').trim();
+  return `<input name="segment" list="${id}" value="${esc(value)}" placeholder="Escolha ou escreva o segmento" autocomplete="off" ${required?'required':''}><datalist id="${id}">${BUSINESS_SEGMENTS.map(o=>`<option value="${esc(o)}"></option>`).join('')}</datalist><span class="muted">Não achou o seu? Escreva livre, ex.: Século Digital, IA, consultoria.</span>`;
 }
 function merchantSegmentKind(segmentOverride){
   const seg=String(segmentOverride||state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1896,7 +1902,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.34');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.35');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2676,7 +2682,7 @@ function renderAuth(){
   ${inviteBanner}${referralBanner}
   <div class="split">
     <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
-    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
+    <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
     <div class="card"><h3>Sem sistema? Cliente se cadastra pelo seu link/QR</h3><p class="muted">Coloque o link na bio, status e balcão. Cliente novo deixa nome, WhatsApp e autorização, e entra direto na sua lista. Quem já é cliente você importa do sistema, do grupo/etiqueta Clientes ou colando a lista.</p></div>
@@ -2707,7 +2713,7 @@ async function disablePushOnLogout(){
 async function logout(){await disablePushOnLogout();settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
-  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
+  <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
 }
 async function createMerchant(e){e.preventDefault();return withActionLock('create-merchant',e.target,()=>createMerchantLocked(e));}
 async function createMerchantLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
@@ -2990,7 +2996,7 @@ function noMerchantView(){
   const admin=isAdminView();
   return `<div class="card"><h2>Abra um negócio para usar esta aba</h2><p class="muted">Painel, Captar clientes, Clientes, Campanhas, Envios, Respostas, Resultados e Configurações (engrenagem ⚙️) trabalham dentro de um negócio.${admin?' A aba Admin Douglas continua disponível para monitorar todos.':''}</p>
   ${state.merchants.length?`<h3>${admin?'Negócios existentes':'Seus negócios'}</h3>${existingMerchantsList()}`:''}
-  <h3 style="margin-top:20px">${state.merchants.length?'Ou crie um novo negócio':'Crie o seu negócio'}</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar meu negócio</button></form></div>`;
+  <h3 style="margin-top:20px">${state.merchants.length?'Ou crie um novo negócio':'Crie o seu negócio'}</h3><form onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar meu negócio</button></form></div>`;
 }
 function renderApp(){
   if(!state.merchant){
@@ -5728,7 +5734,7 @@ function demoMessageHtml(){
         <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa o genérico do segmento" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
       </div>
       <div>
-        <label>Segmento dele<select id="demoSegment" onchange="updateDemoField('segment',this.value)" oninput="updateDemoField('segment',this.value)">${BUSINESS_SEGMENTS.map(o=>`<option ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}</select></label>
+        <label>Segmento dele<input id="demoSegment" list="demoSegmentOptions" value="${esc(demoForm.segment)}" placeholder="Escolha ou escreva o segmento" autocomplete="off" onchange="updateDemoField('segment',this.value)" oninput="updateDemoField('segment',this.value)"><datalist id="demoSegmentOptions">${BUSINESS_SEGMENTS.map(o=>`<option value="${esc(o)}"></option>`).join('')}</datalist><span class="muted">Não achou? Escreva livre, ex.: Século Digital, IA, consultoria.</span></label>
         <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Progressiva Marroquina" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
         <label>Nome do cliente de exemplo (opcional)<input id="demoClientName" value="${esc(demoForm.clientName)}" placeholder="Ex.: Maria — quem receberia a mensagem" autocapitalize="words" oninput="updateDemoField('clientName',this.value)"></label>
         <div class="split">
@@ -8382,7 +8388,7 @@ function updatePixDepositPreview(){
 function businessSettingsHtml(){
   const m=merchantReplyInfo();
   return `<form class="card" onsubmit="saveSettings(event)"><h2>🏪 Meu negócio</h2>${merchantLogoSettingsHtml()}
-  <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento<select name="segment">${segmentOptionsHtml(m.segment)}</select></label>
+  <label>Nome<input name="business_name" value="${esc(m.business_name)}"></label><label>Segmento${segmentFieldHtml(m.segment,false)}</label>
   <label>WhatsApp<input name="whatsapp_number" value="${esc(m.whatsapp_number||'')}"></label>
   <label>Abrir mensagens no<select name="whatsapp_app"><option value="business" ${whatsAppAppPreference()==='business'?'selected':''}>WhatsApp Business</option><option value="personal" ${whatsAppAppPreference()==='personal'?'selected':''}>WhatsApp pessoal</option></select></label>
   <details class="fold"><summary>⭐ Avaliação no Google</summary><div style="margin-top:10px">

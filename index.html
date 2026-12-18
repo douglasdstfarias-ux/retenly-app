@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261217.31">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.32">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261217.31"></script>
-<script src="assets/service-cycles.js?v=20261217.31"></script>
-<script src="assets/version-check.js?v=20261217.31"></script>
-<script src="assets/anti-ban.js?v=20261217.31"></script>
+<script src="assets/supabase.js?v=20261218.32"></script>
+<script src="assets/service-cycles.js?v=20261218.32"></script>
+<script src="assets/version-check.js?v=20261218.32"></script>
+<script src="assets/anti-ban.js?v=20261218.32"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261217.31";
+window.RETENLY_VERSION = "20261218.32";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -367,7 +367,71 @@ const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], appointmentItems:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], appointmentItems:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false, suppressions:[], merchantRoles:{}, _merchantLoadSeq:0, _billingLoadSeq:0, _actingAsAdmin:false, loadWarnings:[] };
+
+const _criticalActionLocks=new Set();
+function newIdempotencyKey(){return crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&0x3|0x8)).toString(16);});}
+function formIdempotencyKey(form,name){if(!form.dataset[name])form.dataset[name]=newIdempotencyKey();return form.dataset[name];}
+async function withActionLock(key,form,fn){
+  if(_criticalActionLocks.has(key))return null;
+  _criticalActionLocks.add(key);
+  const buttons=form?[...form.querySelectorAll('button')]:[];
+  const old=buttons.map(b=>[b,b.disabled,b.textContent]);
+  buttons.forEach(b=>{b.disabled=true;});
+  try{return await fn();}
+  finally{_criticalActionLocks.delete(key);old.forEach(([b,disabled,text])=>{if(document.body.contains(b)){b.disabled=disabled;b.textContent=text;}});}
+}
+function parseMoneyBR(value){
+  if(typeof value==='number')return Number.isFinite(value)?value:NaN;
+  let t=String(value??'').trim().replace(/R\$\s*/gi,'').replace(/\s+/g,'');
+  if(!t)return 0;
+  if(!/^-?[\d.,]+$/.test(t))return NaN;
+  const neg=t.startsWith('-');t=t.replace(/^-/,'');
+  if(t.includes(',')){
+    const parts=t.split(',');if(parts.length!==2)return NaN;
+    const intPart=parts[0].replace(/\./g,''),decPart=parts[1];
+    if(!/^\d+$/.test(intPart)||!/^\d{1,2}$/.test(decPart))return NaN;
+    t=intPart+'.'+decPart.padEnd(2,'0');
+  }else if(t.includes('.')){
+    const parts=t.split('.');
+    if(parts.length>2){if(parts.slice(1).some(x=>x.length!==3))return NaN;t=parts.join('');}
+    else if(parts[1].length===3&&parts[0].length<=3)t=parts.join('');
+    else{if(!/^\d+$/.test(parts[0])||!/^\d{1,2}$/.test(parts[1]))return NaN;t=parts[0]+'.'+parts[1].padEnd(2,'0');}
+  }
+  const n=Number(t);return neg?-n:n;
+}
+function moneyToCents(value){const n=parseMoneyBR(value);return Number.isFinite(n)?Math.round(n*100):NaN;}
+function normalizedPhoneKey(phone){let d=String(phone||'').replace(/\D/g,'');if(d.startsWith('0055'))d=d.slice(2);if(d.length===11)d='55'+d;return d;}
+function isSuppressedPhone(phone){const key=normalizedPhoneKey(phone);return (state.suppressions||[]).some(x=>normalizedPhoneKey(x.phone_normalized||x.phone)===key);}
+function currentMerchantRole(){if(state.profile?.role==='admin'&&!state.previewMerchant)return 'admin';return state.merchantRoles?.[state.merchant?.id]||(state.merchant?.owner_id===state.user?.id?'owner':'viewer');}
+function resetTransientMerchantState(){
+  state.contacts=[];state.campaigns=[];state.sends=[];state.replies=[];state.appointments=[];state.appointmentItems=[];
+  state.serviceHistory=[];state.serviceHistoryAvailable=false;state.suppressions=[];state.loadWarnings=[];
+  state.pendingAppointment=null;state.editingContactId='';state.profileContactId='';state.mySubscription=null;state.myReferralInvite=null;
+  state.serviceFormFeedback=null;state.serviceFormOpen=false;state.serviceFormValues=null;state.serviceFormIdempotencyKey='';state.serviceFormIdempotencySig='';
+  const set=(name,value)=>{try{eval(name+'=value');}catch(e){}};
+  // Atribuições diretas abaixo são executadas só após o script inteiro carregar.
+  if(typeof importPreview!=='undefined')importPreview=null;
+  if(typeof importPreviewFilter!=='undefined')importPreviewFilter={query:'',tag:'',limit:20};
+  if(typeof importSettings!=='undefined')importSettings={consent:'pendente',source:'Importação do comerciante',tags:'',paste:''};
+  if(typeof returnListState!=='undefined')returnListState={query:'',minDays:0,limit:20,classification:'todas'};
+  if(typeof campaignSegmentTag!=='undefined')campaignSegmentTag='';
+  if(typeof campaignSegmentDays!=='undefined')campaignSegmentDays=0;
+  if(typeof campaignBatchLimit!=='undefined')campaignBatchLimit=10;
+  if(typeof showCampaignForm!=='undefined')showCampaignForm=false;
+  if(typeof campaignListState!=='undefined')campaignListState={query:'',status:'todas',limit:10};
+  if(typeof sendListState!=='undefined')sendListState={query:'',status:'pendente',limit:10};
+  if(typeof skippedSendIds!=='undefined')skippedSendIds=[];
+  if(typeof replyListState!=='undefined')replyListState={query:'',filter:'todas',limit:10};
+  if(typeof replyContactId!=='undefined')replyContactId='';
+  if(typeof focusReplyId!=='undefined')focusReplyId='';
+  if(typeof suggestionDraft!=='undefined')suggestionDraft=null;
+  if(typeof appointmentListState!=='undefined')appointmentListState={query:'',status:'todos',limit:10};
+  if(typeof reviewPanelState!=='undefined')reviewPanelState=null;
+  if(typeof catalogDraft!=='undefined')catalogDraft={id:'',name:'',price:'',description:'',photo:''};
+  if(typeof scheduledForm!=='undefined')scheduledForm={open:false,feedback:null,values:null,clientId:'',messageDirty:false,seen:'seen'};
+}
+function isMissingRpcError(error){return /PGRST202|function .* does not exist|could not find the function|schema cache/i.test(String(error?.message||''));}
 
 const money = cents => (Number(cents||0)/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1832,7 +1896,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261217.31');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.32');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2086,6 +2150,7 @@ async function load(preferredMerchantId){
   const {data:merchants, error:merchantsError} = await sb.from('merchants').select('*').order('created_at',{ascending:false});
   if(merchantsError) notify('Erro ao carregar negócios: '+merchantsError.message);
   state.merchants = merchants || [];
+  try{const {data:memberships}=await sb.from('merchant_members').select('merchant_id,member_role').eq('user_id',state.user.id);state.merchantRoles=Object.fromEntries((memberships||[]).map(x=>[x.merchant_id,x.member_role]));}catch(e){state.merchantRoles={};}
   // Se confirmou e-mail depois do cadastro pelo convite, conclui a criação aqui.
   const pending = pendingSignup();
   if(pending && !state.merchants.length && String(pending.email||'').toLowerCase()===String(state.user.email||'').toLowerCase() && !state._pendingSignupDone){
@@ -2135,10 +2200,18 @@ function pendingSignup(){ try{return JSON.parse(localStorage.getItem('retenly_pe
 function savePendingSignup(data){ try{localStorage.setItem('retenly_pending_signup',JSON.stringify(data));}catch(e){} }
 function clearPendingSignup(){ try{localStorage.removeItem('retenly_pending_signup');}catch(e){} }
 async function createMerchantFromPending(pending){
-  const args={p_business_name:pending.business_name,p_segment:pending.segment,p_whatsapp_number:pending.whatsapp};
-  const {data,error}=pending.invite_code
+  if(!pending.client_request_id)pending.client_request_id=newIdempotencyKey();
+  const args={p_business_name:pending.business_name,p_segment:pending.segment,p_whatsapp_number:pending.whatsapp,p_client_request_id:pending.client_request_id};
+  let result=pending.invite_code
     ? await sb.rpc('create_merchant_with_invite',{p_code:pending.invite_code,...args})
     : await sb.rpc('create_merchant_for_current_user',args);
+  if(result.error&&isMissingRpcError(result.error)){
+    const legacy={p_business_name:pending.business_name,p_segment:pending.segment,p_whatsapp_number:pending.whatsapp};
+    result=pending.invite_code
+      ? await sb.rpc('create_merchant_with_invite',{p_code:pending.invite_code,...legacy})
+      : await sb.rpc('create_merchant_for_current_user',legacy);
+  }
+  const {data,error}=result;
   if(error){ notify(error.message); return null; }
   if(pending.referral_code && data){
     try{ await recordReferralAttribution(pending,data); }catch(e){/* indicação nunca trava o cadastro */}
@@ -2146,6 +2219,7 @@ async function createMerchantFromPending(pending){
   return data;
 }
 async function loadBillingData(){
+  const seq=++state._billingLoadSeq;const merchantIdAtStart=state.merchant?.id||null;
   state.billingError='';
   try{
     if(state.profile?.role==='admin'){
@@ -2183,6 +2257,7 @@ async function loadBillingData(){
         state.invites=state.myReferralInvite?[state.myReferralInvite]:[];
       }catch(e){ state.myReferralInvite=null; }
     }
+    if(seq!==state._billingLoadSeq||merchantIdAtStart!==(state.merchant?.id||null))return;
     state.mySubscription=state.subscriptions.find(x=>x.merchant_id===state.merchant?.id)||null;
   }catch(e){
     state.billingError=e.message||'cobrança indisponível';
@@ -2210,14 +2285,20 @@ function loadWarningHtml(){
   return `<div class="notice" role="alert" style="margin:12px 0"><strong>⚠️ Base muito grande:</strong> ${esc(w.join(' '))} Os números abaixo podem estar incompletos — fale com o suporte do Retenly.</div>`;
 }
 async function loadMerchantData(mid,opts){
+  const seq=++state._merchantLoadSeq;
   hydrateMerchantSettings();
-  const [contacts,campaigns,sends,replies,appointments] = await Promise.all([
+  const [contacts,campaigns,sends,replies,appointments,suppressions] = await Promise.all([
     fetchAllMerchantRows('contacts',mid,'last_visit_date',true),
     fetchAllMerchantRows('campaigns',mid,'created_at',false),
     fetchAllMerchantRows('sends',mid,'created_at',false),
     fetchAllMerchantRows('replies',mid,'created_at',false),
-    fetchAllMerchantRows('appointments',mid,'created_at',false)
+    fetchAllMerchantRows('appointments',mid,'created_at',false),
+    sb.from('contact_suppressions').select('*').eq('merchant_id',mid)
   ]);
+  if(seq!==state._merchantLoadSeq||state.merchant?.id!==mid)return false;
+  const firstLoadError=[contacts,campaigns,sends,replies,appointments].find(r=>r.error)?.error;
+  if(firstLoadError){notify('Erro ao carregar dados do negócio: '+firstLoadError.message);return false;}
+  state.suppressions=suppressions.error?[]:(suppressions.data||[]);
   state.loadWarnings=[['clientes',contacts],['campanhas',campaigns],['envios',sends],['respostas',replies],['comandas',appointments]]
     .filter(([,r])=>r.truncated).map(([label])=>`Carreguei só os primeiros ${LOAD_MAX_ROWS} registros de ${label}.`);
   state.contacts=applyLocalPetNames(contacts.data||[]);
@@ -2241,6 +2322,7 @@ async function loadMerchantData(mid,opts){
     if(items.truncated)state.loadWarnings.push(`Carreguei só os primeiros ${LOAD_MAX_ROWS} itens de comanda.`);
     state.appointmentItems=items.error?[]:(items.data||[]);
   }catch(e){ state.appointmentItems=[]; }
+  if(seq!==state._merchantLoadSeq||state.merchant?.id!==mid)return false;
   if(typeof knownReplySignatures!=='undefined')state.replies.forEach(r=>knownReplySignatures.set(String(r.id),replySignature(r)));
   return trackReplyAlerts(mid,Boolean(opts&&opts.alertNewReplies));
 }
@@ -2540,9 +2622,11 @@ function renderAuth(){
     <div class="card"><h3>Resultado sem relatório manual</h3><p class="muted">Envios, respostas, agendamentos/pedidos e receita ficam salvos na sua conta. O administrador do Retenly monitora o piloto pelo painel dele, e cada comerciante enxerga apenas os próprios dados.</p></div>
   </div>`;
 }
-async function login(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
+async function login(e){e.preventDefault();return withActionLock('login',e.target,()=>loginLocked(e));}
+async function loginLocked(e){const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
 function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
-async function signup(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+async function signup(e){e.preventDefault();return withActionLock('signup',e.target,()=>signupLocked(e));}
+async function signupLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
 async function disablePushOnLogout(){
   // Sair da conta desliga o push DESTE aparelho: apaga a inscrição no
@@ -2563,7 +2647,8 @@ function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento<select name="segment" required>${segmentOptionsHtml('')}</select></label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
 }
-async function createMerchant(e){e.preventDefault();const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
+async function createMerchant(e){e.preventDefault();return withActionLock('create-merchant',e.target,()=>createMerchantLocked(e));}
+async function createMerchantLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
   if(isAdminView()){const pend=typeof pendingPaymentDeclarations==='function'?pendingPaymentDeclarations().length:0;items.unshift(['admin','Admin Douglas'+(pend?` 💸${pend}`:'')]);}
@@ -2695,7 +2780,7 @@ function merchantSwitcher(){
   if(!state.merchants.length) return ''; if(state.merchants.length<2 && state.merchant) return '';
   return `<label>Negócio<select onchange="switchMerchant(this.value)"><option value="">${state.merchant?'Trocar de negócio…':'Abrir um negócio…'}</option>${state.merchants.map(m=>`<option value="${m.id}" ${state.merchant&&state.merchant.id===m.id?'selected':''}>${esc(m.business_name)}</option>`).join('')}</select></label>`;
 }
-async function switchMerchant(id){if(!id)return;state.merchant=state.merchants.find(m=>m.id===id);if(state.tab==='admin')state.tab='painel';await loadMerchantData(id);await loadBillingData();render();}
+async function switchMerchant(id){if(!id)return;const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return;resetTransientMerchantState();state.merchant=merchant;state._actingAsAdmin=state.profile?.role==='admin';if(state.tab==='admin')state.tab='painel';render();await loadMerchantData(id);await loadBillingData();render();}
 
 // ---------- Logo do comerciante (capa da tela inicial) ----------
 // Persistência do piloto: localStorage por negócio (funciona já, sem depender
@@ -2882,7 +2967,9 @@ function renderApp(){
   const heroInner = (state.tab==='painel'&&!isAdminView())
     ? merchantCoverHtml()
     : `<h1>${esc(heroTitle)}</h1>${heroText?`<p>${esc(heroText)}</p>`:''}`;
-  app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${typeof provisionalAccessBannerHtml==='function'?provisionalAccessBannerHtml():''}${body}`;
+  const actingBanner=state.profile?.role==='admin'&&state.tab!=='admin'?`<div class="notice" style="margin:12px 0"><strong>Admin atuando como: ${esc(state.merchant.business_name)}</strong><br><span class="muted">Confira o negócio antes de editar, gerar fila ou registrar pagamento.</span></div>`:'';
+  const viewerBanner=currentMerchantRole()==='viewer'?`<div class="notice" style="margin:12px 0"><strong>Acesso somente leitura.</strong> Você pode consultar, mas não alterar dados deste negócio.</div>`:'';
+  app.innerHTML=`<section class="hero">${heroInner}${merchantSwitcher()}</section>${tabs()}${actingBanner}${viewerBanner}${typeof provisionalAccessBannerHtml==='function'?provisionalAccessBannerHtml():''}${body}`;
   anchorActiveTabSoon();
 }
 
@@ -2960,6 +3047,8 @@ function samePersonContacts(contactOrPhone,list){
   return (list||state.contacts||[]).filter(c=>samePersonPhone(c.phone,phone));
 }
 function personOptedOut(contactOrPhone,list){
+  const phone=typeof contactOrPhone==='string'?contactOrPhone:contactOrPhone?.phone;
+  if(phone&&isSuppressedPhone(phone))return true;
   return samePersonContacts(contactOrPhone,list).some(c=>String(c.consent_status||'').toLowerCase()==='optout');
 }
 function applyPersonOptout(contacts){
@@ -5103,7 +5192,8 @@ async function pickPhoneContacts(){
     notify('Não consegui abrir os contatos do celular aqui. Use o Excel/CSV do sistema profissional, exporte só o grupo/etiqueta de clientes em .vcf/CSV ou cole a lista de clientes.');
   }
 }
-async function confirmImport(){
+async function confirmImport(){return withActionLock('confirm-import:'+(state.merchant?.id||''),null,confirmImportLocked);}
+async function confirmImportLocked(){
   if(previewWriteBlocked()) return;
   if(!importPreview) return;
   captureImportSettings(); const consent=importSettings.consent||'pendente';
@@ -5111,7 +5201,9 @@ async function confirmImport(){
   const extraTags=(importSettings.tags||'').trim();
   const existingByPhone=new Map();
   state.contacts.forEach(c=>{const k=personPhoneKey(c.phone);if(k&&!existingByPhone.has(k))existingByPhone.set(k,c);});
-  const selected=importPreview.rows.filter(r=>r.selected&&r.valid&&!r.blocked&&!personOptedOut(r.phone));
+  const selectedAll=importPreview.rows.filter(r=>r.selected&&r.valid&&!r.blocked);
+  const selected=selectedAll.filter(r=>!personOptedOut(r.phone)&&!isSuppressedPhone(r.phone));
+  const suppressedCount=selectedAll.length-selected.length;
   if(!selected.length) return notify('Nenhum cliente válido selecionado.');
   const rows=selected.map(r=>{
     const existing=existingByPhone.get(personPhoneKey(r.phone))||samePersonContacts(r.phone)[0];
@@ -5142,7 +5234,7 @@ async function confirmImport(){
   rows.forEach(r=>{ if(r.pet_name) saveLocalPetName(r.phone,r.pet_name); });
   importPreview=null;
   await loadMerchantData(state.merchant.id); render();
-  notify(`${rows.length} cliente(s) importado(s).`);
+  notify(`${rows.length} cliente(s) importado(s).`+(suppressedCount?` ${suppressedCount} número(s) que pediram SAIR ficaram fora.` :''));
 }
 function captureView(){
   const link=captureUrl(state.merchant.id);
@@ -5659,7 +5751,7 @@ function contactRowFromForm(f,existing){
     consent_source:String(f.get('consent_source')||existing?.consent_source||''),
     consent_at:consentStatus==='autorizado'?(existing?.consent_at||new Date().toISOString()):(existing?.consent_at||null),
     optout_at:consentStatus==='optout'?(existing?.optout_at||new Date().toISOString()):null,
-    expected_value_cents:Math.round(Number(f.get('expected_value')||0)*100),
+    expected_value_cents:moneyToCents(f.get('expected_value')||0),
     notes:String(f.get('notes')||existing?.notes||''),
     last_visit_quality:quality,
     registration_source:existing?registrationSource(existing):'manual',
@@ -5672,7 +5764,7 @@ async function addContact(e){
   const existing=samePersonContacts(normalizePhoneBR(f.get('phone')).phone||f.get('phone'))[0];
   const built=contactRowFromForm(f,existing);
   if(built.error)return notify(built.error);
-  if(existing&&personOptedOut(existing))return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
+  if((existing&&personOptedOut(existing))||isSuppressedPhone(built.row.phone))return notify('Esse número já pediu SAIR e não será reativado por cadastro manual/importação.');
   if(existing)built.row.phone=existing.phone; // mesma pessoa: atualiza, não cria variante com/sem 9
   const {error}=await upsertContactsWithFallback([built.row]);
   if(error)return notify(error.message);
@@ -5750,13 +5842,19 @@ async function saveContactEdit(e,id){
 }
 async function deleteContact(id){
   if(previewWriteBlocked()) return;
+  return withActionLock('delete-contact:'+id,null,async()=>{
   const c=state.contacts.find(x=>x.id===id); if(!c)return;
-  const ok=confirm('Excluir definitivamente '+c.name+' ('+formatPhoneBR(c.phone)+')?\n\nIsso apaga o contato e o histórico ligado a ele neste negócio. Para só parar mensagens, use SAIR em vez de excluir.');
+  const ok=confirm('Excluir definitivamente '+c.name+' ('+formatPhoneBR(c.phone)+')?\n\nIsso apaga o contato e o histórico ligado a ele neste negócio. Se ele pediu SAIR, o número continua bloqueado mesmo após excluir. Para só parar mensagens, use SAIR em vez de excluir.');
   if(!ok)return;
-  const {error}=await sb.from('contacts').delete().eq('id',id).eq('merchant_id',state.merchant.id);
-  if(error)return notify(error.message);
-  state.editingContactId='';
-  await loadMerchantData(state.merchant.id);render();notify('Contato excluído.');
+  let result=await sb.rpc('delete_contact_preserving_optout',{p_merchant_id:state.merchant.id,p_contact_id:id});
+  if(result.error&&isMissingRpcError(result.error)){
+    if(personOptedOut(c))return notify('Atualize o banco com o SQL 007 antes de excluir quem pediu SAIR, para o bloqueio não se perder.');
+    result=await sb.from('contacts').delete().eq('id',id).eq('merchant_id',state.merchant.id);
+  }
+  if(result.error)return notify('Não consegui excluir: '+result.error.message);
+  state.editingContactId='';state.profileContactId='';
+  await loadMerchantData(state.merchant.id);render();notify('Contato excluído. Se havia SAIR, o número continua bloqueado.');
+  });
 }
 function csvCell(value){return '"'+String(value??'').replace(/"/g,'""')+'"';}
 function exportContactsCsv(){
@@ -5773,15 +5871,35 @@ function exportContactsCsv(){
   notify(state.contacts.length+' contato(s) exportado(s) em CSV.');
 }
 async function setConsent(id,status){
-  if(previewWriteBlocked()) return;
+  if(previewWriteBlocked()) return false;
+  return withActionLock('set-consent:'+id,null,async()=>{
   const current=state.contacts.find(c=>c.id===id);
-  if(current&&personOptedOut(current)&&status!=='optout')return notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');
-  const patch={consent_status:status,optout_at:status==='optout'?new Date().toISOString():null};
-  if(status==='autorizado'){patch.consent_at=current?.consent_at||new Date().toISOString();patch.consent_source=current?.consent_source||'Autorização confirmada pelo comerciante';}
-  const ids=current?samePersonContacts(current).map(c=>c.id):[id];
+  if(!current){notify('Cliente não encontrado neste negócio.');return false;}
+  if(personOptedOut(current)&&status!=='optout'){notify('Quem pediu SAIR continua fora. Cadastro/importação não reativa esse número.');return false;}
+  const ids=samePersonContacts(current).map(c=>c.id);
+  if(status==='optout'){
+    let rpcOk=true;
+    for(const contactId of ids){
+      const result=await sb.rpc('apply_contact_optout',{p_merchant_id:state.merchant.id,p_contact_id:contactId,p_source:'SAIR registrado no Retenly'});
+      if(result.error&&isMissingRpcError(result.error)){rpcOk=false;break;}
+      if(result.error){notify('Não consegui registrar o SAIR: '+result.error.message);return false;}
+    }
+    if(!rpcOk){
+      const nowIso=new Date().toISOString();
+      const upd=await sb.from('contacts').update({consent_status:'optout',optout_at:nowIso}).in('id',ids).eq('merchant_id',state.merchant.id);
+      if(upd.error){notify('Não consegui registrar o SAIR: '+upd.error.message);return false;}
+      const cancel=await sb.from('sends').update({status:'cancelado',updated_at:nowIso}).eq('merchant_id',state.merchant.id).in('contact_id',ids).eq('status','pendente');
+      if(cancel.error){notify('SAIR registrado no contato, mas não consegui cancelar a fila pendente: '+cancel.error.message);await loadMerchantData(state.merchant.id);render();return false;}
+    }
+    await loadMerchantData(state.merchant.id);render();notify('SAIR registrado. Envios pendentes desse cliente foram cancelados.');
+    return true;
+  }
+  const patch={consent_status:status,optout_at:null};
+  if(status==='autorizado'){patch.consent_at=current.consent_at||new Date().toISOString();patch.consent_source=current.consent_source||'Autorização confirmada pelo comerciante';}
   const {error}=await sb.from('contacts').update(patch).in('id',ids).eq('merchant_id',state.merchant.id);
-  if(error)return notify(error.message);
-  await loadMerchantData(state.merchant.id);render();
+  if(error){notify(error.message);return false;}
+  await loadMerchantData(state.merchant.id);render();return true;
+  });
 }
 
 // ---------- Proteção anti-banimento do número do comerciante ----------
@@ -5930,7 +6048,7 @@ function guardQueueWhatsApp(sendId,event){
   const send=state.sends.find(x=>String(x.id)===String(sendId));
   if(!send)return true;
   const contact=state.contacts.find(c=>String(c.id)===String(send.contact_id));
-  if(contact&&(personOptedOut(contact)||String(contact.consent_status||'').toLowerCase()!=='autorizado')){
+  if(!contact||personOptedOut(contact)||isSuppressedPhone(contact.phone)||String(contact.consent_status||'').toLowerCase()!=='autorizado'){
     if(event)event.preventDefault();
     notify('Esse cliente não está autorizado (pendente ou pediu SAIR), então não pode receber a chamada. Ele sai da fila para proteger seu número.');
     return false;
@@ -5976,6 +6094,7 @@ function realContactTags(c){return contactTags(c).filter(t=>!isTechnicalTag(t))}
 function parseSegment(tag,days){
   let cleanTag=String(tag||'').trim();
   let cleanDays=Number(days||0)||0;
+  if(cleanTag==='__todos__')return {tag:'',days:0};
   const tech=cleanTag.match(/^sem-retorno-(\d+)$/i);
   if(tech){cleanDays=cleanDays||Number(tech[1]);cleanTag='';}
   return {tag:cleanTag,days:cleanDays};
@@ -6012,9 +6131,9 @@ function persistCampaignBatchLimit(campaign,limit){
     campaignBatchLimits[id]=clean;
     try{localStorage.setItem('retenlyCampaignBatchLimits',JSON.stringify(campaignBatchLimits));}catch(e){}
   }
-  if(campaign&&typeof campaign==='object'&&Object.prototype.hasOwnProperty.call(campaign,'batch_limit')){
+  if(campaign&&typeof campaign==='object'){
     campaign.batch_limit=clean;
-    sb.from('campaigns').update({batch_limit:clean}).eq('id',campaign.id).then(({error})=>{if(error)notify('Limite salvo neste aparelho, mas não consegui salvar na campanha: '+error.message);});
+    sb.from('campaigns').update({batch_limit:clean}).eq('id',campaign.id).eq('merchant_id',state.merchant.id).then(({error})=>{if(error)notify('Limite salvo neste aparelho, mas ainda não no banco. Rode o SQL 007 para persistir: '+error.message);});
   }
   return clean;
 }
@@ -6294,8 +6413,7 @@ async function addCampaign(e){
   const form=e.target;
   const f=new FormData(form);
   const seg=parseSegment(f.get('segment_tag'),f.get('segment_days'));
-  const row={merchant_id:state.merchant.id,name:String(f.get('name')||'').trim(),segment_tag:seg.tag,segment_days:seg.days,message_template:String(f.get('message_template')||'').trim(),status:'ativa'};
-  if(state.campaigns.some(c=>Object.prototype.hasOwnProperty.call(c,'batch_limit')))row.batch_limit=campaignBatchLimit;
+  const row={merchant_id:state.merchant.id,name:String(f.get('name')||'').trim(),segment_tag:seg.tag,segment_days:seg.days,message_template:String(f.get('message_template')||'').trim(),status:'ativa',batch_limit:normalizeBatchLimit(campaignBatchLimit)};
   const duplicate=state.campaigns.find(c=>campaignStatus(c)==='ativa'&&campaignDuplicateKey(c)===campaignDuplicateKey(row));
   if(duplicate)return notify('Já existe uma campanha ativa igual a esta: “'+duplicate.name+'” ('+segmentLabel(duplicate.segment_tag,duplicate.segment_days)+'). Não criei outra duplicada. Use a campanha ativa ou mude nome, segmento ou mensagem.');
   const openCampaigns=state.campaigns.filter(campaignIsOpen);
@@ -6309,7 +6427,13 @@ async function addCampaign(e){
   const oldText=btn?btn.textContent:'';
   if(btn){btn.disabled=true;btn.textContent='Salvando...';}
   try{
-    const {data:created,error}=await sb.from('campaigns').insert(row).select('id').single();
+    let insertResult=await sb.from('campaigns').insert(row).select('id').single();
+    if(insertResult.error&&/batch_limit|segment_days|check constraint|schema cache|column/i.test(insertResult.error.message||'')){
+      const legacy={...row};delete legacy.batch_limit;
+      if(legacy.segment_days===0){legacy.segment_tag='__todos__';legacy.segment_days=1;}
+      insertResult=await sb.from('campaigns').insert(legacy).select('id').single();
+    }
+    const {data:created,error}=insertResult;
     if(error)throw error;
     if(created?.id)persistCampaignBatchLimit(created.id,campaignBatchLimit);
     const archiveErrors=await archiveCampaignRecords(openCampaigns);
@@ -6331,7 +6455,8 @@ function renderTemplate(tpl,c){
   }
   return softenOptoutFooter(out.replace(/\s+([.!?,;:])/g,'$1').replace(/\s{2,}/g,' ').trim());
 }
-async function buildQueue(campaignId){
+async function buildQueue(campaignId){return withActionLock('build-queue:'+campaignId,null,()=>buildQueueLocked(campaignId));}
+async function buildQueueLocked(campaignId){
   if(previewWriteBlocked())return;
   const campaign=state.campaigns.find(c=>c.id===campaignId);
   if(!campaign)return notify('Campanha não encontrada.');
@@ -6341,7 +6466,7 @@ async function buildQueue(campaignId){
   if(plan.allowance?.paused&&plan.available.length)return notify(plan.allowance.message);
   if(!plan.authorized.length){const st=segmentStats(campaign.segment_tag,campaign.segment_days);return notify(st.total?('Nenhum cliente autorizado nesse segmento ainda: '+st.total+' no segmento, '+st.pending+' pendente(s) de autorização.'):'Nenhum cliente nesse segmento.');}
   if(!plan.batch.length)return notify('Nenhum autorizado pode entrar agora: quem foi chamado há menos de '+plan.limits.cooldownDays+' dias espera o intervalo, e quem já está na fila não repete. Gere o próximo lote depois.');
-  const safeBatch=plan.batch.filter(c=>String(c.consent_status||'').toLowerCase()==='autorizado'); if(!safeBatch.length)return notify('Nenhum cliente autorizado para gerar fila com segurança.'); const rows=safeBatch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
+  const safeBatch=plan.batch.filter(c=>String(c.consent_status||'').toLowerCase()==='autorizado'&&!personOptedOut(c)&&!isSuppressedPhone(c.phone)); if(!safeBatch.length)return notify('Nenhum cliente autorizado para gerar fila com segurança.'); const rows=safeBatch.map(c=>({merchant_id:state.merchant.id,campaign_id:campaign.id,contact_id:c.id,message:renderTemplate(campaign.message_template,c),scheduled_for:today(),status:'pendente'}));
   const {error}=await sb.from('sends').upsert(rows,{onConflict:'campaign_id,contact_id,scheduled_for',ignoreDuplicates:true});if(error)return notify(error.message);
   await loadMerchantData(state.merchant.id);state.tab='envios';sendListState={query:'',status:'pendente',limit:10};render();
   const remaining=Math.max(0,plan.available.length-plan.batch.length);
@@ -6413,7 +6538,7 @@ function queueFocusHtml(){
   }
   const next=queue[0];
   const byId=Object.fromEntries(state.contacts.map(c=>[c.id,c]));
-  const c=byId[next.contact_id]||{};
+  const c=byId[next.contact_id]||{};const queueBlocked=!c.id||personOptedOut(c)||String(c.consent_status||'').toLowerCase()!=='autorizado';
   const progress=queueProgress(next);
   const remaining=queue.slice(1);
   return `<section class="queue-focus" aria-label="Próximo cliente da fila">
@@ -6423,8 +6548,8 @@ function queueFocusHtml(){
     <div class="compact-meta"><span>${esc(queueClientMeta(c))}</span><span class="badge">${esc(sendStatusLabel(next.status))}</span></div>
     <div class="queue-message">${esc(next.message||'')}</div>
     <div class="queue-actions">
-      <a class="btn queue-whatsapp" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(next.message))}" onclick="return guardQueueWhatsApp('${next.id}',event)">Abrir WhatsApp</a>
-      <button type="button" onclick="markSent('${next.id}',this)">Marcar enviado</button>
+      ${queueBlocked?'<span class="badge">SAIR/não autorizado — envio bloqueado</span>':`<a class="btn queue-whatsapp" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(next.message))}" onclick="return guardQueueWhatsApp('${next.id}',event)">Abrir WhatsApp</a>
+      <button type="button" onclick="markSent('${next.id}',this)">Marcar enviado</button>`}
       <button type="button" class="secondary" onclick="skipSend('${next.id}')">Pular por agora</button>
       <button type="button" class="secondary queue-skip" onclick="cancelSend('${next.id}',this)">Cancelar envio para este cliente</button>
     </div>
@@ -6438,8 +6563,8 @@ function sendResultsHtml(){
   const pending=pendingQueue();
   const filtered=state.sends.filter(x=>{const c=byId[x.contact_id]||{};return (sendListState.status==='todos'||String(x.status||'pendente').toLowerCase()===sendListState.status)&&matchesSearch(q,[c.name,c.phone,formatPhoneBR(c.phone||''),x.message,x.status].join(' '));});
   const visible=filtered.slice(0,sendListState.limit);
-  const rows=visible.map(x=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const actions=st==='pendente'
-    ? `<a class="btn" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(x.message))}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`
+  const rows=visible.map(x=>{const c=byId[x.contact_id]||{};const st=String(x.status||'pendente').toLowerCase();const blocked=!c.id||personOptedOut(c)||String(c.consent_status||'').toLowerCase()!=='autorizado';const actions=st==='pendente'
+    ? (blocked?`<span class="badge">SAIR — envio bloqueado</span><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar da fila</button>`:`<a class="btn" ${waAttrs()} href="${waLink(c.phone,softenOptoutFooter(x.message))}" onclick="return guardQueueWhatsApp('${x.id}',event)">WhatsApp</a><button class="secondary" onclick="markSent('${x.id}',this)">Enviado</button><button class="secondary" onclick="cancelSend('${x.id}',this)">Cancelar</button>`)
     : `<button class="secondary" onclick="quickReply('${x.contact_id}','${x.id}')">Resposta</button>`;
     return `<div class="compact-row"><div class="compact-main"><div class="compact-title">${esc(c.name||'Cliente')}</div><div class="compact-meta"><span>${esc(formatPhoneBR(c.phone||''))}</span><span class="badge">${esc(sendStatusLabel(st))}</span></div><details class="inline-fold"><summary>Ver mensagem</summary><p class="muted">${esc(x.message)}</p></details></div><div class="compact-actions">${actions}</div></div>`;}).join('');
   const empty=sendListState.status==='pendente'?'Fila limpa: nenhum cliente pendente.':'Nenhum envio neste filtro.';
@@ -6457,10 +6582,13 @@ function sendsView(){
   </details></div>`;
 }
 async function updateSendStatus(id,status,btn){
+  const itemBefore=state.sends.find(x=>String(x.id)===String(id));
+  const contactBefore=state.contacts.find(c=>String(c.id)===String(itemBefore?.contact_id));
+  if(status==='enviado'&&(!contactBefore||personOptedOut(contactBefore)||String(contactBefore.consent_status||'').toLowerCase()!=='autorizado'))return notify('Envio bloqueado: esse cliente pediu SAIR, está pendente ou não está mais neste negócio.');
   if(btn){btn.disabled=true;btn.textContent=status==='enviado'?'Marcando...':'Cancelando...';}
   const nowIso=new Date().toISOString();
   const patch=status==='enviado'?{status:'enviado',sent_at:nowIso,updated_at:nowIso}:{status:'cancelado',updated_at:nowIso};
-  const {error}=await sb.from('sends').update(patch).eq('id',id);
+  const {error}=await sb.from('sends').update(patch).eq('id',id).eq('merchant_id',state.merchant.id);
   if(error){if(btn){btn.disabled=false;btn.textContent=status==='enviado'?'Enviado':'Cancelar';}return notify(error.message);}
   const item=state.sends.find(x=>x.id===id); if(item)Object.assign(item,patch);
   skippedSendIds=skippedSendIds.filter(x=>String(x)!==String(id));
@@ -6760,8 +6888,13 @@ async function addReply(e){
     error=retry.error;
   }
   if(error){if(btn){btn.disabled=false;btn.textContent='Salvar e classificar';}return notify(error.message);}
-  if(intent==='sair') await setConsent(contact.id,'optout');
-  if(row.send_id) await sb.from('sends').update({status:'respondido',responded_at:new Date().toISOString()}).eq('id',row.send_id);
+  let sairOk=true;
+  if(intent==='sair') sairOk=await setConsent(contact.id,'optout');
+  if(row.send_id&&intent!=='sair'){
+    const sendUpdate=await sb.from('sends').update({status:'respondido',responded_at:new Date().toISOString()}).eq('id',row.send_id).eq('merchant_id',state.merchant.id);
+    if(sendUpdate.error)notify('Resposta salva, mas não consegui atualizar o envio: '+sendUpdate.error.message);
+  }
+  if(intent==='sair'&&!sairOk){await loadMerchantData(state.merchant.id);render();return;}
   replyListState.filter=intent; replyListState.limit=10;
   alertNewReply({intent,raw_text:rawText},contact);
   await loadMerchantData(state.merchant.id); render();
@@ -6856,14 +6989,13 @@ function cancelAppointment(){ state.pendingAppointment=null; render(); }
 // Valor digitado pelo comerciante: aceita 30, 30,50, 1.250,00 e 1250.00.
 // A conta antiga (replace(',','.')) zerava "1.250,00" sem avisar.
 function parseMoneyCentsInput(raw){
-  const lib=window.RetenlyServiceCycles;
-  if(lib&&lib.parseServiceValueCents){const p=lib.parseServiceValueCents(raw);return {cents:p.cents,error:p.error||''};}
-  const text=String(raw??'').trim().replace(/^R\$\s*/i,'');
-  if(!text) return {cents:0,error:''};
-  const normalized=text.includes(',')?text.replace(/\./g,'').replace(',','.'):text;
-  const amount=Number(normalized);
-  if(!Number.isFinite(amount)||amount<0) return {cents:0,error:'Valor inválido. Use só números, ex.: 35,50.'};
-  return {cents:Math.round(amount*100),error:''};
+  const text=String(raw??'').trim();
+  if(!text)return {cents:0,error:''};
+  const cents=moneyToCents(text);
+  if(!Number.isFinite(cents))return {cents:0,error:'Valor inválido. Use só números, ex.: 35,50 ou 35.50.'};
+  if(cents<0)return {cents:0,error:'O valor não pode ser negativo.'};
+  if(cents>100000000)return {cents:0,error:'Valor muito alto. Confira se digitou certo.'};
+  return {cents,error:''};
 }
 
 // Trava contra toque duplo nos fechamentos: segundo toque enquanto salva
@@ -6911,7 +7043,7 @@ async function confirmAppointment(e){
   // entrar na Receita recuperada do Painel e de Resultados na hora.
   const svcName=itemRead.items.length>1?itemRead.items.map(i=>i.quantity>1?i.quantity+'× '+i.name:i.name).join(' + '):(String(f.get('service_name')||'').trim()||itemRead.items[0]?.name||'Retorno Retenly');
   const profName=String(f.get('professional_name')||'').trim();
-  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:profName?svcName+' — com '+profName:svcName,status:closed?'atendido':'agendado',revenue_cents:parsed.cents,...attributionFields('resposta',reply.contact_id,reply,now)};
+  const row={merchant_id:state.merchant.id,contact_id:reply.contact_id,reply_id:reply.id,service_name:profName?svcName+' — com '+profName:svcName,status:closed?'atendido':'agendado',revenue_cents:parsed.cents,idempotency_key:formIdempotencyKey(e.target,'idempotencyKey'),...attributionFields('resposta',reply.contact_id,reply,now)};
   if(profName&&(state.appointments||[]).some(a=>Object.prototype.hasOwnProperty.call(a,'professional_name')))row.professional_name=profName;
   if(!closed)row.attribution_status='pendente';
   if(closed){row.completed_at=now;row.sale_confirmed_at=parsed.cents>0?now:null;row.attribution_source='resposta_registrada';}
@@ -7350,7 +7482,7 @@ function languageSettingsHtml(){
     <button type="button" class="option-item" disabled><span class="oi-main">Español<small>Em breve</small></span></button>
   </div></div>`;
 }
-async function supportTicket(e){e.preventDefault();const f=new FormData(e.target);const {error}=await sb.from('support_tickets').insert({merchant_id:state.merchant.id,user_id:state.user.id,subject:f.get('subject'),message:f.get('message')});notify(error?error.message:'Chamado enviado.');}
+async function supportTicket(e){e.preventDefault();return withActionLock('support-ticket',e.target,async()=>{const f=new FormData(e.target);const row={merchant_id:state.merchant.id,user_id:state.user.id,subject:f.get('subject'),message:f.get('message'),idempotency_key:formIdempotencyKey(e.target,'idempotencyKey')};let result=await sb.from('support_tickets').insert(row);if(result.error&&/idempotency_key|schema cache|column/i.test(result.error.message||'')){const legacy={...row};delete legacy.idempotency_key;result=await sb.from('support_tickets').insert(legacy);}if(result.error&&/duplicate key|unique/i.test(result.error.message||''))return notify('Esse chamado já foi enviado. Não dupliquei.');notify(result.error?result.error.message:'Chamado enviado.');if(!result.error)e.target.reset();});}
 // ---------- Convites + assinaturas/mensalidades (Pix manual) ----------
 const SUB_STATUS={pilot:'Piloto',active:'Ativo',overdue:'Vencido',cancelled:'Cancelado'};
 function fmtDate(value){ if(!value) return '—'; const d=new Date(String(value).slice(0,10)+'T12:00:00'); return isNaN(d)?String(value):d.toLocaleDateString('pt-BR'); }
@@ -7382,17 +7514,20 @@ function inviteAdminHtml(){
   </div>`;
 }
 async function createInvite(e){
-  e.preventDefault(); const f=new FormData(e.target);
-  const {data,error}=await sb.rpc('admin_create_merchant_invite',{
-    p_label:f.get('label')||null,p_plan_name:f.get('plan_name')||'Essencial',
-    p_amount_cents:Math.round(Number(f.get('amount')||49.9)*100),
-    p_pilot_days:Number(f.get('pilot_days')||30),p_max_uses:1,p_expires_days:Number(f.get('expires_days')||30)
-  });
-  if(error)return notify('Não consegui criar o convite: '+error.message);
-  const created=Array.isArray(data)?data[0]:data;
+  e.preventDefault();
+  return withActionLock('create-invite',e.target,async()=>{
+  const f=new FormData(e.target);
+  const cents=moneyToCents(f.get('amount')||'49,90');
+  if(!Number.isFinite(cents)||cents<0)return notify('Informe uma mensalidade válida. Ex.: 49,90.');
+  const args={p_label:f.get('label')||null,p_plan_name:f.get('plan_name')||'Essencial',p_amount_cents:cents,p_pilot_days:Number(f.get('pilot_days')||30),p_max_uses:1,p_expires_days:Number(f.get('expires_days')||30),p_idempotency_key:formIdempotencyKey(e.target,'idempotencyKey')};
+  let result=await sb.rpc('admin_create_merchant_invite',args);
+  if(result.error&&isMissingRpcError(result.error)){const legacy={...args};delete legacy.p_idempotency_key;result=await sb.rpc('admin_create_merchant_invite',legacy);}
+  if(result.error)return notify('Não consegui criar o convite: '+result.error.message);
+  const created=Array.isArray(result.data)?result.data[0]:result.data;
   await loadBillingData();
   state.lastInvite=state.invites.find(x=>x.code===created.code)||{...created,label:f.get('label')};
   state.invitePanelOpen=true; render(); notify('Convite criado. Copie a mensagem pronta e envie.');
+  });
 }
 async function disableInvite(id){
   const {error}=await sb.from('merchant_invites').update({status:'disabled'}).eq('id',id);
@@ -7728,7 +7863,7 @@ async function saveBillingSettings(e){
 }
 async function saveSubscription(e,id){
   e.preventDefault(); const f=new FormData(e.target);
-  const row={plan_name:f.get('plan_name'),amount_cents:Math.round(Number(f.get('amount')||0)*100),status:f.get('status'),next_due_date:f.get('next_due_date')||null,cancelled_at:f.get('status')==='cancelled'?new Date().toISOString():null};
+  const row={plan_name:f.get('plan_name'),amount_cents:moneyToCents(f.get('amount')||0),status:f.get('status'),next_due_date:f.get('next_due_date')||null,cancelled_at:f.get('status')==='cancelled'?new Date().toISOString():null};
   const {error}=await sb.from('subscriptions').update(row).eq('id',id);
   if(error)return notify(error.message);
   await loadBillingData(); render(); notify('Assinatura atualizada.');
@@ -7739,17 +7874,21 @@ async function setSubscriptionStatus(id,status){
   await loadBillingData(); render(); notify(status==='cancelled'?'Assinatura cancelada.':status==='overdue'?'Assinatura marcada como vencida.':'Assinatura reativada.');
 }
 async function registerPayment(e,merchantId){
-  e.preventDefault(); const f=new FormData(e.target);
+  e.preventDefault();
+  return withActionLock('register-payment:'+merchantId,e.target,async()=>{
+  const f=new FormData(e.target);
+  const cents=moneyToCents(f.get('amount')||0);
+  if(!Number.isFinite(cents)||cents<=0)return notify('Informe um valor recebido válido e maior que zero. Ex.: 49,90 ou 49.90.');
   const wasFirstPayment=!(state.subscriptionPayments||[]).some(p=>p.merchant_id===merchantId&&isConfirmedPayment(p)&&Number(p.amount_cents||0)>0);
-  const {data,error}=await sb.rpc('admin_register_subscription_payment',{
-    p_merchant_id:merchantId,p_amount_cents:Math.round(Number(f.get('amount')||0)*100),
-    p_paid_on:f.get('paid_on')||today(),p_method:f.get('method')||'pix',p_notes:f.get('notes')||null
-  });
-  if(error)return notify('Não consegui registrar o pagamento: '+error.message);
+  const args={p_merchant_id:merchantId,p_amount_cents:cents,p_paid_on:f.get('paid_on')||today(),p_method:f.get('method')||'pix',p_notes:f.get('notes')||null,p_idempotency_key:formIdempotencyKey(e.target,'idempotencyKey')};
+  let result=await sb.rpc('admin_register_subscription_payment',args);
+  if(result.error&&isMissingRpcError(result.error)){const legacy={...args};delete legacy.p_idempotency_key;result=await sb.rpc('admin_register_subscription_payment',legacy);}
+  if(result.error)return notify('Não consegui registrar o pagamento: '+result.error.message);
   const referralCredit=wasFirstPayment?await grantReferralCreditIfEligible(merchantId,{firstPayment:true}):null;
   await loadBillingData(); render();
-  const result=Array.isArray(data)?data[0]:data;
-  notify(`Pagamento registrado. Novo vencimento: ${fmtDate(result?.next_due_date)}.${referralCredit?' 🎁 Indicação pagante: crédito de 1 mês gerado para quem indicou (aplique em Indicações e créditos).':''}`);
+  const payment=Array.isArray(result.data)?result.data[0]:result.data;
+  notify(`Pagamento registrado uma única vez. Novo vencimento: ${fmtDate(payment?.next_due_date)}.${referralCredit?' 🎁 Indicação pagante: crédito de 1 mês gerado para quem indicou (aplique em Indicações e créditos).':''}`);
+  });
 }
 function chargeMerchant(merchantId){
   const merchant=state.merchants.find(m=>m.id===merchantId); const sub=subscriptionFor(merchantId);
@@ -8289,7 +8428,7 @@ function adminView(){
     : `<h3>Negócios existentes</h3>${existingMerchantsList()}`;
   return `${demoMessageHtml()}${billingSetupNotice()}${inviteAdminHtml()}${referralAdminHtml()}${billingAdminHtml()}<div class="card"><h2>Admin Douglas — todos os comerciantes</h2><p class="muted">Você não depende de relatório manual: envios, respostas, QUERO, agendamentos/pedidos, receita, SAIR e última atividade vêm do banco. Só 10 por vez.</p>${warning}${metricsTable}</div>`;
 }
-async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');state.merchant=merchant;await loadMerchantData(id);await loadBillingData();state.tab='painel';render();}
+async function adminOpenMerchant(id){const merchant=state.merchants.find(m=>m.id===id);if(!merchant)return notify('Não encontrei esse negócio na lista atual. Atualize a página e tente de novo.');resetTransientMerchantState();state.merchant=merchant;state._actingAsAdmin=true;state.tab='painel';render();await loadMerchantData(id);await loadBillingData();render();}
 function renderTerms(){
   app.innerHTML=`<section class="hero"><h1>Termos e privacidade básicos</h1><p>Texto inicial para piloto. Antes de vender em escala, revise com advogado/contador.</p></section>
   <div class="card"><h2>Uso do Retenly</h2><p>O Retenly ajuda o comerciante a chamar clientes existentes/autorizados pelo WhatsApp, registrar respostas e medir retorno/receita. O envio nesta fase é assistido pelo próprio comerciante.</p>

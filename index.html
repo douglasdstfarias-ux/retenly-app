@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.36">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.37">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.36"></script>
-<script src="assets/service-cycles.js?v=20261218.36"></script>
-<script src="assets/version-check.js?v=20261218.36"></script>
-<script src="assets/anti-ban.js?v=20261218.36"></script>
+<script src="assets/supabase.js?v=20261218.37"></script>
+<script src="assets/service-cycles.js?v=20261218.37"></script>
+<script src="assets/version-check.js?v=20261218.37"></script>
+<script src="assets/anti-ban.js?v=20261218.37"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.36";
+window.RETENLY_VERSION = "20261218.37";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1917,7 +1917,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.36');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.37');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2272,7 +2272,7 @@ async function loadInternal(preferredMerchantId,loadSeq){
         }
       }catch(e){}
     }
-    if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
+    try{if(state.user?.email)localStorage.setItem('retenlyAdminEmail',state.user.email);}catch(e){} if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
   }
   if(state.merchant){setLoadStage('dados do negócio'); await withLoadTimeout(loadMerchantData(state.merchant.id),'dados do negócio',LOAD_TIMEOUT_MS);}
   setLoadStage('assinatura'); await withLoadTimeout(loadBillingData(),'assinatura');
@@ -2690,13 +2690,13 @@ async function setPassword(e){
 }
 function renderAuth(){
   const referralBanner = referralCodeParam ? `<div class="notice success" style="margin-top:16px"><strong>🎁 Você foi indicado por um comerciante do Retenly.</strong> Crie a conta do seu negócio e comece com <strong>30 dias de piloto grátis</strong>. Depois, o plano fica ${money(4990)}/mês no Pix — e só quando você pagar a primeira mensalidade é que quem te indicou ganha 1 mês grátis. Cadastro gratuito não gera recompensa para ninguém.</div>` : '';
-  const inviteBanner = inviteCode ? (state.inviteInfo?.valid
+  const adminEmail=(()=>{try{return localStorage.getItem('retenlyAdminEmail')||'';}catch(e){return '';}})(); const inviteBanner = inviteCode ? (state.inviteInfo?.valid
     ? `<div class="notice success" style="margin-top:16px"><strong>Convite do Retenly reconhecido.</strong> Crie a conta do seu negócio e comece com <strong>${state.inviteInfo.pilot_days||30} dias de piloto grátis</strong>. Depois, o plano ${esc(state.inviteInfo.plan_name||'Essencial')} fica ${money(state.inviteInfo.amount_cents??4990)}/mês, pago por Pix manual nesta fase.</div>`
     : `<div class="notice" style="margin-top:16px"><strong>Este convite não está válido</strong> ou já foi usado/venceu. Peça um link novo para quem te convidou.</div>`) : '';
   app.innerHTML = `<section class="hero"><h1>Cliente sumido não é cliente perdido.</h1><p>Entre para chamar de volta quem já comprou, responder cliente quente e medir receita. Cada comerciante vê só os próprios dados; o administrador acompanha todos os pilotos direto no sistema, sem depender de relatório manual.</p><div class="hero-points"><span>Importe clientes em lote</span><span>Envio assistido pelo seu WhatsApp</span><span>Receita medida no painel</span></div></section>
   ${inviteBanner}${referralBanner}
   <div class="split">
-    <form class="card" onsubmit="login(event)"><h2>Entrar</h2><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
+    <form class="card" onsubmit="login(event)"><h2>Entrar</h2>${adminEmail?`<div class="notice"><strong>Conta principal: Admin Douglas</strong><br><span class="muted">${esc(adminEmail)} é o padrão deste aparelho.</span></div>`:}<label>E-mail<input name="email" type="email" value="${esc(adminEmail)}" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
@@ -2725,7 +2725,7 @@ async function disablePushOnLogout(){
     pushState.subscribed=false;
   }catch(e){/* logout nunca trava por causa do push */}
 }
-async function logout(){await disablePushOnLogout();settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:state.inviteInfo,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
+async function logout(){if(state.profile?.role==='admin'&&!confirm('Sair da conta principal Admin Douglas? Ela é o padrão deste aparelho. Para testar outro comerciante, prefira guia anônima.'))return;await disablePushOnLogout();try{history.replaceState(null,'',location.pathname);}catch(e){}settingsMenuOpen=false;document.querySelectorAll('#settingsPopover').forEach(el=>el.remove());await sb.auth.signOut();state={user:null,profile:null,merchants:[],merchant:null,contacts:[],campaigns:[],sends:[],replies:[],appointments:[],appointmentItems:[],adminMetrics:[],adminMetricsError:'',_adminMetricsErrorShown:false,_adminLanded:false,tab:'painel',needsPassword:false,pendingAppointment:null,inviteInfo:null,invites:[],subscriptions:[],subscriptionPayments:[],billingSettings:null,billingInstructions:null,mySubscription:null,billingError:'',invitePanelOpen:false,lastInvite:null,myReferralInvite:null,previewMerchant:false};importPreview=null;render();}
 function renderCreateMerchant(){
   app.innerHTML=`<section class="hero"><h1>Vamos criar seu negócio no Retenly</h1><p>Isso separa seus clientes, envios, respostas e receita dos outros comerciantes.</p></section>
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;

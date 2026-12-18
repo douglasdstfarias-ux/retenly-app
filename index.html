@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.33">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.34">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.33"></script>
-<script src="assets/service-cycles.js?v=20261218.33"></script>
-<script src="assets/version-check.js?v=20261218.33"></script>
-<script src="assets/anti-ban.js?v=20261218.33"></script>
+<script src="assets/supabase.js?v=20261218.34"></script>
+<script src="assets/service-cycles.js?v=20261218.34"></script>
+<script src="assets/version-check.js?v=20261218.34"></script>
+<script src="assets/anti-ban.js?v=20261218.34"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.33";
+window.RETENLY_VERSION = "20261218.34";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1896,7 +1896,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.33');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.34');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -8009,6 +8009,7 @@ function paymentPeriodForSub(sub){
   const due=String((sub?.status==='pilot'?(sub.pilot_ends_at||sub.next_due_date):sub?.next_due_date)||'').slice(0,10);
   if(/^\d{4}-\d{2}-\d{2}$/.test(due)) return {key:due,due,valid_until:due};
   const key=today().slice(0,7);
+  const now=new Date();
   const end=new Date(now.getFullYear(),now.getMonth()+1,0);
   const valid=end.getFullYear()+'-'+String(end.getMonth()+1).padStart(2,'0')+'-'+String(end.getDate()).padStart(2,'0');
   return {key,due:valid,valid_until:valid};

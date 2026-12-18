@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.32">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.33">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.32"></script>
-<script src="assets/service-cycles.js?v=20261218.32"></script>
-<script src="assets/version-check.js?v=20261218.32"></script>
-<script src="assets/anti-ban.js?v=20261218.32"></script>
+<script src="assets/supabase.js?v=20261218.33"></script>
+<script src="assets/service-cycles.js?v=20261218.33"></script>
+<script src="assets/version-check.js?v=20261218.33"></script>
+<script src="assets/anti-ban.js?v=20261218.33"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.32";
+window.RETENLY_VERSION = "20261218.33";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -367,7 +367,7 @@ const pushReplyId = new URLSearchParams(location.search).get('resposta') || '';
 const rawInviteCode = (new URLSearchParams(location.search).get('convite') || '').trim().toUpperCase();
 const referralCodeParam = ((new URLSearchParams(location.search).get('indicacao') || '') || (/^IND-[A-Z0-9]{6}$/.test(rawInviteCode)?rawInviteCode:'')).trim().toUpperCase();
 const inviteCode = referralCodeParam && rawInviteCode===referralCodeParam ? '' : rawInviteCode;
-let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], appointmentItems:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false, suppressions:[], merchantRoles:{}, _merchantLoadSeq:0, _billingLoadSeq:0, _actingAsAdmin:false, loadWarnings:[] };
+let state = { user:null, profile:null, merchants:[], merchant:null, contacts:[], campaigns:[], sends:[], replies:[], appointments:[], appointmentItems:[], adminMetrics:[], adminMetricsError:'', _adminMetricsErrorShown:false, _adminLanded:false, tab:'painel', needsPassword:['invite','recovery'].includes(window.__retenlyAuthType||''), pendingAppointment:null, captureInfo:null, captureError:'', captureDone:'', captureSending:false, inviteInfo:null, invites:[], subscriptions:[], subscriptionPayments:[], billingSettings:null, billingInstructions:null, mySubscription:null, billingError:'', invitePanelOpen:false, lastInvite:null, myReferralInvite:null, editingContactId:'', profileContactId:'', serviceHistory:[], serviceHistoryAvailable:false, serviceFormFeedback:null, serviceFormOpen:false, serviceFormValues:null, serviceFormIdempotencyKey:'', serviceFormIdempotencySig:'', previewMerchant:false, suppressions:[], merchantRoles:{}, _merchantLoadSeq:0, _billingLoadSeq:0, _actingAsAdmin:false, loadWarnings:[], loadError:'', loadStage:'', _loadSeq:0, _loadWatchdog:null };
 
 const _criticalActionLocks=new Set();
 function newIdempotencyKey(){return crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c=='x'?r:(r&0x3|0x8)).toString(16);});}
@@ -1896,7 +1896,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.32');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.33');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2129,33 +2129,94 @@ function preferredMerchant(preferredId){
   const byOldest=[...state.merchants].sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||'')));
   return byOldest.find(m=>m.id===preferredId) || byOldest.find(m=>m.owner_id===state.user?.id) || byOldest[0] || null;
 }
+
+// Boot nunca pode ficar preso em "Carregando": cada etapa tem timeout e
+// a tela de recuperação preserva a sessão/dados. Só sai se Douglas tocar.
+const LOAD_TIMEOUT_MS=12000, LOAD_STAGE_TIMEOUT_MS=10000;
+function loadTimeoutError(stage){const e=new Error(`Demorou demais para carregar: ${stage}. Confira a internet e tente de novo.`);e.code='RETENLY_LOAD_TIMEOUT';e.stage=stage;return e;}
+function withLoadTimeout(promise,stage,ms){
+  let timer;
+  return Promise.race([
+    Promise.resolve(promise),
+    new Promise((_,reject)=>{timer=setTimeout(()=>reject(loadTimeoutError(stage)),ms||LOAD_STAGE_TIMEOUT_MS);})
+  ]).finally(()=>clearTimeout(timer));
+}
+function queryWithTimeout(builder,stage,ms){
+  let controller=null;
+  try{
+    if(builder&&typeof builder.abortSignal==='function'&&typeof AbortController!=='undefined'){
+      controller=new AbortController(); builder=builder.abortSignal(controller.signal);
+    }
+  }catch(e){}
+  const timed=withLoadTimeout(builder,stage,ms);
+  if(controller) timed.catch(e=>{if(e&&e.code==='RETENLY_LOAD_TIMEOUT'){try{controller.abort();}catch(_){}}});
+  return timed;
+}
+function setLoadStage(stage){
+  state.loadStage=stage;
+  const el=document.querySelector('#app .loading');
+  if(el) el.textContent=`Carregando o Retenly… ${stage}`;
+}
+function renderLoadError(error){
+  state.loadError=error?.message||'Não consegui carregar agora.';
+  const stage=error?.stage||state.loadStage||'início';
+  if(sessionBox) sessionBox.textContent='Retenly';
+  app.innerHTML=`<section class="hero"><h1>O Retenly demorou para abrir.</h1><p>Não apaguei sua sessão nem seus dados. Travou na etapa: <strong>${esc(stage)}</strong>.</p><p class="muted">${esc(state.loadError)}</p><p><button type="button" onclick="retryLoad()">Tentar de novo</button> <button type="button" class="secondary" onclick="logoutFromLoadError()">Sair desta conta</button></p><p class="muted">Se repetir, feche o atalho e abra de novo. Se continuar, me mande print desta tela.</p></section>`;
+}
+async function retryLoad(){
+  state.loadError=''; state.loadStage='recomeçando';
+  app.innerHTML='<p class="loading">Carregando o Retenly… recomeçando</p>';
+  await load(state.merchant?.id);
+}
+async function logoutFromLoadError(){
+  try{await withLoadTimeout(sb.auth.signOut(),'sair da conta',8000);}catch(e){}
+  state.user=null; state.profile=null; state.merchant=null; state.merchants=[]; state.loadError='';
+  render();
+}
 async function load(preferredMerchantId){
+  const seq=++state._loadSeq;
+  state.loadError='';
+  if(state._loadWatchdog) clearTimeout(state._loadWatchdog);
+  state._loadWatchdog=setTimeout(()=>{
+    if(seq===state._loadSeq&&document.querySelector('#app .loading')){
+      renderLoadError(loadTimeoutError(state.loadStage||'abertura do app'));
+    }
+  },LOAD_TIMEOUT_MS);
+  try{
+    await withLoadTimeout(loadInternal(preferredMerchantId,seq),'abertura do app',LOAD_TIMEOUT_MS+3000);
+  }catch(e){
+    if(seq===state._loadSeq) renderLoadError(e);
+  }finally{
+    if(seq===state._loadSeq&&state._loadWatchdog){clearTimeout(state._loadWatchdog);state._loadWatchdog=null;}
+  }
+}
+async function loadInternal(preferredMerchantId,loadSeq){
   if(!sb){ renderConnectionError(); return; }
   if(captureMerchantId){
-    const {data,error} = await sb.rpc('public_capture_merchant',{p_merchant_id:captureMerchantId});
+    setLoadStage('cadastro do cliente'); const {data,error} = await queryWithTimeout(sb.rpc('public_capture_merchant',{p_merchant_id:captureMerchantId}),'cadastro do cliente');
     state.captureInfo = Array.isArray(data) ? (data[0]||null) : data;
     state.captureError = error ? error.message : '';
     render(); return;
   }
   if(inviteCode && !state.inviteInfo){
-    const {data:inv} = await sb.rpc('public_invite_info',{p_code:inviteCode});
+    setLoadStage('convite'); const {data:inv} = await queryWithTimeout(sb.rpc('public_invite_info',{p_code:inviteCode}),'convite');
     state.inviteInfo = Array.isArray(inv) ? (inv[0]||null) : inv;
   }
-  const {data:{session}} = await sb.auth.getSession();
+  setLoadStage('sessão'); const {data:{session}} = await withLoadTimeout(sb.auth.getSession(),'sessão');
   state.user = session?.user || null;
   if(!state.user){ render(); return; }
-  const {data:profile, error:profileError} = await sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle();
+  setLoadStage('perfil'); const {data:profile, error:profileError} = await queryWithTimeout(sb.from('profiles').select('*').eq('id',state.user.id).maybeSingle(),'perfil');
   if(profileError) notify('Erro ao carregar seu perfil: '+profileError.message);
   state.profile = profile;
-  const {data:merchants, error:merchantsError} = await sb.from('merchants').select('*').order('created_at',{ascending:false});
+  setLoadStage('negócios'); const {data:merchants, error:merchantsError} = await queryWithTimeout(sb.from('merchants').select('*').order('created_at',{ascending:false}),'negócios');
   if(merchantsError) notify('Erro ao carregar negócios: '+merchantsError.message);
   state.merchants = merchants || [];
-  try{const {data:memberships}=await sb.from('merchant_members').select('merchant_id,member_role').eq('user_id',state.user.id);state.merchantRoles=Object.fromEntries((memberships||[]).map(x=>[x.merchant_id,x.member_role]));}catch(e){state.merchantRoles={};}
+  try{setLoadStage('acessos');const {data:memberships}=await queryWithTimeout(sb.from('merchant_members').select('merchant_id,member_role').eq('user_id',state.user.id),'acessos');state.merchantRoles=Object.fromEntries((memberships||[]).map(x=>[x.merchant_id,x.member_role]));}catch(e){state.merchantRoles={};}
   // Se confirmou e-mail depois do cadastro pelo convite, conclui a criação aqui.
   const pending = pendingSignup();
   if(pending && !state.merchants.length && String(pending.email||'').toLowerCase()===String(state.user.email||'').toLowerCase() && !state._pendingSignupDone){
     state._pendingSignupDone=true;
-    const created = await createMerchantFromPending(pending);
+    setLoadStage('concluir cadastro'); const created = await withLoadTimeout(createMerchantFromPending(pending),'concluir cadastro');
     if(created){ clearPendingSignup(); return load(created); }
   }
   if(state.merchant && !state.merchants.some(m=>m.id===state.merchant.id)) state.merchant = null;
@@ -2166,7 +2227,7 @@ async function load(preferredMerchantId){
     ? preferredMerchant(preferredMerchantId)
     : (state.merchant || preferredMerchant());
   if(state.profile?.role === 'admin'){
-    const {data, error:adminError} = await sb.rpc('admin_merchant_metrics');
+    setLoadStage('métricas do admin'); const {data, error:adminError} = await queryWithTimeout(sb.rpc('admin_merchant_metrics'),'métricas do admin').catch(e=>({data:null,error:e}));
     if(adminError){
       state.adminMetricsError = adminError.message || 'erro desconhecido';
       state.adminMetrics = [];
@@ -2182,7 +2243,7 @@ async function load(preferredMerchantId){
       // "pedidos" em comanda já fechada. Se a leitura falhar, mantém o
       // total do RPC com rótulo neutro, sem inventar separação.
       try{
-        const {data:apptRows,error:apptError}=await sb.from('appointments').select('merchant_id,status,completed_at');
+        setLoadStage('comandas do admin'); const {data:apptRows,error:apptError}=await queryWithTimeout(sb.from('appointments').select('merchant_id,status,completed_at'),'comandas do admin');
         if(!apptError&&Array.isArray(apptRows)){
           const byMerchant={};
           apptRows.forEach(a=>{const st=String(a.status||'').toLowerCase();const closed=st==='atendido'||st==='realizado'||!!a.completed_at;const bucket=byMerchant[a.merchant_id]||(byMerchant[a.merchant_id]={open:0,closed:0});if(closed)bucket.closed++;else bucket.open++;});
@@ -2192,8 +2253,9 @@ async function load(preferredMerchantId){
     }
     if(!state._adminLanded){ state.tab='admin'; state._adminLanded=true; }
   }
-  if(state.merchant) await loadMerchantData(state.merchant.id);
-  await loadBillingData();
+  if(state.merchant){setLoadStage('dados do negócio'); await withLoadTimeout(loadMerchantData(state.merchant.id),'dados do negócio',LOAD_TIMEOUT_MS);}
+  setLoadStage('assinatura'); await withLoadTimeout(loadBillingData(),'assinatura');
+  if(loadSeq&&loadSeq!==state._loadSeq)return;
   render();
 }
 function pendingSignup(){ try{return JSON.parse(localStorage.getItem('retenly_pending_signup')||'null');}catch(e){return null;} }
@@ -2223,24 +2285,24 @@ async function loadBillingData(){
   state.billingError='';
   try{
     if(state.profile?.role==='admin'){
-      const [invites,subs,payments,settings,instructions]=await Promise.all([
+      const [invites,subs,payments,settings,instructions]=await withLoadTimeout(Promise.all([
         sb.from('merchant_invites').select('*').order('created_at',{ascending:false}).limit(100),
         sb.from('subscriptions').select('*').order('next_due_date',{ascending:true,nullsFirst:false}),
         sb.from('subscription_payments').select('*').order('paid_on',{ascending:false}).limit(300),
         sb.from('billing_settings').select('*').eq('id',true).maybeSingle(),
         sb.rpc('get_billing_instructions')
-      ]);
+      ]),'assinatura');
       const firstError=[invites,subs,payments,settings].find(r=>r.error)?.error;
       if(firstError) throw firstError;
       state.invites=invites.data||[]; state.subscriptions=subs.data||[]; state.subscriptionPayments=payments.data||[];
       state.billingSettings=settings.data||null;
       state.billingInstructions=Array.isArray(instructions.data)?(instructions.data[0]||null):instructions.data;
     }else if(state.merchant){
-      const [sub,instructions,payments]=await Promise.all([
+      const [sub,instructions,payments]=await withLoadTimeout(Promise.all([
         sb.from('subscriptions').select('*').eq('merchant_id',state.merchant.id).maybeSingle(),
         sb.rpc('get_billing_instructions'),
         sb.from('subscription_payments').select('*').eq('merchant_id',state.merchant.id).order('paid_on',{ascending:false}).limit(50)
-      ]);
+      ]),'assinatura');
       if(sub.error) throw sub.error;
       state.subscriptions=sub.data?[sub.data]:[];
       // Declarações "Já paguei" do próprio negócio (pendente/confirmada/
@@ -2252,7 +2314,7 @@ async function loadBillingData(){
       // permitir) para contar indicados fora deste aparelho. Sem permissão,
       // vale o registro local — nunca derruba a assinatura por isso.
       try{
-        const refInvite=await sb.from('merchant_invites').select('*').eq('code',referralCodeForMerchant(state.merchant.id)).maybeSingle();
+        const refInvite=await queryWithTimeout(sb.from('merchant_invites').select('*').eq('code',referralCodeForMerchant(state.merchant.id)).maybeSingle(),'indicação');
         state.myReferralInvite=(!refInvite.error&&refInvite.data)?refInvite.data:null;
         state.invites=state.myReferralInvite?[state.myReferralInvite]:[];
       }catch(e){ state.myReferralInvite=null; }
@@ -2271,8 +2333,8 @@ const LOAD_PAGE_SIZE=1000, LOAD_MAX_ROWS=20000;
 async function fetchAllMerchantRows(table,mid,orderCol,ascending){
   const rows=[]; let error=null;
   for(let from=0;from<LOAD_MAX_ROWS;from+=LOAD_PAGE_SIZE){
-    const page=await sb.from(table).select('*').eq('merchant_id',mid)
-      .order(orderCol,{ascending:!!ascending}).range(from,from+LOAD_PAGE_SIZE-1);
+    const page=await queryWithTimeout(sb.from(table).select('*').eq('merchant_id',mid)
+      .order(orderCol,{ascending:!!ascending}).range(from,from+LOAD_PAGE_SIZE-1),table);
     if(page.error){error=page.error;break;}
     rows.push(...(page.data||[]));
     if(!page.data||page.data.length<LOAD_PAGE_SIZE)break;
@@ -2293,7 +2355,7 @@ async function loadMerchantData(mid,opts){
     fetchAllMerchantRows('sends',mid,'created_at',false),
     fetchAllMerchantRows('replies',mid,'created_at',false),
     fetchAllMerchantRows('appointments',mid,'created_at',false),
-    sb.from('contact_suppressions').select('*').eq('merchant_id',mid)
+    queryWithTimeout(sb.from('contact_suppressions').select('*').eq('merchant_id',mid),'bloqueios SAIR')
   ]);
   if(seq!==state._merchantLoadSeq||state.merchant?.id!==mid)return false;
   const firstLoadError=[contacts,campaigns,sends,replies,appointments].find(r=>r.error)?.error;
@@ -8444,7 +8506,7 @@ load().then(async()=>{
   await refreshPushState().catch(()=>{});
   if(pushReplyId&&state.user&&state.merchant) openHotReply(pushReplyId);
   else if(pushReplyId) state.tab='respostas';
-}).catch(()=>{});
+}).catch(e=>renderLoadError(e));
 if(window.RetenlyVersionCheck && window.RetenlyVersionCheck.start) window.RetenlyVersionCheck.start();
 
 </script>

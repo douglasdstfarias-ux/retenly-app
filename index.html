@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.35">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.36">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.35"></script>
-<script src="assets/service-cycles.js?v=20261218.35"></script>
-<script src="assets/version-check.js?v=20261218.35"></script>
-<script src="assets/anti-ban.js?v=20261218.35"></script>
+<script src="assets/supabase.js?v=20261218.36"></script>
+<script src="assets/service-cycles.js?v=20261218.36"></script>
+<script src="assets/version-check.js?v=20261218.36"></script>
+<script src="assets/anti-ban.js?v=20261218.36"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.35";
+window.RETENLY_VERSION = "20261218.36";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -685,10 +685,25 @@ function segmentOptionsHtml(selected){
   return options.map(o=>`<option ${o===current?'selected':''}>${esc(o)}</option>`).join('');
 }
 let segmentFieldSeq=0;
+function toggleSegmentCustom(select){
+  const wrap=select.closest('label')?.querySelector('.segment-custom-wrap');
+  if(!wrap)return;
+  const show=select.value==='__outro__';
+  wrap.hidden=!show;
+  const input=wrap.querySelector('input');
+  if(input){input.required=show;if(show)setTimeout(()=>input.focus(),30);}
+}
+function resolveSegmentForm(f){
+  const selected=String(f.get('segment')||'').trim();
+  if(selected==='__outro__')return String(f.get('segment_custom')||'').trim();
+  return selected;
+}
 function segmentFieldHtml(current,required){
-  const id='segmentOptions'+(++segmentFieldSeq);
   const value=String(current||'').trim();
-  return `<input name="segment" list="${id}" value="${esc(value)}" placeholder="Escolha ou escreva o segmento" autocomplete="off" ${required?'required':''}><datalist id="${id}">${BUSINESS_SEGMENTS.map(o=>`<option value="${esc(o)}"></option>`).join('')}</datalist><span class="muted">Não achou o seu? Escreva livre, ex.: Século Digital, IA, consultoria.</span>`;
+  const popular=BUSINESS_SEGMENTS.filter(o=>o!=='Outro');
+  const isCustom=!!value&&!popular.includes(value);
+  const selected=isCustom?'__outro__':value;
+  return `<select name="segment" ${required?'required':''} onchange="toggleSegmentCustom(this)"><option value="" ${selected?'':'selected'} disabled>Escolha o segmento do seu negócio</option>${popular.map(o=>`<option value="${esc(o)}" ${o===selected?'selected':''}>${esc(o)}</option>`).join('')}<option value="__outro__" ${selected==='__outro__'?'selected':''}>Outro — escrever o meu</option></select><span class="segment-custom-wrap" ${isCustom?'':'hidden'}><input name="segment_custom" value="${esc(isCustom?value:'')}" placeholder="Escreva seu segmento, ex.: Século Digital, IA, consultoria" autocomplete="off" ${isCustom?'required':''}></span><span class="muted">Não achou o seu na lista? Escolha “Outro” e escreva.</span>`;
 }
 function merchantSegmentKind(segmentOverride){
   const seg=String(segmentOverride||state.merchant?.segment||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
@@ -1902,7 +1917,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.35');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.36');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2694,7 +2709,7 @@ async function login(e){e.preventDefault();return withActionLock('login',e.targe
 async function loginLocked(e){const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
 function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
 async function signup(e){e.preventDefault();return withActionLock('signup',e.target,()=>signupLocked(e));}
-async function signupLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+async function signupLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!resolveSegmentForm(f))return notify('Escolha ou escreva o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:resolveSegmentForm(f),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
 async function disablePushOnLogout(){
   // Sair da conta desliga o push DESTE aparelho: apaga a inscrição no
@@ -2716,7 +2731,7 @@ function renderCreateMerchant(){
   <form class="card" onsubmit="createMerchant(event)"><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(81) 99999-9999"></label><button>Criar negócio</button></form>`;
 }
 async function createMerchant(e){e.preventDefault();return withActionLock('create-merchant',e.target,()=>createMerchantLocked(e));}
-async function createMerchantLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!String(f.get('segment')||'').trim())return notify('Escolha o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:f.get('segment'),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
+async function createMerchantLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!resolveSegmentForm(f))return notify('Escolha ou escreva o segmento do seu negócio.');const pending={email:state.user?.email,business_name:f.get('business_name'),segment:resolveSegmentForm(f),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Negócio criado pelo convite e piloto iniciado.':'Negócio criado e aberto no Painel.');}
 function tabs(){
   const items=[['painel','Painel'],['captar','Captar clientes'],['contatos','Clientes'],['campanhas','Campanhas'],['envios','Envios'],['respostas','Respostas'],['resultados','Resultados'],['tutorial','📘 Tutorial']];
   if(isAdminView()){const pend=typeof pendingPaymentDeclarations==='function'?pendingPaymentDeclarations().length:0;items.unshift(['admin','Admin Douglas'+(pend?` 💸${pend}`:'')]);}
@@ -5582,6 +5597,7 @@ function refreshDemoPreview(force){
   const counter=document.getElementById('demoVariationCounter');
   if(counter) counter.textContent='Variação '+(((demoForm.variation||0)%5)+1)+' de 5 — toque em “Gerar outro diálogo” para outra redação com os mesmos dados.';
 }
+function updateDemoSegment(select){const wrap=select.closest('label')?.querySelector('.segment-custom-wrap');if(select.value==='__outro__'){if(wrap)wrap.hidden=false;const input=wrap?.querySelector('input');if(input){updateDemoField('segment',input.value);setTimeout(()=>input.focus(),30);}}else{if(wrap)wrap.hidden=true;updateDemoField('segment',select.value);}}
 function updateDemoField(field,value){
   demoForm[field]=value;
   if(field==='message') demoForm.messageDirty=true;
@@ -5734,7 +5750,7 @@ function demoMessageHtml(){
         <label>Nome do negócio dele (opcional)<input id="demoBusiness" value="${esc(demoForm.business)}" placeholder="Ex.: França Veículos — vazio usa o genérico do segmento" autocapitalize="words" oninput="updateDemoField('business',this.value)"></label>
       </div>
       <div>
-        <label>Segmento dele<input id="demoSegment" list="demoSegmentOptions" value="${esc(demoForm.segment)}" placeholder="Escolha ou escreva o segmento" autocomplete="off" onchange="updateDemoField('segment',this.value)" oninput="updateDemoField('segment',this.value)"><datalist id="demoSegmentOptions">${BUSINESS_SEGMENTS.map(o=>`<option value="${esc(o)}"></option>`).join('')}</datalist><span class="muted">Não achou? Escreva livre, ex.: Século Digital, IA, consultoria.</span></label>
+        <label>Segmento dele<select id="demoSegment" onchange="updateDemoSegment(this)"><option value="" ${demoForm.segment?'':'selected'} disabled>Escolha o segmento dele</option>${BUSINESS_SEGMENTS.filter(o=>o!=='Outro').map(o=>`<option value="${esc(o)}" ${o===demoForm.segment?'selected':''}>${esc(o)}</option>`).join('')}<option value="__outro__" ${demoForm.segment&&!BUSINESS_SEGMENTS.includes(demoForm.segment)?'selected':''}>Outro — escrever</option></select><span class="segment-custom-wrap" ${demoForm.segment&&!BUSINESS_SEGMENTS.includes(demoForm.segment)?'':'hidden'}><input id="demoSegmentCustom" value="${esc(demoForm.segment&&!BUSINESS_SEGMENTS.includes(demoForm.segment)?demoForm.segment:'')}" placeholder="Escreva o segmento, ex.: Século Digital, IA" autocomplete="off" oninput="updateDemoField('segment',this.value)"></span><span class="muted">Não achou? Escolha “Outro” e escreva.</span></label>
         <label>Produto/serviço de exemplo<input id="demoProduct" value="${esc(demoForm.product)}" placeholder="Ex.: Progressiva Marroquina" autocapitalize="words" oninput="updateDemoField('product',this.value)"></label>
         <label>Nome do cliente de exemplo (opcional)<input id="demoClientName" value="${esc(demoForm.clientName)}" placeholder="Ex.: Maria — quem receberia a mensagem" autocapitalize="words" oninput="updateDemoField('clientName',this.value)"></label>
         <div class="split">
@@ -8453,7 +8469,7 @@ async function saveSettings(e){e.preventDefault();if(previewWriteBlocked())retur
   if(pixEnabled&&!String(f.get('pix_key')||'').trim())return pixFail('Informe a chave Pix do sinal — ou desative o sinal Pix.','pix_key');
   if(pixEnabled&&pixType==='percent'&&(!Number.isFinite(pixPercent)||pixPercent<=0||pixPercent>100))return pixFail('Porcentagem do sinal inválida: use um valor entre 1 e 100 (ex.: 30).','pix_percent');
   if(pixEnabled&&pixType==='fixed'&&(!pixFixedCents||pixFixedCents<=0||Number.isNaN(pixFixedCents)))return pixFail('Valor fixo do sinal inválido: informe em R$ (ex.: 10,00).','pix_amount');
-  const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:f.get('segment'),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:pixEnabled,pix_key:String(f.get('pix_key')||'').trim(),pix_amount_cents:Number.isFinite(pixFixedCents)&&pixFixedCents>0?pixFixedCents:0,last_activity_at:new Date().toISOString()};
+  const whatsappApp=saveWhatsAppAppPreference(f.get('whatsapp_app'));const googleReviewAuto=saveGoogleReviewAutoPreference(f.get('google_review_auto')==='sim');const row={business_name:f.get('business_name'),segment:resolveSegmentForm(f),whatsapp_number:normWhats(f.get('whatsapp_number')),booking_url:f.get('booking_url'),google_review_url:String(f.get('google_review_url')||'').trim(),address:f.get('address'),booking_keyword:f.get('booking_keyword'),optout_keyword:f.get('optout_keyword'),pix_enabled:pixEnabled,pix_key:String(f.get('pix_key')||'').trim(),pix_amount_cents:Number.isFinite(pixFixedCents)&&pixFixedCents>0?pixFixedCents:0,last_activity_at:new Date().toISOString()};
   // Horário estruturado do formulário; texto legado derivado dele e do
   // catálogo. Só grava no banco quando a coluna opcional já existe; antes
   // disso vale a cópia local por negócio.

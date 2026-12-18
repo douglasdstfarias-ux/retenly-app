@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="manifest" href="manifest.webmanifest?v=20261218.37">
+<link rel="manifest" href="manifest.webmanifest?v=20261218.38">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="theme-color" content="#064e3b">
@@ -284,15 +284,15 @@ body.previewing:has(#retenlyUpdateBanner) .queue-fab{bottom:calc(222px + max(env
 .install-step small{display:block;color:#dcefe0}
 .install-done{font-weight:900;color:#c8f169}
 </style>
-<script src="assets/supabase.js?v=20261218.37"></script>
-<script src="assets/service-cycles.js?v=20261218.37"></script>
-<script src="assets/version-check.js?v=20261218.37"></script>
-<script src="assets/anti-ban.js?v=20261218.37"></script>
+<script src="assets/supabase.js?v=20261218.38"></script>
+<script src="assets/service-cycles.js?v=20261218.38"></script>
+<script src="assets/version-check.js?v=20261218.38"></script>
+<script src="assets/anti-ban.js?v=20261218.38"></script>
 <script>
 // Versão publicada: subir junto com version.json a cada publicação
 // (ver docs/publicacao.md). É o que avisa quem está com o app aberto
 // de que tem versão nova, sem depender de limpar cache na mão.
-window.RETENLY_VERSION = "20261218.37";
+window.RETENLY_VERSION = "20261218.38";
 // Configuração pública do Retenly. A publishable key pode ir no frontend; a segurança é o RLS no Supabase.
 window.RETENLY_CONFIG = {
   supabaseUrl: "https://laaewdnfzxozgzlmrffp.supabase.co",
@@ -1917,7 +1917,7 @@ function urlBase64ToUint8Array(base64String){
 async function registerServiceWorker(){
   if(!('serviceWorker' in navigator)) return null;
   try{
-    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.37');
+    const reg=await navigator.serviceWorker.register('sw.js?v=20261218.38');
     if(!window.__retenlySwMsgBound){
       window.__retenlySwMsgBound=true;
       navigator.serviceWorker.addEventListener('message',(event)=>{
@@ -2696,7 +2696,7 @@ function renderAuth(){
   app.innerHTML = `<section class="hero"><h1>Cliente sumido não é cliente perdido.</h1><p>Entre para chamar de volta quem já comprou, responder cliente quente e medir receita. Cada comerciante vê só os próprios dados; o administrador acompanha todos os pilotos direto no sistema, sem depender de relatório manual.</p><div class="hero-points"><span>Importe clientes em lote</span><span>Envio assistido pelo seu WhatsApp</span><span>Receita medida no painel</span></div></section>
   ${inviteBanner}${referralBanner}
   <div class="split">
-    <form class="card" onsubmit="login(event)"><h2>Entrar</h2>${adminEmail?`<div class="notice"><strong>Conta principal: Admin Douglas</strong><br><span class="muted">${esc(adminEmail)} é o padrão deste aparelho.</span></div>`:}<label>E-mail<input name="email" type="email" value="${esc(adminEmail)}" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
+    <form class="card" onsubmit="login(event)"><h2>Entrar</h2>${adminEmail?'<div class="notice"><strong>Conta principal: Admin Douglas</strong><br><span class="muted">'+esc(adminEmail)+' é o padrão deste aparelho.</span></div>':''}<label>E-mail<input name="email" type="email" value="${esc(adminEmail)}" required></label><label>Senha<input name="password" type="password" required></label><button>Entrar</button><p class="muted">Esqueceu a senha? Use “Enviar link de recuperação”.</p><button type="button" class="secondary" onclick="resetPassword(this.form)">Enviar link de recuperação</button></form>
     <form class="card" onsubmit="signup(event)"><h2>Criar conta do comerciante</h2><label>Seu nome<input name="display_name" required></label><label>Nome do negócio<input name="business_name" required placeholder="Ex.: Salão da Maria"></label><label>Segmento${segmentFieldHtml('',true)}</label><label>WhatsApp do negócio<input name="whatsapp" placeholder="(81) 99999-9999"></label><label>E-mail<input name="email" type="email" required></label><label>Senha<input name="password" type="password" minlength="6" required></label><button>Criar conta e começar piloto</button><p class="muted">Ao criar conta, você aceita os termos e a privacidade básicos. Se pedirmos confirmação por e-mail, confirme e depois entre — a criação do negócio continua aqui.</p></form>
   </div>
   <div class="grid" style="margin-top:16px">
@@ -2705,11 +2705,18 @@ function renderAuth(){
     <div class="card"><h3>Resultado sem relatório manual</h3><p class="muted">Envios, respostas, agendamentos/pedidos e receita ficam salvos na sua conta. O administrador do Retenly monitora o piloto pelo painel dele, e cada comerciante enxerga apenas os próprios dados.</p></div>
   </div>`;
 }
+function guardAdminDevice(email){
+  let adminEmail='';try{adminEmail=localStorage.getItem('retenlyAdminEmail')||'';}catch(e){}
+  const standalone=window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches;
+  if(!adminEmail||!standalone)return true;
+  if(String(email||'').trim().toLowerCase()===adminEmail.trim().toLowerCase())return true;
+  return confirm('Este app é da conta principal Admin Douglas ('+adminEmail+').\n\nEntrar/cadastrar outro e-mail aqui substitui a conta principal na tela. Para testar outro comerciante, cancele e use guia anônima do Chrome.\n\nQuer mesmo trocar a conta principal deste app?');
+}
 async function login(e){e.preventDefault();return withActionLock('login',e.target,()=>loginLocked(e));}
-async function loginLocked(e){const f=new FormData(e.target);const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
+async function loginLocked(e){const f=new FormData(e.target);if(!guardAdminDevice(f.get('email')))return notify('Conta principal Admin Douglas mantida. Teste outro comerciante em guia anônima.');const {error}=await sb.auth.signInWithPassword({email:f.get('email'),password:f.get('password')});if(error)return notify(error.message);await load();}
 function authRedirectUrl(){const q=inviteCode?`?convite=${encodeURIComponent(inviteCode)}`:(referralCodeParam?`?indicacao=${encodeURIComponent(referralCodeParam)}`:'');return `${location.origin}${location.pathname}${q}`;}
 async function signup(e){e.preventDefault();return withActionLock('signup',e.target,()=>signupLocked(e));}
-async function signupLocked(e){const f=new FormData(e.target);if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!resolveSegmentForm(f))return notify('Escolha ou escreva o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:resolveSegmentForm(f),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
+async function signupLocked(e){const f=new FormData(e.target);if(!guardAdminDevice(f.get('email')))return notify('Conta principal Admin Douglas mantida. Cadastre o teste em guia anônima.');if(!String(f.get('business_name')||'').trim())return notify('Informe o nome do seu negócio.');if(!resolveSegmentForm(f))return notify('Escolha ou escreva o segmento do seu negócio.');const pending={email:String(f.get('email')||''),business_name:f.get('business_name'),segment:resolveSegmentForm(f),whatsapp:normWhats(f.get('whatsapp')),invite_code:inviteCode||null,referral_code:referralCodeParam||null,client_request_id:formIdempotencyKey(e.target,'clientRequestId')};savePendingSignup(pending);const {data,error}=await sb.auth.signUp({email:f.get('email'),password:f.get('password'),options:{emailRedirectTo:authRedirectUrl(),data:{display_name:f.get('display_name')}}});if(error)return notify(error.message);if(!data.session){notify(inviteCode?'Conta criada pelo convite. Confirme o e-mail e depois entre para iniciar seu piloto.':'Conta criada. Confirme o e-mail e depois entre.');return;}const merchantId=await createMerchantFromPending(pending);if(!merchantId)return;clearPendingSignup();state.tab='painel';state._adminLanded=true;await load(merchantId);state.tab='painel';render();notify(inviteCode?'Piloto iniciado pelo convite. Bem-vindo ao Retenly!':'Conta criada. Bem-vindo ao Retenly!');}
 async function resetPassword(form){const email=new FormData(form).get('email');if(!email)return notify('Digite seu e-mail.');const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:authRedirectUrl()});notify(error?error.message:'Link enviado para seu e-mail.');}
 async function disablePushOnLogout(){
   // Sair da conta desliga o push DESTE aparelho: apaga a inscrição no

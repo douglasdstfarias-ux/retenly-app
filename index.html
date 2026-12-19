@@ -2176,7 +2176,7 @@ function queryWithTimeout(builder,stage,ms){
 function setLoadStage(stage){
   state.loadStage=stage;
   const el=document.querySelector('#app .loading');
-  if(el) el.textContent=`Carregando o Retenly… ${stage}`;
+  if(el) el.textContent=`Carregando o Retenly…`;
 }
 function renderLoadError(error){
   state.loadError=error?.message||'Não consegui carregar agora.';
